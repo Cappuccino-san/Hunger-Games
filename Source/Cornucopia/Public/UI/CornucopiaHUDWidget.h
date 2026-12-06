@@ -1,0 +1,58 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "CornucopiaHUDWidget.generated.h"
+
+class ATributeCharacter;
+class SCornucopiaHUDCanvas;
+class UFieldCraftRadialWidget;
+
+/**
+ * Minimalist Diegetic HUD Base (§1.1 / [M2.04]):
+ *  - Ultra-dark high-contrast palette (#000000 / #07080A), tabular monospace numerals, ZERO minimap.
+ *  - Top sliding compass bar with cardinal bearings + alive tribute counter & match clock.
+ *  - Bottom-left precision vital bars/ticks (Health, Stamina, Poise, Hydration, Nutrition, BodyTemp,
+ *    Bleed/Toxicity status alerts) + equipped Tribute Token badge.
+ *  - Bottom-center 1-5 quick-slot inventory toolbar + encumbrance weight bar (75% & 100% thresholds).
+ *  - Interactive world pickup prompt ([E] Pick up <Item>), dynamic ranged aiming reticle during
+ *    State.BowDrawing / ranged equip, real-time craft/consume progress bar, and non-pausing radial craft overlay.
+ *  - Works both directly from C++ and as the parent class of thin Data-Only WBP_CornucopiaHUD.
+ */
+UCLASS()
+class CORNUCOPIA_API UCornucopiaHUDWidget : public UUserWidget
+{
+	GENERATED_BODY()
+
+public:
+	UCornucopiaHUDWidget(const FObjectInitializer& ObjectInitializer);
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|UI")
+	void BindToTribute(ATributeCharacter* InTribute);
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	ATributeCharacter* GetBoundTribute() const { return BoundTribute.Get(); }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	UFieldCraftRadialWidget* GetCraftRadialWidget() const { return CraftRadialWidget; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|UI")
+	void SetCraftRadialOpen(bool bInOpen);
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|UI")
+	void ToggleCraftRadial();
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	bool IsCraftRadialOpen() const;
+
+protected:
+	virtual TSharedRef<SWidget> RebuildWidget() override;
+	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
+
+private:
+	UPROPERTY(Transient)
+	TObjectPtr<UFieldCraftRadialWidget> CraftRadialWidget;
+
+	TWeakObjectPtr<ATributeCharacter> BoundTribute;
+	TSharedPtr<SCornucopiaHUDCanvas> HUDCanvas;
+};

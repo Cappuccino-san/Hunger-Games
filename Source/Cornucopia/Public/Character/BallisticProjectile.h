@@ -76,7 +76,8 @@ public:
 	static constexpr float NonRecoverableImpactLifespanSeconds = 2.5f;
 	static constexpr float RecoveryOverlapRadiusCm = 95.0f;
 	static constexpr float RecoveryArmDelaySeconds = 0.35f;
-	static constexpr int32 FlightSubStepsPerTick = 3;
+	static constexpr float FlightSweepRadiusCm = 8.0f;
+	static constexpr int32 FlightSubStepsPerTick = 4;
 
 	ACornucopiaProjectile();
 

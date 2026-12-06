@@ -10,7 +10,9 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "GAS/Abilities/GA_BlockParry.h"
+#include "GAS/Abilities/GA_ConsumeItem.h"
 #include "GAS/Abilities/GA_Dodge.h"
+#include "GAS/Abilities/GA_FieldCraft.h"
 #include "GAS/Abilities/GA_MeleeAttack.h"
 #include "GAS/Abilities/GA_RangedBow.h"
 #include "GAS/Abilities/GA_ThrowWeapon.h"
@@ -107,7 +109,8 @@ void UTributeAbilitySystemComponent::GrantDefaultCombatAbilities()
 
 	const TSubclassOf<UGameplayAbility> CombatAbilities[] = {
 	    UGA_MeleeAttack::StaticClass(), UGA_BlockParry::StaticClass(), UGA_RangedBow::StaticClass(),
-	    UGA_ThrowWeapon::StaticClass(), UGA_Dodge::StaticClass(),
+	    UGA_ThrowWeapon::StaticClass(), UGA_Dodge::StaticClass(),      UGA_FieldCraft::StaticClass(),
+	    UGA_ConsumeItem::StaticClass(),
 	};
 
 	for (const TSubclassOf<UGameplayAbility>& AbilityClass : CombatAbilities)

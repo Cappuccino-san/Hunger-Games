@@ -25,6 +25,8 @@ UE_DEFINE_GAMEPLAY_TAG(State_Attacking, "State.Attacking");
 UE_DEFINE_GAMEPLAY_TAG(State_BowDrawing, "State.BowDrawing");
 UE_DEFINE_GAMEPLAY_TAG(State_Dodging, "State.Dodging");
 UE_DEFINE_GAMEPLAY_TAG(State_ParryStaggered, "State.ParryStaggered");
+UE_DEFINE_GAMEPLAY_TAG(State_Crafting, "State.Crafting");
+UE_DEFINE_GAMEPLAY_TAG(State_Consuming, "State.Consuming");
 
 UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_MeleeLight, "Ability.Combat.MeleeLight");
 UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_MeleeHeavy, "Ability.Combat.MeleeHeavy");
@@ -32,6 +34,8 @@ UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_BlockParry, "Ability.Combat.BlockParry");
 UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_RangedBow, "Ability.Combat.RangedBow");
 UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_ThrowWeapon, "Ability.Combat.ThrowWeapon");
 UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_Dodge, "Ability.Combat.Dodge");
+UE_DEFINE_GAMEPLAY_TAG(Ability_Survival_FieldCraft, "Ability.Survival.FieldCraft");
+UE_DEFINE_GAMEPLAY_TAG(Ability_Survival_ConsumeItem, "Ability.Survival.ConsumeItem");
 
 UE_DEFINE_GAMEPLAY_TAG(Damage_Melee_Light, "Damage.Melee.Light");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Melee_Heavy, "Damage.Melee.Heavy");

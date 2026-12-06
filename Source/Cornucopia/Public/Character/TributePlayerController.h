@@ -6,6 +6,7 @@
 #include "TributePlayerController.generated.h"
 
 class ATributeCharacter;
+class UCornucopiaHUDWidget;
 class UInputAction;
 class UInputMappingContext;
 
@@ -93,6 +94,37 @@ public:
 	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
 	void CornucopiaLogCombat();
 
+	/** PIE debug command: grants ItemID x Quantity directly into UInventoryComponent (syncs weight & quick-slots). */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaGiveItem(const FString& ItemID, int32 Quantity = 1);
+
+	/** PIE debug command: stocks crafting materials + untreated water to test all 6 DT_CraftRecipes in PIE. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaGiveCraftKit();
+
+	/** PIE debug command: drops active item (or named ItemID) as a ground-snapped ALootPickupActor. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaDropItem(const FString& ItemID = TEXT(""));
+
+	/** PIE debug command: consumes a carried Consumable/Medical item via UGA_ConsumeItem. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaUseItem(const FString& ItemID);
+
+	/** PIE debug command: starts non-pausing field crafting for any DT_CraftRecipes row/alias. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaCraft(const FString& RecipeID);
+
+	/** PIE debug command: logs carried items, quick-slots, weight, and encumbrance threshold status. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaLogInventory();
+
+	/** PIE debug command: toggles legacy on-screen debug text lines on/off alongside the diegetic HUD. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaToggleDebugHUD();
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	UCornucopiaHUDWidget* GetCornucopiaHUDWidget() const { return HUDWidget; }
+
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -163,6 +195,20 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
 	TObjectPtr<UInputAction> EquipSlot5Action;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
+	TObjectPtr<UInputAction> EquipSlot6Action;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
+	TObjectPtr<UInputAction> FieldCraftRadialAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
+	TObjectPtr<UInputAction> DropItemAction;
+
+	/** Optional WidgetBlueprint override (defaults to /Game/Cornucopia/UI/WBP_CornucopiaHUD or C++
+	 * UCornucopiaHUDWidget). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|UI")
+	TSubclassOf<UCornucopiaHUDWidget> HUDWidgetClass;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Camera")
 	float LookSensitivityYaw = 1.0f;
 
@@ -182,6 +228,7 @@ protected:
 private:
 	void EnsureInputAssetsInitialized();
 	void RegisterMappingContext();
+	void EnsureHUDCreated();
 	ATributeCharacter* GetControlledTribute() const;
 
 	void OnMoveTriggered(const FInputActionValue& Value);
@@ -209,9 +256,16 @@ private:
 	void OnEquipSlot3Started(const FInputActionValue& Value);
 	void OnEquipSlot4Started(const FInputActionValue& Value);
 	void OnEquipSlot5Started(const FInputActionValue& Value);
+	void OnEquipSlot6Started(const FInputActionValue& Value);
+	void OnFieldCraftRadialStarted(const FInputActionValue& Value);
+	void OnDropItemStarted(const FInputActionValue& Value);
 
 	ATributeCharacter* FindNearestTrainingDummy() const;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UCornucopiaHUDWidget> HUDWidget;
+
 	bool bInputAssetsBound = false;
+	bool bShowLegacyDebugText = false;
 	int32 NextDummyTributeId = 900;
 };

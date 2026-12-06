@@ -5,6 +5,8 @@
 #include "Arena/PodiumActor.h"
 #include "Camera/CameraComponent.h"
 #include "Character/BallisticProjectile.h"
+#include "Character/CraftingComponent.h"
+#include "Character/InventoryComponent.h"
 #include "Character/TributeAnimInstance.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/DecalComponent.h"
@@ -24,7 +26,9 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GAS/Abilities/GA_BlockParry.h"
+#include "GAS/Abilities/GA_ConsumeItem.h"
 #include "GAS/Abilities/GA_Dodge.h"
+#include "GAS/Abilities/GA_FieldCraft.h"
 #include "GAS/Abilities/GA_MeleeAttack.h"
 #include "GAS/Abilities/GA_RangedBow.h"
 #include "GAS/Abilities/GA_ThrowWeapon.h"
@@ -145,6 +149,8 @@ ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer
 	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
 	{
 		Capsule->InitCapsuleSize(DefaultCapsuleRadiusCm, DefaultCapsuleHalfHeightCm);
+		Capsule->SetCollisionObjectType(ECC_Pawn);
+		Capsule->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	}
 
 	// Strictly 3rd-Person OTS rotation policy (controller rotates camera boom; CMC turns character smoothly)
@@ -158,6 +164,11 @@ ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer
 		CharMesh->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
 		CharMesh->SetAnimInstanceClass(UTributeAnimInstance::StaticClass());
 		CharMesh->bEnableUpdateRateOptimizations = true;
+		// Keep SkeletalMesh queryable for ballistic/melee bone-zone hits (Head 2.2x / Torso 1.0x / Limbs 0.70x)
+		CharMesh->SetCollisionObjectType(ECC_PhysicsBody);
+		CharMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		CharMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+		CharMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 	}
 
 	// §2.1 & [M2.03b] Tuned CharacterMovementComponent locomotion
@@ -209,9 +220,12 @@ ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer
 	FollowCamera->FieldOfView = ExploreFOVDeg;
 
 	// Custom GAS AbilitySystemComponent + 9-vital TributeAttributeSet ([M2.01]) + TributeTokenComponent ([M2.02])
+	// + InventoryComponent & CraftingComponent ([M2.04])
 	AbilitySystemComponent = CreateDefaultSubobject<UTributeAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
 	AttributeSet = CreateDefaultSubobject<UTributeAttributeSet>(TEXT("AttributeSet"));
 	TokenComponent = CreateDefaultSubobject<UTributeTokenComponent>(TEXT("TokenComponent"));
+	InventoryComponent = CreateDefaultSubobject<UInventoryComponent>(TEXT("InventoryComponent"));
+	CraftingComponent = CreateDefaultSubobject<UCraftingComponent>(TEXT("CraftingComponent"));
 
 	// §1.4 Stage 5 Dynamic NavMesh Invoker (120 m generation, 180 m removal)
 	NavigationInvoker = CreateDefaultSubobject<UNavigationInvokerComponent>(TEXT("NavigationInvoker"));
@@ -1813,79 +1827,6 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 
 namespace
 {
-struct FFallbackItemDef
-{
-	const TCHAR* Id;
-	const TCHAR* DisplayName;
-	const TCHAR* Category;
-	const TCHAR* Archetype;
-	const TCHAR* Tier;
-	float WeightKg;
-	float BaseDamage;
-	float PoiseDamage;
-	float BleedApplyRate;
-	float StaminaCost;
-	float RangeMeters;
-	bool bThrowable;
-	bool bRecoverable;
-	int32 MaxStack;
-};
-
-const FFallbackItemDef GFallbackCombatItems[] = {
-    {TEXT("WPN_CombatKnife"), TEXT("Combat Knife"), TEXT("Weapon"), TEXT("CombatKnife"), TEXT("Mid"), 0.45f, 22.0f,
-     18.0f, 2.5f, 11.0f, 1.7f, true, true, 1},
-    {TEXT("WPN_HuntingSpear"), TEXT("Hunting Spear"), TEXT("Weapon"), TEXT("Spear"), TEXT("Center"), 2.10f, 36.0f,
-     34.0f, 3.2f, 18.0f, 2.7f, true, true, 1},
-    {TEXT("WPN_ImprovisedSpear"), TEXT("Improvised Wooden Spear"), TEXT("Weapon"), TEXT("Spear"), TEXT("Outer"), 1.60f,
-     26.0f, 24.0f, 1.8f, 16.0f, 2.5f, true, true, 1},
-    {TEXT("WPN_Hatchet"), TEXT("Camp Hatchet"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 1.45f, 32.0f, 42.0f,
-     2.8f, 17.0f, 1.9f, false, false, 1},
-    {TEXT("WPN_Machete"), TEXT("Heavy Machete"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 1.70f, 38.0f, 40.0f,
-     3.8f, 19.0f, 2.1f, false, false, 1},
-    {TEXT("WPN_RecurveBow"), TEXT("Recurve Hunting Bow"), TEXT("Weapon"), TEXT("RecurveBow"), TEXT("Center"), 1.30f,
-     44.0f, 22.0f, 2.2f, 9.0f, 75.0f, false, false, 1},
-    {TEXT("WPN_ImprovisedSling"), TEXT("Leather Sling"), TEXT("Weapon"), TEXT("ImprovisedSling"), TEXT("Outer"), 0.30f,
-     18.0f, 28.0f, 0.0f, 10.0f, 40.0f, false, false, 1},
-    {TEXT("AMMO_Arrow"), TEXT("Broadhead Arrow"), TEXT("Ammo"), TEXT("RecurveBow"), TEXT("Mid"), 0.06f, 0.0f, 0.0f,
-     0.0f, 0.0f, 0.0f, false, true, 12},
-    {TEXT("AMMO_SlingStone"), TEXT("River Sling Stone"), TEXT("Ammo"), TEXT("ImprovisedSling"), TEXT("Outer"), 0.12f,
-     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, false, 16},
-};
-
-FName NormalizeWeaponAlias(FName QueryId)
-{
-	const FString Lower = QueryId.ToString().TrimStartAndEnd().ToLower();
-	if (Lower == TEXT("knife") || Lower == TEXT("combatknife"))
-	{
-		return FName(TEXT("WPN_CombatKnife"));
-	}
-	if (Lower == TEXT("spear") || Lower == TEXT("huntingspear"))
-	{
-		return FName(TEXT("WPN_HuntingSpear"));
-	}
-	if (Lower == TEXT("impspear") || Lower == TEXT("improvisedspear") || Lower == TEXT("woodenspear"))
-	{
-		return FName(TEXT("WPN_ImprovisedSpear"));
-	}
-	if (Lower == TEXT("hatchet") || Lower == TEXT("axe"))
-	{
-		return FName(TEXT("WPN_Hatchet"));
-	}
-	if (Lower == TEXT("machete"))
-	{
-		return FName(TEXT("WPN_Machete"));
-	}
-	if (Lower == TEXT("bow") || Lower == TEXT("recurvebow"))
-	{
-		return FName(TEXT("WPN_RecurveBow"));
-	}
-	if (Lower == TEXT("sling") || Lower == TEXT("improvisedsling"))
-	{
-		return FName(TEXT("WPN_ImprovisedSling"));
-	}
-	return QueryId;
-}
-
 const TCHAR* WeaponArchetypeToString(ECornucopiaWeaponArchetype Archetype)
 {
 	switch (Archetype)
@@ -1947,72 +1888,7 @@ FName ATributeCharacter::GetRequiredAmmoIdForArchetype(ECornucopiaWeaponArchetyp
 
 bool ATributeCharacter::ResolveItemDataRow(FName QueryItemId, FName& OutCanonicalId, FItemDataRow& OutRow)
 {
-	OutCanonicalId = NAME_None;
-	OutRow = FItemDataRow{};
-
-	if (QueryItemId.IsNone())
-	{
-		return false;
-	}
-
-	const FName NormalizedId = NormalizeWeaponAlias(QueryItemId);
-
-	// 1. Authoritative UDataTable asset (/Game/Cornucopia/Data/DT_Items)
-	static const FSoftObjectPath ItemsTablePath(TEXT("/Game/Cornucopia/Data/DT_Items.DT_Items"));
-	if (FPackageName::DoesPackageExist(ItemsTablePath.GetLongPackageName()))
-	{
-		if (const UDataTable* ItemsTable = Cast<UDataTable>(ItemsTablePath.TryLoad()))
-		{
-			if (const FItemDataRow* Found = ItemsTable->FindRow<FItemDataRow>(NormalizedId, TEXT("ResolveItemDataRow")))
-			{
-				OutCanonicalId = NormalizedId;
-				OutRow = *Found;
-				return true;
-			}
-
-			// Case-insensitive match fallback across table row names
-			const FString TargetLower = NormalizedId.ToString().ToLower();
-			for (const FName& RowName : ItemsTable->GetRowNames())
-			{
-				if (RowName.ToString().ToLower() == TargetLower)
-				{
-					if (const FItemDataRow* Found =
-					        ItemsTable->FindRow<FItemDataRow>(RowName, TEXT("ResolveItemDataRow")))
-					{
-						OutCanonicalId = RowName;
-						OutRow = *Found;
-						return true;
-					}
-				}
-			}
-		}
-	}
-
-	// 2. Deterministic verbatim C++ fallback matching Data/Tables/DT_Items.csv
-	const FString TargetLower = NormalizedId.ToString().ToLower();
-	for (const FFallbackItemDef& Def : GFallbackCombatItems)
-	{
-		if (FString(Def.Id).ToLower() == TargetLower)
-		{
-			OutCanonicalId = FName(Def.Id);
-			OutRow.DisplayName = Def.DisplayName;
-			OutRow.Category = FName(Def.Category);
-			OutRow.WeaponArchetype = FName(Def.Archetype);
-			OutRow.LootTier = FName(Def.Tier);
-			OutRow.WeightKg = Def.WeightKg;
-			OutRow.BaseDamage = Def.BaseDamage;
-			OutRow.PoiseDamage = Def.PoiseDamage;
-			OutRow.BleedApplyRate = Def.BleedApplyRate;
-			OutRow.StaminaCost = Def.StaminaCost;
-			OutRow.RangeMeters = Def.RangeMeters;
-			OutRow.bThrowable = Def.bThrowable;
-			OutRow.bRecoverable = Def.bRecoverable;
-			OutRow.MaxStack = Def.MaxStack;
-			return true;
-		}
-	}
-
-	return false;
+	return UInventoryComponent::ResolveItemRow(QueryItemId, OutCanonicalId, OutRow);
 }
 
 bool ATributeCharacter::EquipWeaponById(FName QueryItemId, bool bGrantStarterAmmo)
@@ -2043,9 +1919,22 @@ bool ATributeCharacter::EquipWeaponById(FName QueryItemId, bool bGrantStarterAmm
 	}
 	ReleaseBlockParry();
 
+	// Ensure equipped weapon is tracked inside UInventoryComponent so weight & quick-slots stay authoritative
+	if (InventoryComponent && !InventoryComponent->HasItem(CanonicalId, 1))
+	{
+		int32 AddedQty = 0;
+		InventoryComponent->AddItem(CanonicalId, 1, AddedQty, /*bAutoAssignQuickSlot=*/true,
+		                            /*bAutoEquipIfUnarmed=*/false, /*bIgnoreWeightLimit=*/bGrantStarterAmmo);
+	}
+
 	EquippedWeaponId = CanonicalId;
 	EquippedWeaponRow = ResolvedRow;
 	EquippedWeaponArchetype = ResolveArchetypeFromName(ResolvedRow.WeaponArchetype);
+
+	if (InventoryComponent)
+	{
+		InventoryComponent->SyncActiveQuickSlotFromEquippedWeapon(EquippedWeaponId);
+	}
 
 	if (bGrantStarterAmmo)
 	{
@@ -2085,6 +1974,10 @@ void ATributeCharacter::UnequipWeapon()
 	EquippedWeaponId = NAME_None;
 	EquippedWeaponRow = FItemDataRow{};
 	EquippedWeaponArchetype = ECornucopiaWeaponArchetype::Unarmed;
+	if (InventoryComponent)
+	{
+		InventoryComponent->SyncActiveQuickSlotFromEquippedWeapon(NAME_None);
+	}
 	DestroyEquippedWeaponVisual();
 	if (CameraMode == ETributeCameraMode::Combat)
 	{
@@ -2096,6 +1989,12 @@ void ATributeCharacter::UnequipWeapon()
 
 bool ATributeCharacter::CycleEquippedWeapon(int32 Delta)
 {
+	// Prefer cycling through real weapons carried in UInventoryComponent first
+	if (InventoryComponent && InventoryComponent->CycleOwnedWeapons(Delta))
+	{
+		return true;
+	}
+
 	static const FName CycleOrder[] = {
 	    FName(TEXT("WPN_CombatKnife")), FName(TEXT("WPN_HuntingSpear")), FName(TEXT("WPN_Hatchet")),
 	    FName(TEXT("WPN_Machete")),     FName(TEXT("WPN_RecurveBow")),   FName(TEXT("WPN_ImprovisedSling")),
@@ -2112,6 +2011,10 @@ bool ATributeCharacter::CycleEquippedWeapon(int32 Delta)
 
 int32 ATributeCharacter::GetAmmoCount(FName AmmoItemId) const
 {
+	if (InventoryComponent)
+	{
+		return InventoryComponent->GetItemCount(AmmoItemId);
+	}
 	if (const int32* Found = AmmoCounts.Find(AmmoItemId))
 	{
 		return *Found;
@@ -2126,6 +2029,21 @@ void ATributeCharacter::AddAmmo(FName AmmoItemId, int32 Delta)
 		return;
 	}
 
+	if (InventoryComponent)
+	{
+		if (Delta > 0)
+		{
+			int32 AddedQty = 0;
+			InventoryComponent->AddItem(AmmoItemId, Delta, AddedQty, /*bAutoAssignQuickSlot=*/false,
+			                            /*bAutoEquipIfUnarmed=*/false, /*bIgnoreWeightLimit=*/true);
+		}
+		else
+		{
+			InventoryComponent->RemoveItem(AmmoItemId, -Delta);
+		}
+		return;
+	}
+
 	int32& Count = AmmoCounts.FindOrAdd(AmmoItemId);
 	Count = FMath::Max(0, Count + Delta);
 }
@@ -2135,6 +2053,11 @@ bool ATributeCharacter::ConsumeAmmo(FName AmmoItemId, int32 Count)
 	if (AmmoItemId.IsNone() || Count <= 0)
 	{
 		return true;
+	}
+
+	if (InventoryComponent)
+	{
+		return InventoryComponent->RemoveItem(AmmoItemId, Count);
 	}
 
 	int32* Found = AmmoCounts.Find(AmmoItemId);
@@ -2202,6 +2125,30 @@ bool ATributeCharacter::RequestDodge()
 		return false;
 	}
 	return AbilitySystemComponent->TryActivateAbilityByClass(UGA_Dodge::StaticClass());
+}
+
+bool ATributeCharacter::RequestConsumeItem(FName ItemId)
+{
+	if (!AbilitySystemComponent || !InventoryComponent || bIsDead || IsPodiumLocked() || ItemId.IsNone())
+	{
+		return false;
+	}
+	PendingConsumeItemId = ItemId;
+	const bool bActivated = AbilitySystemComponent->TryActivateAbilityByClass(UGA_ConsumeItem::StaticClass());
+	if (!bActivated)
+	{
+		PendingConsumeItemId = NAME_None;
+	}
+	return bActivated;
+}
+
+bool ATributeCharacter::RequestFieldCraft(FName RecipeId)
+{
+	if (!CraftingComponent || bIsDead || IsPodiumLocked() || RecipeId.IsNone())
+	{
+		return false;
+	}
+	return CraftingComponent->StartCraftingRecipe(RecipeId);
 }
 
 void ATributeCharacter::HandlePrimaryAttackPressed()
@@ -2283,10 +2230,7 @@ void ATributeCharacter::HandleEquipOrInteractPressed()
 		return;
 	}
 
-	if (!TryInteractOrRecoverNearby())
-	{
-		CycleEquippedWeapon(1);
-	}
+	TryInteractOrRecoverNearby();
 }
 
 void ATributeCharacter::HandleCycleWeaponPressed(int32 Delta)
@@ -2298,73 +2242,57 @@ void ATributeCharacter::HandleCycleWeaponPressed(int32 Delta)
 	CycleEquippedWeapon(Delta);
 }
 
+void ATributeCharacter::HandleQuickSlotPressed(int32 SlotIndex)
+{
+	if (bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+
+	if (InventoryComponent && InventoryComponent->ActivateQuickSlot(SlotIndex))
+	{
+		return;
+	}
+}
+
+void ATributeCharacter::HandleDropItemPressed()
+{
+	if (bIsDead || IsPodiumLocked() || !InventoryComponent)
+	{
+		return;
+	}
+	InventoryComponent->DropActiveItem();
+}
+
 bool ATributeCharacter::TryInteractOrRecoverNearby(float SearchRadiusCm)
 {
-	UWorld* World = GetWorld();
-	if (!World)
+	if (!InventoryComponent)
 	{
 		return false;
 	}
 
-	const FVector MyLoc = GetActorLocation();
-	const float MaxDistSq = SearchRadiusCm * SearchRadiusCm;
-
-	// 1. Prioritize recovering nearest stuck ballistic projectile (100% recoverable arrows/spears/knives)
-	ACornucopiaProjectile* NearestProj = nullptr;
-	float BestProjDistSq = MaxDistSq;
-	for (TActorIterator<ACornucopiaProjectile> It(World); It; ++It)
+	const FFocusedInteractTarget Target = InventoryComponent->FindBestInteractTarget(SearchRadiusCm);
+	if (!Target.bValid)
 	{
-		ACornucopiaProjectile* Proj = *It;
-		if (IsValid(Proj) && Proj->IsRecoverable())
-		{
-			const float DistSq = static_cast<float>(FVector::DistSquared(MyLoc, Proj->GetActorLocation()));
-			if (DistSq < BestProjDistSq)
-			{
-				BestProjDistSq = DistSq;
-				NearestProj = Proj;
-			}
-		}
-	}
-	if (NearestProj && NearestProj->TryRecoverByTribute(this))
-	{
-		return true;
+		return false;
 	}
 
-	// 2. Otherwise pick up nearest ALootPickupActor (weapons equip directly; ammo adds to quiver/pouch)
-	ALootPickupActor* NearestLoot = nullptr;
-	float BestLootDistSq = MaxDistSq;
-	for (TActorIterator<ALootPickupActor> It(World); It; ++It)
+	if (Target.bIsProjectileRecovery)
 	{
-		ALootPickupActor* Loot = *It;
-		if (IsValid(Loot) && !Loot->IsConsumed())
+		if (ACornucopiaProjectile* Proj = Target.ProjectileActor.Get())
 		{
-			const float DistSq = static_cast<float>(FVector::DistSquared(MyLoc, Loot->GetActorLocation()));
-			if (DistSq < BestLootDistSq)
-			{
-				BestLootDistSq = DistSq;
-				NearestLoot = Loot;
-			}
+			const bool bOk = Proj->TryRecoverByTribute(this);
+			CachedFocusedInteractTarget = InventoryComponent->FindBestInteractTarget(SearchRadiusCm);
+			return bOk;
 		}
+		return false;
 	}
 
-	if (NearestLoot)
+	if (ALootPickupActor* Loot = Target.LootActor.Get())
 	{
-		const FName LootId = NearestLoot->GetItemID();
-		const FName LootCat = NearestLoot->GetCategory();
-		const int32 LootQty = NearestLoot->GetQuantity();
-
-		if (LootCat == FName(TEXT("Weapon")) && NearestLoot->ConsumePickup(this))
-		{
-			EquipWeaponById(LootId, /*bGrantStarterAmmo=*/false);
-			return true;
-		}
-		if (LootCat == FName(TEXT("Ammo")) && NearestLoot->ConsumePickup(this))
-		{
-			AddAmmo(LootId, LootQty);
-			SetLastCombatEventSummary(FString::Printf(TEXT("PICKED UP %s x%d (Total=%d)"), *LootId.ToString(), LootQty,
-			                                          GetAmmoCount(LootId)));
-			return true;
-		}
+		const bool bOk = InventoryComponent->PickupWorldLoot(Loot);
+		CachedFocusedInteractTarget = InventoryComponent->FindBestInteractTarget(SearchRadiusCm);
+		return bOk;
 	}
 
 	return false;
@@ -2437,6 +2365,26 @@ void ATributeCharacter::TickCombat(float DeltaSeconds)
 	if (UGA_Dodge* Dodge = ActiveDodgeAbility.Get())
 	{
 		Dodge->TickDodge(DeltaSeconds);
+	}
+	if (UGA_FieldCraft* Craft = ActiveFieldCraftAbility.Get())
+	{
+		Craft->TickFieldCraft(DeltaSeconds);
+	}
+	if (UGA_ConsumeItem* Consume = ActiveConsumeAbility.Get())
+	{
+		Consume->TickConsume(DeltaSeconds);
+	}
+
+	// Scan for world pickup / projectile recovery prompt for player tributes (throttled to 10 Hz)
+	if (IsPlayerControlled() && InventoryComponent)
+	{
+		InteractScanCooldownRemaining -= DeltaSeconds;
+		if (InteractScanCooldownRemaining <= 0.0f)
+		{
+			InteractScanCooldownRemaining = 0.10f;
+			CachedFocusedInteractTarget =
+			    InventoryComponent->FindBestInteractTarget(UInventoryComponent::DefaultInteractRadiusCm);
+		}
 	}
 
 	UpdateWeaponVisualPose(DeltaSeconds);
@@ -2789,9 +2737,30 @@ void ATributeCharacter::SetActiveDodgeAbility(UGA_Dodge* InAbility)
 	ActiveDodgeAbility = InAbility;
 }
 
+void ATributeCharacter::SetActiveFieldCraftAbility(UGA_FieldCraft* InAbility)
+{
+	ActiveFieldCraftAbility = InAbility;
+}
+
+void ATributeCharacter::SetActiveConsumeAbility(UGA_ConsumeItem* InAbility)
+{
+	ActiveConsumeAbility = InAbility;
+}
+
+FName ATributeCharacter::ConsumePendingConsumeItemId()
+{
+	const FName Out = PendingConsumeItemId;
+	PendingConsumeItemId = NAME_None;
+	return Out;
+}
+
 void ATributeCharacter::SetLastCombatEventSummary(const FString& InSummary)
 {
 	LastCombatEventSummary = InSummary;
+	if (const UWorld* World = GetWorld())
+	{
+		LastCombatEventWorldTime = World->GetTimeSeconds();
+	}
 }
 
 void ATributeCharacter::NotifyBowShotReleased()
@@ -2893,6 +2862,28 @@ bool ATributeCharacter::IsParryStaggered() const
 {
 	return AbilitySystemComponent &&
 	       AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_ParryStaggered);
+}
+
+bool ATributeCharacter::IsCrafting() const
+{
+	return (CraftingComponent && CraftingComponent->IsCrafting()) ||
+	       (AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_Crafting));
+}
+
+bool ATributeCharacter::IsConsuming() const
+{
+	return ActiveConsumeAbility.IsValid() ||
+	       (AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_Consuming));
+}
+
+float ATributeCharacter::GetConsumeProgress() const
+{
+	return ActiveConsumeAbility.IsValid() ? ActiveConsumeAbility->GetConsumeProgress() : 0.0f;
+}
+
+FString ATributeCharacter::GetActiveConsumeLabel() const
+{
+	return ActiveConsumeAbility.IsValid() ? ActiveConsumeAbility->GetActiveDisplayName() : FString();
 }
 
 FString ATributeCharacter::FormatCombatSummary() const

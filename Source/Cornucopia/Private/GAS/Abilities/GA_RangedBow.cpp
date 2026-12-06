@@ -1,4 +1,5 @@
 #include "GAS/Abilities/GA_RangedBow.h"
+#include "Arena/LootPickupActor.h"
 #include "Camera/CameraComponent.h"
 #include "Character/BallisticProjectile.h"
 #include "Character/TributeCharacter.h"
@@ -175,23 +176,47 @@ FVector UGA_RangedBow::ComputeLaunchOriginAndVelocity(const ATributeCharacter* T
 	const FVector AimForward = AimRot.Vector();
 	const FVector AimRight = FRotationMatrix(AimRot).GetUnitAxis(EAxis::Y);
 
-	OutLaunchOrigin = Tribute->GetActorLocation() + FVector(0.0f, 0.0f, 52.0f) + AimForward * 42.0f + AimRight * 14.0f;
+	OutLaunchOrigin = Tribute->GetActorLocation() + FVector(0.0f, 0.0f, 54.0f) + AimForward * 38.0f + AimRight * 12.0f;
 
-	// Converge projectile cleanly onto the 3P OTS camera center crosshair hit point
+	// Converge projectile cleanly onto the 3P OTS camera center crosshair hit point across Pawns + World geometry
 	FVector AimDirection = AimForward;
 	if (const UCameraComponent* Cam = Tribute->GetFollowCamera())
 	{
 		const FVector CamStart = Cam->GetComponentLocation();
-		const FVector CamEnd = CamStart + Cam->GetForwardVector() * 15000.0f;
+		const FVector CamForward = Cam->GetForwardVector();
+		const FVector CamEnd = CamStart + CamForward * 15000.0f;
+
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaBowCrosshair), false, Tribute);
-		FHitResult CamHit;
+		FCollisionObjectQueryParams ObjParams;
+		ObjParams.AddObjectTypesToQuery(ECC_Pawn);
+		ObjParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+		ObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
+		ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+
 		FVector TargetPoint = CamEnd;
 		if (const UWorld* World = GetWorld())
 		{
-			if (World->LineTraceSingleByChannel(CamHit, CamStart, CamEnd, ECC_Visibility, Params) &&
-			    CamHit.Distance > 140.0f)
+			TArray<FHitResult> CamHits;
+			if (World->LineTraceMultiByObjectType(CamHits, CamStart, CamEnd, ObjParams, Params))
 			{
-				TargetPoint = CamHit.ImpactPoint;
+				CamHits.Sort([](const FHitResult& A, const FHitResult& B) { return A.Distance < B.Distance; });
+				for (const FHitResult& CamHit : CamHits)
+				{
+					const AActor* HitActor = CamHit.GetActor();
+					if (!HitActor || HitActor == Tribute || Cast<ALootPickupActor>(HitActor) != nullptr ||
+					    Cast<ACornucopiaProjectile>(HitActor) != nullptr)
+					{
+						continue;
+					}
+					// Require target point to be genuinely in front of the muzzle plane (avoids backward convergence)
+					const float ForwardDistFromMuzzle =
+					    static_cast<float>(FVector::DotProduct(CamHit.ImpactPoint - OutLaunchOrigin, CamForward));
+					if (ForwardDistFromMuzzle > 40.0f)
+					{
+						TargetPoint = CamHit.ImpactPoint;
+						break;
+					}
+				}
 			}
 		}
 		AimDirection = (TargetPoint - OutLaunchOrigin).GetSafeNormal();

@@ -1,6 +1,8 @@
 #include "GAS/Abilities/GA_ThrowWeapon.h"
+#include "Arena/LootPickupActor.h"
 #include "Camera/CameraComponent.h"
 #include "Character/BallisticProjectile.h"
+#include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
@@ -150,8 +152,18 @@ void UGA_ThrowWeapon::ReleaseThrownProjectile()
 			DamageMult = ThrownKnifeDamageMultiplier;
 		}
 		bRecoverable = ThrownItemRow.bRecoverable;
-		// Remove thrown Spear / Knife from hand until recovered where it lands/sticks
-		Tribute->UnequipWeapon();
+		// Remove thrown Spear / Knife from inventory & hand until recovered where it lands/sticks
+		if (UInventoryComponent* Inv = Tribute->GetInventoryComponent())
+		{
+			if (!Inv->RemoveItem(ThrownItemId, 1))
+			{
+				Tribute->UnequipWeapon();
+			}
+		}
+		else
+		{
+			Tribute->UnequipWeapon();
+		}
 	}
 
 	const FRotator AimRot = Tribute->GetBaseAimRotation();
@@ -164,14 +176,36 @@ void UGA_ThrowWeapon::ReleaseThrownProjectile()
 	if (const UCameraComponent* Cam = Tribute->GetFollowCamera())
 	{
 		const FVector CamStart = Cam->GetComponentLocation();
-		const FVector CamEnd = CamStart + Cam->GetForwardVector() * 12000.0f;
+		const FVector CamForward = Cam->GetForwardVector();
+		const FVector CamEnd = CamStart + CamForward * 12000.0f;
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaThrowCrosshair), false, Tribute);
-		FHitResult CamHit;
+		FCollisionObjectQueryParams ObjParams;
+		ObjParams.AddObjectTypesToQuery(ECC_Pawn);
+		ObjParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+		ObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
+		ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+
 		FVector TargetPoint = CamEnd;
-		if (World->LineTraceSingleByChannel(CamHit, CamStart, CamEnd, ECC_Visibility, Params) &&
-		    CamHit.Distance > 140.0f)
+		TArray<FHitResult> CamHits;
+		if (World->LineTraceMultiByObjectType(CamHits, CamStart, CamEnd, ObjParams, Params))
 		{
-			TargetPoint = CamHit.ImpactPoint;
+			CamHits.Sort([](const FHitResult& A, const FHitResult& B) { return A.Distance < B.Distance; });
+			for (const FHitResult& CamHit : CamHits)
+			{
+				const AActor* HitActor = CamHit.GetActor();
+				if (!HitActor || HitActor == Tribute || Cast<ALootPickupActor>(HitActor) != nullptr ||
+				    Cast<ACornucopiaProjectile>(HitActor) != nullptr)
+				{
+					continue;
+				}
+				const float ForwardDistFromMuzzle =
+				    static_cast<float>(FVector::DotProduct(CamHit.ImpactPoint - LaunchOrigin, CamForward));
+				if (ForwardDistFromMuzzle > 40.0f)
+				{
+					TargetPoint = CamHit.ImpactPoint;
+					break;
+				}
+			}
 		}
 		LaunchDir = (TargetPoint - LaunchOrigin).GetSafeNormal();
 	}

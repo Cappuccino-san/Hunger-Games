@@ -1,6 +1,9 @@
 #include "Character/BallisticProjectile.h"
 #include "AbilitySystemInterface.h"
+#include "Arena/LootPickupActor.h"
+#include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
@@ -212,6 +215,16 @@ void ACornucopiaProjectile::Tick(float DeltaSeconds)
 	}
 	QueryParams.bReturnPhysicalMaterial = false;
 
+	// Query Pawn, PhysicsBody (skeletal mesh bodies), WorldDynamic, and WorldStatic so tributes/dummies and terrain
+	// all register reliably (UE Pawn/CharacterMesh profiles ignore ECC_Visibility by default).
+	FCollisionObjectQueryParams ObjectParams;
+	ObjectParams.AddObjectTypesToQuery(ECC_Pawn);
+	ObjectParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
+
+	const FCollisionShape SweepSphere = FCollisionShape::MakeSphere(FlightSweepRadiusCm);
+
 	FVector Pos = GetActorLocation();
 	FVector Vel = CurrentVelocity;
 
@@ -220,27 +233,89 @@ void ACornucopiaProjectile::Tick(float DeltaSeconds)
 		const FVector NextPos = Pos + Vel * SubDt + 0.5f * Gravity * (SubDt * SubDt);
 		const FVector NextVel = Vel + Gravity * SubDt;
 
-		FHitResult Hit;
-		// Sweep small sphere (4 cm) along segment on Visibility + Pawn so heads/limbs & terrain register accurately
-		const bool bHit = World->SweepSingleByChannel(Hit, Pos, NextPos, FQuat::Identity, ECC_Visibility,
-		                                              FCollisionShape::MakeSphere(4.0f), QueryParams);
-		if (bHit)
+		TArray<FHitResult> StepHits;
+		const bool bAnyHit = World->SweepMultiByObjectType(StepHits, Pos, NextPos, FQuat::Identity, ObjectParams,
+		                                                   SweepSphere, QueryParams);
+		if (bAnyHit)
 		{
-			// If we hit a dodging tribute's i-frames, let the projectile pass cleanly past them!
-			if (const ATributeCharacter* VictimTribute = Cast<ATributeCharacter>(Hit.GetActor()))
+			StepHits.Sort([](const FHitResult& A, const FHitResult& B) { return A.Distance < B.Distance; });
+
+			bool bFoundValidHit = false;
+			FHitResult ChosenHit;
+			for (const FHitResult& Candidate : StepHits)
 			{
-				if (VictimTribute->IsDodging())
+				AActor* HitActor = Candidate.GetActor();
+				UPrimitiveComponent* HitComp = Candidate.GetComponent();
+				if (!HitActor || HitActor == this || HitActor == ShooterActor.Get())
 				{
-					QueryParams.AddIgnoredActor(Hit.GetActor());
-					Pos = NextPos;
-					Vel = NextVel;
 					continue;
 				}
+				// Ignore non-solid pickups and other stuck/flying projectiles
+				if (Cast<ALootPickupActor>(HitActor) != nullptr || Cast<ACornucopiaProjectile>(HitActor) != nullptr)
+				{
+					continue;
+				}
+				// Ignore non-Pawn overlap-only trigger volumes (keep Pawns & PhysicsBody tributes always hittable)
+				if (HitComp && HitComp->GetCollisionObjectType() != ECC_Pawn &&
+				    HitComp->GetCollisionObjectType() != ECC_PhysicsBody &&
+				    HitComp->GetCollisionResponseToChannel(ECC_WorldDynamic) == ECR_Ignore &&
+				    HitComp->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Ignore)
+				{
+					continue;
+				}
+
+				if (const ATributeCharacter* VictimTribute = Cast<ATributeCharacter>(HitActor))
+				{
+					if (VictimTribute->IsDodging())
+					{
+						QueryParams.AddIgnoredActor(HitActor);
+						continue;
+					}
+					// If we hit a tribute's capsule first, check whether a bone hit on their SkeletalMesh also occurred
+					ChosenHit = Candidate;
+					if (Candidate.BoneName.IsNone())
+					{
+						for (const FHitResult& Other : StepHits)
+						{
+							if (Other.GetActor() == HitActor && !Other.BoneName.IsNone())
+							{
+								ChosenHit = Other;
+								break;
+							}
+						}
+						// Refine bone hit directly against the SkeletalMesh when available
+						if (ChosenHit.BoneName.IsNone())
+						{
+							if (USkeletalMeshComponent* SkelMesh = VictimTribute->GetMesh())
+							{
+								if (SkelMesh->GetSkeletalMeshAsset() && SkelMesh->GetPhysicsAsset())
+								{
+									FHitResult BoneHit;
+									if (SkelMesh->SweepComponent(BoneHit, Pos, NextPos, FQuat::Identity, SweepSphere,
+									                             false) &&
+									    !BoneHit.BoneName.IsNone())
+									{
+										ChosenHit = BoneHit;
+									}
+								}
+							}
+						}
+					}
+					bFoundValidHit = true;
+					break;
+				}
+
+				ChosenHit = Candidate;
+				bFoundValidHit = true;
+				break;
 			}
 
-			CurrentVelocity = Vel;
-			HandleHit(Hit, Vel);
-			return;
+			if (bFoundValidHit)
+			{
+				CurrentVelocity = Vel;
+				HandleHit(ChosenHit, Vel);
+				return;
+			}
 		}
 
 		Pos = NextPos;
@@ -400,8 +475,14 @@ bool ACornucopiaProjectile::TryRecoverByTribute(ATributeCharacter* Collector)
 	}
 	else if (!SourceItemId.IsNone())
 	{
-		// Recoverable thrown Spear or Combat Knife: re-equip cleanly if unarmed (or swap into hand)
-		if (Collector->GetEquippedWeaponArchetype() == ECornucopiaWeaponArchetype::Unarmed)
+		// Recoverable thrown Spear or Combat Knife: return to InventoryComponent & auto-equip if unarmed
+		if (UInventoryComponent* Inv = Collector->GetInventoryComponent())
+		{
+			int32 AddedQty = 0;
+			Inv->AddItem(SourceItemId, 1, AddedQty, /*bAutoAssignQuickSlot=*/true, /*bAutoEquipIfUnarmed=*/true,
+			             /*bIgnoreWeightLimit=*/true);
+		}
+		else if (Collector->GetEquippedWeaponArchetype() == ECornucopiaWeaponArchetype::Unarmed)
 		{
 			Collector->EquipWeaponById(SourceItemId, /*bGrantStarterAmmo=*/false);
 		}

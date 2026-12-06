@@ -1,6 +1,9 @@
 #include "Character/TributePlayerController.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
+#include "Blueprint/UserWidget.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Character/CraftingComponent.h"
+#include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
 #include "Components/CapsuleComponent.h"
 #include "Core/CornucopiaGameMode.h"
@@ -20,7 +23,10 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "Misc/App.h"
 #include "Misc/PackageName.h"
+#include "UI/CornucopiaHUDWidget.h"
+#include "UI/FieldCraftRadialWidget.h"
 
 namespace
 {
@@ -101,6 +107,8 @@ void ATributePlayerController::BeginPlay()
 	SetInputMode(GameInputMode);
 	bShowMouseCursor = false;
 	SetIgnoreLookInput(false);
+
+	EnsureHUDCreated();
 }
 
 void ATributePlayerController::OnPossess(APawn* InPawn)
@@ -115,6 +123,48 @@ void ATributePlayerController::OnPossess(APawn* InPawn)
 	{
 		PlayerCameraManager->ViewPitchMin = ViewPitchMinDeg;
 		PlayerCameraManager->ViewPitchMax = ViewPitchMaxDeg;
+	}
+
+	EnsureHUDCreated();
+	if (HUDWidget)
+	{
+		HUDWidget->BindToTribute(Cast<ATributeCharacter>(InPawn));
+	}
+}
+
+void ATributePlayerController::EnsureHUDCreated()
+{
+	if (!IsLocalController() || IsRunningCommandlet() || FApp::IsUnattended() || !GEngine || !GEngine->GameViewport)
+	{
+		return;
+	}
+
+	if (!HUDWidget)
+	{
+		UClass* WidgetCls = HUDWidgetClass.Get();
+		if (!WidgetCls)
+		{
+			static const FSoftClassPath WbpHudPath(TEXT("/Game/Cornucopia/UI/WBP_CornucopiaHUD.WBP_CornucopiaHUD_C"));
+			if (FPackageName::DoesPackageExist(WbpHudPath.GetLongPackageName()))
+			{
+				WidgetCls = WbpHudPath.TryLoadClass<UCornucopiaHUDWidget>();
+			}
+		}
+		if (!WidgetCls)
+		{
+			WidgetCls = UCornucopiaHUDWidget::StaticClass();
+		}
+
+		HUDWidget = CreateWidget<UCornucopiaHUDWidget>(this, WidgetCls);
+		if (HUDWidget)
+		{
+			HUDWidget->BindToTribute(GetControlledTribute());
+			HUDWidget->AddToViewport(/*ZOrder=*/10);
+		}
+	}
+	else if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		HUDWidget->BindToTribute(Tribute);
 	}
 }
 
@@ -195,6 +245,9 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 	MakeAction(EquipSlot3Action, TEXT("IA_EquipSlot3_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(EquipSlot4Action, TEXT("IA_EquipSlot4_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(EquipSlot5Action, TEXT("IA_EquipSlot5_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipSlot6Action, TEXT("IA_EquipSlot6_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(FieldCraftRadialAction, TEXT("IA_FieldCraftRadial_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(DropItemAction, TEXT("IA_DropItem_Runtime"), EInputActionValueType::Boolean);
 
 	if (!CombatMappingContext)
 	{
@@ -223,6 +276,11 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 		CombatMappingContext->MapKey(EquipSlot3Action, EKeys::Three);
 		CombatMappingContext->MapKey(EquipSlot4Action, EKeys::Four);
 		CombatMappingContext->MapKey(EquipSlot5Action, EKeys::Five);
+		CombatMappingContext->MapKey(EquipSlot6Action, EKeys::Six);
+		CombatMappingContext->MapKey(FieldCraftRadialAction, EKeys::F);
+		CombatMappingContext->MapKey(FieldCraftRadialAction, EKeys::B);
+		CombatMappingContext->MapKey(DropItemAction, EKeys::Z);
+		CombatMappingContext->MapKey(DropItemAction, EKeys::BackSpace);
 	}
 
 	if (!DefaultMappingContext)
@@ -420,6 +478,21 @@ void ATributePlayerController::SetupInputComponent()
 			EnhancedInput->BindAction(EquipSlot5Action, ETriggerEvent::Started, this,
 			                          &ATributePlayerController::OnEquipSlot5Started);
 		}
+		if (EquipSlot6Action)
+		{
+			EnhancedInput->BindAction(EquipSlot6Action, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipSlot6Started);
+		}
+		if (FieldCraftRadialAction)
+		{
+			EnhancedInput->BindAction(FieldCraftRadialAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnFieldCraftRadialStarted);
+		}
+		if (DropItemAction)
+		{
+			EnhancedInput->BindAction(DropItemAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnDropItemStarted);
+		}
 	}
 }
 
@@ -428,7 +501,8 @@ void ATributePlayerController::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 #if !UE_BUILD_SHIPPING
-	if (GEngine && IsLocalController())
+	// When the diegetic HUD is mounted, keep legacy AddOnScreenDebugMessage lines off unless explicitly toggled
+	if (GEngine && IsLocalController() && (bShowLegacyDebugText || !HUDWidget))
 	{
 		const UWorld* World = GetWorld();
 		const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
@@ -504,12 +578,23 @@ void ATributePlayerController::OnMoveTriggered(const FInputActionValue& Value)
 
 void ATributePlayerController::OnLookTriggered(const FInputActionValue& Value)
 {
+	const FVector2D RawLook = Value.Get<FVector2D>();
+	const float PitchSign = bInvertLookY ? -1.0f : 1.0f;
+	const FVector2D ScaledLook(RawLook.X * LookSensitivityYaw, RawLook.Y * LookSensitivityPitch * PitchSign);
+
+	// When non-pausing radial craft wheel is open, steer radial selection without pausing movement
+	if (HUDWidget && HUDWidget->IsCraftRadialOpen())
+	{
+		if (UFieldCraftRadialWidget* Radial = HUDWidget->GetCraftRadialWidget())
+		{
+			Radial->UpdateSelectionFromLookDelta(ScaledLook);
+		}
+		return;
+	}
+
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
-		const FVector2D RawLook = Value.Get<FVector2D>();
-		const float PitchSign = bInvertLookY ? -1.0f : 1.0f;
-		Tribute->HandleLookInput(
-		    FVector2D(RawLook.X * LookSensitivityYaw, RawLook.Y * LookSensitivityPitch * PitchSign));
+		Tribute->HandleLookInput(ScaledLook);
 	}
 }
 
@@ -563,6 +648,12 @@ void ATributePlayerController::OnCrouchSlideStarted(const FInputActionValue& /*V
 
 void ATributePlayerController::OnAimStarted(const FInputActionValue& /*Value*/)
 {
+	if (HUDWidget && HUDWidget->IsCraftRadialOpen())
+	{
+		HUDWidget->SetCraftRadialOpen(false);
+		return;
+	}
+
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
 		Tribute->HandleAimStarted();
@@ -587,6 +678,15 @@ void ATributePlayerController::OnCameraStanceTriggered(const FInputActionValue& 
 
 void ATributePlayerController::OnPrimaryAttackStarted(const FInputActionValue& /*Value*/)
 {
+	if (HUDWidget && HUDWidget->IsCraftRadialOpen())
+	{
+		if (UFieldCraftRadialWidget* Radial = HUDWidget->GetCraftRadialWidget())
+		{
+			Radial->ConfirmSelectedRecipe();
+		}
+		return;
+	}
+
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
 		Tribute->HandlePrimaryAttackPressed();
@@ -659,41 +759,114 @@ void ATributePlayerController::OnEquipSlot0Started(const FInputActionValue& /*Va
 
 void ATributePlayerController::OnEquipSlot1Started(const FInputActionValue& /*Value*/)
 {
+	if (HUDWidget && HUDWidget->IsCraftRadialOpen())
+	{
+		if (UFieldCraftRadialWidget* Radial = HUDWidget->GetCraftRadialWidget())
+		{
+			Radial->SelectAndCraftIndex(0);
+		}
+		return;
+	}
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
-		Tribute->EquipWeaponById(FName(TEXT("WPN_CombatKnife")), /*bGrantStarterAmmo=*/true);
+		Tribute->HandleQuickSlotPressed(0);
 	}
 }
 
 void ATributePlayerController::OnEquipSlot2Started(const FInputActionValue& /*Value*/)
 {
+	if (HUDWidget && HUDWidget->IsCraftRadialOpen())
+	{
+		if (UFieldCraftRadialWidget* Radial = HUDWidget->GetCraftRadialWidget())
+		{
+			Radial->SelectAndCraftIndex(1);
+		}
+		return;
+	}
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
-		Tribute->EquipWeaponById(FName(TEXT("WPN_HuntingSpear")), /*bGrantStarterAmmo=*/true);
+		Tribute->HandleQuickSlotPressed(1);
 	}
 }
 
 void ATributePlayerController::OnEquipSlot3Started(const FInputActionValue& /*Value*/)
 {
+	if (HUDWidget && HUDWidget->IsCraftRadialOpen())
+	{
+		if (UFieldCraftRadialWidget* Radial = HUDWidget->GetCraftRadialWidget())
+		{
+			Radial->SelectAndCraftIndex(2);
+		}
+		return;
+	}
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
-		Tribute->EquipWeaponById(FName(TEXT("WPN_Hatchet")), /*bGrantStarterAmmo=*/true);
+		Tribute->HandleQuickSlotPressed(2);
 	}
 }
 
 void ATributePlayerController::OnEquipSlot4Started(const FInputActionValue& /*Value*/)
 {
+	if (HUDWidget && HUDWidget->IsCraftRadialOpen())
+	{
+		if (UFieldCraftRadialWidget* Radial = HUDWidget->GetCraftRadialWidget())
+		{
+			Radial->SelectAndCraftIndex(3);
+		}
+		return;
+	}
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
-		Tribute->EquipWeaponById(FName(TEXT("WPN_RecurveBow")), /*bGrantStarterAmmo=*/true);
+		Tribute->HandleQuickSlotPressed(3);
 	}
 }
 
 void ATributePlayerController::OnEquipSlot5Started(const FInputActionValue& /*Value*/)
 {
+	if (HUDWidget && HUDWidget->IsCraftRadialOpen())
+	{
+		if (UFieldCraftRadialWidget* Radial = HUDWidget->GetCraftRadialWidget())
+		{
+			Radial->SelectAndCraftIndex(4);
+		}
+		return;
+	}
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
-		Tribute->EquipWeaponById(FName(TEXT("WPN_ImprovisedSling")), /*bGrantStarterAmmo=*/true);
+		Tribute->HandleQuickSlotPressed(4);
+	}
+}
+
+void ATributePlayerController::OnEquipSlot6Started(const FInputActionValue& /*Value*/)
+{
+	if (HUDWidget && HUDWidget->IsCraftRadialOpen())
+	{
+		if (UFieldCraftRadialWidget* Radial = HUDWidget->GetCraftRadialWidget())
+		{
+			Radial->SelectAndCraftIndex(5);
+		}
+	}
+}
+
+void ATributePlayerController::OnFieldCraftRadialStarted(const FInputActionValue& /*Value*/)
+{
+	const ATributeCharacter* Tribute = GetControlledTribute();
+	if (!Tribute || Tribute->IsDead() || Tribute->IsPodiumLocked())
+	{
+		return;
+	}
+	EnsureHUDCreated();
+	if (HUDWidget)
+	{
+		HUDWidget->ToggleCraftRadial();
+	}
+}
+
+void ATributePlayerController::OnDropItemStarted(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleDropItemPressed();
 	}
 }
 
@@ -1049,4 +1222,111 @@ void ATributePlayerController::CornucopiaLogCombat()
 		GEngine->AddOnScreenDebugMessage(4113, 8.0f, FColor::Cyan, FullMsg);
 	}
 #endif
+}
+
+void ATributePlayerController::CornucopiaGiveItem(const FString& ItemID, int32 Quantity)
+{
+	ATributeCharacter* Tribute = GetControlledTribute();
+	UInventoryComponent* Inv = Tribute ? Tribute->GetInventoryComponent() : nullptr;
+	if (!Tribute || !Inv)
+	{
+		return;
+	}
+
+	int32 AddedQty = 0;
+	const bool bOk = Inv->AddItem(FName(*ItemID), FMath::Max(1, Quantity), AddedQty, /*bAutoAssignQuickSlot=*/true,
+	                              /*bAutoEquipIfUnarmed=*/true, /*bIgnoreWeightLimit=*/false);
+	const FString Summary = Inv->FormatInventorySummary();
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaGiveItem(%s x%d) [%s added=%d] -> %s"), *ItemID, Quantity,
+	       bOk ? TEXT("OK") : TEXT("BLOCKED"), AddedQty, *Summary);
+	Tribute->SetLastCombatEventSummary(bOk ? FString::Printf(TEXT("GRANTED %s x%d"), *ItemID, AddedQty)
+	                                       : FString::Printf(TEXT("FAILED TO ADD %s (STACK/WEIGHT FULL)"), *ItemID));
+}
+
+void ATributePlayerController::CornucopiaGiveCraftKit()
+{
+	ATributeCharacter* Tribute = GetControlledTribute();
+	UInventoryComponent* Inv = Tribute ? Tribute->GetInventoryComponent() : nullptr;
+	if (!Tribute || !Inv)
+	{
+		return;
+	}
+
+	struct FKitEntry
+	{
+		const TCHAR* Id;
+		int32 Qty;
+	};
+	const FKitEntry Kit[] = {
+	    {TEXT("MAT_ClothScrap"), 4},     {TEXT("MAT_MedicinalHerb"), 4}, {TEXT("CONS_WaterUntreated"), 2},
+	    {TEXT("MAT_HardwoodBranch"), 4}, {TEXT("MAT_Cordage"), 4},       {TEXT("MAT_FlintShard"), 4},
+	};
+	for (const FKitEntry& E : Kit)
+	{
+		int32 Added = 0;
+		Inv->AddItem(FName(E.Id), E.Qty, Added, /*bAutoAssignQuickSlot=*/true, /*bAutoEquipIfUnarmed=*/false,
+		             /*bIgnoreWeightLimit=*/true);
+	}
+
+	Tribute->SetLastCombatEventSummary(TEXT("CRAFT KIT STOCKED — PRESS [F] FOR NON-PAUSING RADIAL FIELD CRAFTING"));
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaGiveCraftKit -> %s"), *Inv->FormatInventorySummary());
+}
+
+void ATributePlayerController::CornucopiaDropItem(const FString& ItemID)
+{
+	ATributeCharacter* Tribute = GetControlledTribute();
+	UInventoryComponent* Inv = Tribute ? Tribute->GetInventoryComponent() : nullptr;
+	if (!Tribute || !Inv)
+	{
+		return;
+	}
+
+	const bool bOk = ItemID.IsEmpty() ? Inv->DropActiveItem() : Inv->DropItem(FName(*ItemID), 1);
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaDropItem(%s) [%s] -> %s"), ItemID.IsEmpty() ? TEXT("<active>") : *ItemID,
+	       bOk ? TEXT("OK") : TEXT("NONE"), *Inv->FormatInventorySummary());
+}
+
+void ATributePlayerController::CornucopiaUseItem(const FString& ItemID)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		const bool bOk = Tribute->RequestConsumeItem(FName(*ItemID));
+		UE_LOG(LogCornucopia, Log, TEXT("CornucopiaUseItem(%s) -> %s"), *ItemID,
+		       bOk ? TEXT("STARTED") : TEXT("BLOCKED/MISSING"));
+	}
+}
+
+void ATributePlayerController::CornucopiaCraft(const FString& RecipeID)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		const bool bOk = Tribute->RequestFieldCraft(FName(*RecipeID));
+		UE_LOG(LogCornucopia, Log, TEXT("CornucopiaCraft(%s) -> %s"), *RecipeID,
+		       bOk ? TEXT("STARTED") : TEXT("BLOCKED"));
+	}
+}
+
+void ATributePlayerController::CornucopiaLogInventory()
+{
+	if (const ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		if (const UInventoryComponent* Inv = Tribute->GetInventoryComponent())
+		{
+			const FString Summary = Inv->FormatInventorySummary();
+			UE_LOG(LogCornucopia, Log, TEXT("CornucopiaLogInventory: %s"), *Summary);
+#if !UE_BUILD_SHIPPING
+			if (GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage(4114, 8.0f, FColor::Cyan, Summary);
+			}
+#endif
+		}
+	}
+}
+
+void ATributePlayerController::CornucopiaToggleDebugHUD()
+{
+	bShowLegacyDebugText = !bShowLegacyDebugText;
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaToggleDebugHUD -> LegacyDebugText=%s"),
+	       bShowLegacyDebugText ? TEXT("ON") : TEXT("OFF"));
 }

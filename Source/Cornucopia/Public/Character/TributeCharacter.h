@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
+#include "Character/InventoryComponent.h"
 #include "Core/CornucopiaTypes.h"
 #include "Data/CornucopiaDataRows.h"
 #include "GameFramework/Character.h"
@@ -12,11 +13,15 @@ class APodiumActor;
 class UAbilitySystemComponent;
 class UAnimMontage;
 class UCameraComponent;
+class UCraftingComponent;
 class UDynamicMeshComponent;
 class UGA_BlockParry;
+class UGA_ConsumeItem;
 class UGA_Dodge;
+class UGA_FieldCraft;
 class UGA_MeleeAttack;
 class UGA_RangedBow;
+class UInventoryComponent;
 class UMaterialInstanceDynamic;
 class UNavigationInvokerComponent;
 class USpringArmComponent;
@@ -178,6 +183,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
 	UTributeTokenComponent* GetTokenComponent() const { return TokenComponent; }
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Inventory")
+	UInventoryComponent* GetInventoryComponent() const { return InventoryComponent; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Crafting")
+	UCraftingComponent* GetCraftingComponent() const { return CraftingComponent; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Inventory")
+	const FFocusedInteractTarget& GetFocusedInteractTarget() const { return CachedFocusedInteractTarget; }
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
 	FName GetEquippedTokenId() const;
 
@@ -218,6 +232,8 @@ public:
 	void HandleDodgePressed();
 	void HandleEquipOrInteractPressed();
 	void HandleCycleWeaponPressed(int32 Delta = 1);
+	void HandleQuickSlotPressed(int32 SlotIndex);
+	void HandleDropItemPressed();
 
 	/** Resolves a DT_Items row (by canonical RowName or friendly alias) with CSV / verbatim C++ fallback. */
 	static bool ResolveItemDataRow(FName QueryItemId, FName& OutCanonicalId, FItemDataRow& OutRow);
@@ -285,9 +301,17 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
 	bool RequestDodge();
 
+	/** Activates GA_ConsumeItem to eat/drink/bandage an item held in UInventoryComponent. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Survival")
+	bool RequestConsumeItem(FName ItemId);
+
+	/** Activates non-pausing field crafting via UCraftingComponent / UGA_FieldCraft. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Crafting")
+	bool RequestFieldCraft(FName RecipeId);
+
 	/** Attempts to recover the nearest stuck ACornucopiaProjectile or pick up a nearby ALootPickupActor. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
-	bool TryInteractOrRecoverNearby(float SearchRadiusCm = 240.0f);
+	bool TryInteractOrRecoverNearby(float SearchRadiusCm = 260.0f);
 
 	/** Applies local CustomTimeDilation hit-stop (30/45/65/80 ms at 0.08x) on this tribute only (§2.1). */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
@@ -314,6 +338,10 @@ public:
 	void SetActiveBlockParryAbility(UGA_BlockParry* InAbility);
 	void SetActiveBowAbility(UGA_RangedBow* InAbility);
 	void SetActiveDodgeAbility(UGA_Dodge* InAbility);
+	void SetActiveFieldCraftAbility(UGA_FieldCraft* InAbility);
+	void SetActiveConsumeAbility(UGA_ConsumeItem* InAbility);
+	FName PeekPendingConsumeItemId() const { return PendingConsumeItemId; }
+	FName ConsumePendingConsumeItemId();
 	void SetLastCombatEventSummary(const FString& InSummary);
 	void NotifyBowShotReleased();
 	void NotifyThrowWeaponStarted(float WindupSec, float RecoverySec);
@@ -372,6 +400,21 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
 	bool IsParryStaggered() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Crafting")
+	bool IsCrafting() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Survival")
+	bool IsConsuming() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Survival")
+	float GetConsumeProgress() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Survival")
+	FString GetActiveConsumeLabel() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	double GetLastCombatEventWorldTime() const { return LastCombatEventWorldTime; }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
 	FString FormatCombatSummary() const;
@@ -556,6 +599,14 @@ private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Tokens", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UTributeTokenComponent> TokenComponent;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Inventory",
+	          meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInventoryComponent> InventoryComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Crafting",
+	          meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UCraftingComponent> CraftingComponent;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BloodDecalMaterial;
 
@@ -650,6 +701,13 @@ private:
 	TWeakObjectPtr<UGA_BlockParry> ActiveBlockParryAbility;
 	TWeakObjectPtr<UGA_RangedBow> ActiveBowAbility;
 	TWeakObjectPtr<UGA_Dodge> ActiveDodgeAbility;
+	TWeakObjectPtr<UGA_FieldCraft> ActiveFieldCraftAbility;
+	TWeakObjectPtr<UGA_ConsumeItem> ActiveConsumeAbility;
+
+	FFocusedInteractTarget CachedFocusedInteractTarget;
+	float InteractScanCooldownRemaining = 0.0f;
+	FName PendingConsumeItemId = NAME_None;
+	double LastCombatEventWorldTime = -100.0;
 
 	FTimerHandle HitStopTimerHandle;
 	double HitStopEndWorldTime = -1.0;
