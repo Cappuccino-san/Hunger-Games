@@ -1,0 +1,106 @@
+#include "Arena/ArenaTerrainChunk.h"
+#include "Core/CornucopiaModule.h"
+#include "Components/DynamicMeshComponent.h"
+#include "Engine/CollisionProfile.h"
+#include "Materials/MaterialInterface.h"
+#include "PhysicsEngine/BodySetup.h"
+
+AArenaTerrainChunk::AArenaTerrainChunk()
+{
+	PrimaryActorTick.bCanEverTick = false;
+
+	DynamicMeshComponent = CreateDefaultSubobject<UDynamicMeshComponent>(TEXT("DynamicMeshComponent"));
+	SetRootComponent(DynamicMeshComponent);
+
+	// Configure packaged-runtime-safe Chaos complex-as-simple async collision cooking.
+	DynamicMeshComponent->SetMobility(EComponentMobility::Static);
+	DynamicMeshComponent->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	DynamicMeshComponent->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	DynamicMeshComponent->SetCollisionObjectType(ECC_WorldStatic);
+	DynamicMeshComponent->SetCanEverAffectNavigation(true);
+	DynamicMeshComponent->CollisionType = ECollisionTraceFlag::CTF_UseComplexAsSimple;
+	DynamicMeshComponent->bUseAsyncCooking = true;
+	DynamicMeshComponent->bEnableComplexCollision = true;
+	DynamicMeshComponent->bDeferCollisionUpdates = true;
+	DynamicMeshComponent->SetCastShadow(true);
+}
+
+void AArenaTerrainChunk::InitializeChunkMesh(
+	const FIntPoint& InChunkCoord,
+	UE::Geometry::FDynamicMesh3&& InMesh,
+	UMaterialInterface* InTerrainMaterial)
+{
+	ChunkCoord = InChunkCoord;
+	bCollisionCookRequested = true;
+	bCollisionCooked = false;
+
+	if (!DynamicMeshComponent)
+	{
+		UE_LOG(LogCornucopia, Error, TEXT("AArenaTerrainChunk (%d,%d) missing DynamicMeshComponent!"),
+			ChunkCoord.X, ChunkCoord.Y);
+		return;
+	}
+
+	PreviousBodySetup = DynamicMeshComponent->GetBodySetup();
+
+	if (InTerrainMaterial)
+	{
+		DynamicMeshComponent->SetMaterial(0, InTerrainMaterial);
+	}
+
+	DynamicMeshComponent->SetMesh(MoveTemp(InMesh));
+
+	// Re-assert async complex-as-simple Chaos collision settings and kick off async cook.
+	DynamicMeshComponent->CollisionType = ECollisionTraceFlag::CTF_UseComplexAsSimple;
+	DynamicMeshComponent->bUseAsyncCooking = true;
+	DynamicMeshComponent->bEnableComplexCollision = true;
+	DynamicMeshComponent->UpdateCollision(/*bOnlyIfPending=*/false);
+
+	// Check if collision finished synchronously (e.g., if async cooking is disabled by platform/CVar).
+	PollCollisionCookCompletion();
+}
+
+bool AArenaTerrainChunk::IsCollisionCooked() const
+{
+	if (bCollisionCooked)
+	{
+		return true;
+	}
+
+	if (!bCollisionCookRequested || !DynamicMeshComponent)
+	{
+		return false;
+	}
+
+	const UBodySetup* CurrentBodySetup = DynamicMeshComponent->GetBodySetup();
+	if (!CurrentBodySetup || !CurrentBodySetup->bCreatedPhysicsMeshes)
+	{
+		return false;
+	}
+
+	// When async cooking is active, UDynamicMeshComponent constructs a new UBodySetup
+	// and swaps it into MeshBodySetup inside FinishPhysicsAsyncCook().
+	if (DynamicMeshComponent->bUseAsyncCooking && PreviousBodySetup.IsValid() && CurrentBodySetup == PreviousBodySetup.Get())
+	{
+		return false;
+	}
+
+	return DynamicMeshComponent->IsPhysicsStateCreated();
+}
+
+bool AArenaTerrainChunk::PollCollisionCookCompletion()
+{
+	if (bCollisionCooked)
+	{
+		return false;
+	}
+
+	if (IsCollisionCooked())
+	{
+		bCollisionCooked = true;
+		PreviousBodySetup.Reset();
+		return true;
+	}
+
+	return false;
+}
