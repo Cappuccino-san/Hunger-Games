@@ -15,6 +15,7 @@ class UNavigationInvokerComponent;
 class USpringArmComponent;
 class UTributeAbilitySystemComponent;
 class UTributeAttributeSet;
+class UTributeTokenComponent;
 struct FWaterConsumptionResult;
 
 UENUM(BlueprintType)
@@ -127,6 +128,23 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|GAS")
 	UTributeAttributeSet* GetTributeAttributeSet() const { return AttributeSet; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
+	UTributeTokenComponent* GetTokenComponent() const { return TokenComponent; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
+	FName GetEquippedTokenId() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
+	FGameplayTag GetEquippedTokenTag() const;
+
+	/** Equips or swaps this tribute's passive token (bounded 5%-15% GE + Token.* tag + diegetic charm) and updates
+	 * telemetry. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Tokens")
+	bool EquipTributeToken(FName TokenRowName);
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
+	UDynamicMeshComponent* GetFallbackBodyMesh() const { return FallbackBodyMesh; }
 
 	/** Drinks untreated water at the tribute's world position (biome-weighted Standard24 vs. QuarterQuell48 roll). */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Survival")
@@ -287,6 +305,9 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|GAS", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UTributeAttributeSet> AttributeSet;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Tokens", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UTributeTokenComponent> TokenComponent;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BloodDecalMaterial;

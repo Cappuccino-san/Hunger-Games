@@ -87,6 +87,9 @@ public:
 
 	void RecordArenaMetrics(uint32 InHeightfieldCRC32, int32 InPlacedPodiumCount, float InGenerationTimeSeconds);
 
+	void RecordEquippedToken(int32 TributeId, const FString& TokenRowName);
+	FString GetEquippedTokenForTribute(int32 TributeId) const;
+
 	const FString& GetCornucopiaArchetype() const { return CornucopiaArchetype; }
 	const FString& GetLootManifestHash() const { return LootManifestHash; }
 	int32 GetSpawnedLootCount() const { return SpawnedLootCount; }

@@ -122,6 +122,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
 	bool HasEquippedTokenTag() const { return GetEquippedTokenTagCount() > 0; }
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
+	FGameplayTag GetActiveTokenTag() const { return ActiveTokenTag; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
+	int32 GetActiveTokenStackCount() const;
+
+	FActiveGameplayEffectHandle GetActiveTokenEffectHandle() const { return ActiveTokenEffectHandle; }
+
 	bool RegisterActiveTokenEffect(FActiveGameplayEffectHandle Handle, FGameplayTag TokenTag);
 	void ClearActiveTokenEffect();
 

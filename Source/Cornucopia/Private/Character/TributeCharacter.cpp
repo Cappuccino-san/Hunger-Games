@@ -10,6 +10,7 @@
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
+#include "Core/CornucopiaTelemetrySubsystem.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/DamageEvents.h"
@@ -18,6 +19,7 @@
 #include "Engine/World.h"
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
+#include "GAS/TributeTokenComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/PlayerController.h"
@@ -183,9 +185,10 @@ ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer
 	FollowCamera->bUsePawnControlRotation = false;
 	FollowCamera->FieldOfView = ExploreFOVDeg;
 
-	// Custom GAS AbilitySystemComponent + 9-vital TributeAttributeSet ([M2.01])
+	// Custom GAS AbilitySystemComponent + 9-vital TributeAttributeSet ([M2.01]) + TributeTokenComponent ([M2.02])
 	AbilitySystemComponent = CreateDefaultSubobject<UTributeAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
 	AttributeSet = CreateDefaultSubobject<UTributeAttributeSet>(TEXT("AttributeSet"));
+	TokenComponent = CreateDefaultSubobject<UTributeTokenComponent>(TEXT("TokenComponent"));
 
 	// §1.4 Stage 5 Dynamic NavMesh Invoker (120 m generation, 180 m removal)
 	NavigationInvoker = CreateDefaultSubobject<UNavigationInvokerComponent>(TEXT("NavigationInvoker"));
@@ -209,6 +212,37 @@ ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer
 UAbilitySystemComponent* ATributeCharacter::GetAbilitySystemComponent() const
 {
 	return AbilitySystemComponent;
+}
+
+FName ATributeCharacter::GetEquippedTokenId() const
+{
+	return TokenComponent ? TokenComponent->GetEquippedTokenId() : NAME_None;
+}
+
+FGameplayTag ATributeCharacter::GetEquippedTokenTag() const
+{
+	return TokenComponent ? TokenComponent->GetEquippedTokenTag() : FGameplayTag();
+}
+
+bool ATributeCharacter::EquipTributeToken(FName TokenRowName)
+{
+	if (!TokenComponent)
+	{
+		return false;
+	}
+
+	const bool bEquipped = TokenComponent->EquipToken(TokenRowName);
+	if (bEquipped && TributeId >= 0)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
+			{
+				Telemetry->RecordEquippedToken(TributeId, TokenComponent->GetEquippedTokenId().ToString());
+			}
+		}
+	}
+	return bEquipped;
 }
 
 FWaterConsumptionResult ATributeCharacter::ConsumeUntreatedWater()
@@ -363,6 +397,11 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 		{
 			FallbackBodyMesh->SetVisibility(false);
 		}
+	}
+
+	if (TokenComponent && TokenComponent->HasEquippedToken())
+	{
+		TokenComponent->RefreshCharmAttachment();
 	}
 }
 

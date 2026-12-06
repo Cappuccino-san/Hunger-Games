@@ -12,6 +12,7 @@
 #include "EnhancedInputSubsystems.h"
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
+#include "GAS/TributeTokenComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
@@ -359,6 +360,11 @@ void ATributePlayerController::Tick(float DeltaSeconds)
 				GEngine->AddOnScreenDebugMessage(4101, 0.0f, FColor::White,
 				                                 FString::Printf(TEXT("[VITALS] %s"), *ASC->FormatVitalsSummary()));
 			}
+			if (const UTributeTokenComponent* TokenComp = Tribute->GetTokenComponent())
+			{
+				GEngine->AddOnScreenDebugMessage(4102, 0.0f, FColor::Yellow,
+				                                 FString::Printf(TEXT("[TOKEN] %s"), *TokenComp->FormatTokenSummary()));
+			}
 		}
 	}
 #endif
@@ -579,5 +585,51 @@ void ATributePlayerController::CornucopiaSetVital(const FString& VitalName, floa
 			UE_LOG(LogCornucopia, Log, TEXT("CornucopiaSetVital(%s=%.2f) [%s] -> %s"), *VitalName, Value,
 			       bOk ? TEXT("OK") : TEXT("UNKNOWN_VITAL"), *ASC->FormatVitalsSummary());
 		}
+	}
+}
+
+void ATributePlayerController::CornucopiaEquipToken(const FString& TokenID)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		const bool bEquipped = Tribute->EquipTributeToken(FName(*TokenID));
+		const UTributeTokenComponent* TokenComp = Tribute->GetTokenComponent();
+		const FString Summary = TokenComp ? TokenComp->FormatTokenSummary() : TEXT("TokenComponent=<missing>");
+		UE_LOG(LogCornucopia, Log, TEXT("CornucopiaEquipToken(%s) [%s] -> %s"), *TokenID,
+		       bEquipped ? TEXT("OK") : TEXT("INVALID_TOKEN"), *Summary);
+#if !UE_BUILD_SHIPPING
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(4107, 6.0f, bEquipped ? FColor::Green : FColor::Red,
+			                                 FString::Printf(TEXT("CornucopiaEquipToken(%s): %s"), *TokenID, *Summary));
+		}
+#endif
+	}
+}
+
+void ATributePlayerController::CornucopiaLogToken()
+{
+	if (const ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		const UTributeTokenComponent* TokenComp = Tribute->GetTokenComponent();
+		const UTributeAttributeSet* Attrs = Tribute->GetTributeAttributeSet();
+		const FString TokenSummary = TokenComp ? TokenComp->FormatTokenSummary() : TEXT("TokenComponent=<missing>");
+		const FString ModifiersSummary =
+		    Attrs ? FString::Printf(TEXT("BowDraw=%.2f Sprint=%.2f BleedIn=%.2f Craft=%.2f HydDrain=%.2f "
+		                                 "CrouchNoise=%.2f PoiseRegen=%.2f ToxIn=%.2f"),
+		                            Attrs->GetBowDrawStaminaCost(), Attrs->GetSprintStaminaCost(),
+		                            Attrs->GetIncomingBleedRate(), Attrs->GetCraftDurationScale(),
+		                            Attrs->GetHydrationDrainRate(), Attrs->GetCrouchNoiseRadius(),
+		                            Attrs->GetPoiseRegenRate(), Attrs->GetIncomingToxicityRate())
+		          : TEXT("Attributes=<missing>");
+
+		const FString FullMsg = FString::Printf(TEXT("%s | Modifiers: %s"), *TokenSummary, *ModifiersSummary);
+		UE_LOG(LogCornucopia, Log, TEXT("CornucopiaLogToken: %s"), *FullMsg);
+#if !UE_BUILD_SHIPPING
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(4108, 8.0f, FColor::Cyan, FullMsg);
+		}
+#endif
 	}
 }

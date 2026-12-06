@@ -94,6 +94,14 @@ FGameplayAttribute UTributeAttributeSet::FindTokenTargetAttributeByName(FName At
 	return FGameplayAttribute();
 }
 
+bool UTributeAttributeSet::IsTokenScalarAttribute(const FGameplayAttribute& Attribute)
+{
+	return Attribute == GetBowDrawStaminaCostAttribute() || Attribute == GetSprintStaminaCostAttribute() ||
+	       Attribute == GetIncomingBleedRateAttribute() || Attribute == GetCraftDurationScaleAttribute() ||
+	       Attribute == GetHydrationDrainRateAttribute() || Attribute == GetCrouchNoiseRadiusAttribute() ||
+	       Attribute == GetPoiseRegenRateAttribute() || Attribute == GetIncomingToxicityRateAttribute();
+}
+
 void UTributeAttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, float& NewValue)
 {
 	Super::PreAttributeChange(Attribute, NewValue);
@@ -152,10 +160,7 @@ void UTributeAttributeSet::ClampAttributeValue(const FGameplayAttribute& Attribu
 	{
 		NewValue = FMath::Clamp(NewValue, 0.0f, FMath::Max(1.0f, GetMaxEncumbrance()));
 	}
-	else if (Attribute == GetBowDrawStaminaCostAttribute() || Attribute == GetSprintStaminaCostAttribute() ||
-	         Attribute == GetIncomingBleedRateAttribute() || Attribute == GetCraftDurationScaleAttribute() ||
-	         Attribute == GetHydrationDrainRateAttribute() || Attribute == GetCrouchNoiseRadiusAttribute() ||
-	         Attribute == GetPoiseRegenRateAttribute() || Attribute == GetIncomingToxicityRateAttribute())
+	else if (IsTokenScalarAttribute(Attribute))
 	{
 		// §1.5 Failure Mode #5: strictly clamp every token scalar attribute inside [0.85, 1.15]
 		NewValue = FMath::Clamp(NewValue, MinTokenScalar, MaxTokenScalar);
@@ -364,6 +369,20 @@ void UTributeAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCal
 	else if (ModifiedAttr == GetEncumbranceAttribute())
 	{
 		SetEncumbrance(FMath::Clamp(GetEncumbrance(), 0.0f, GetMaxEncumbrance()));
+	}
+	else if (IsTokenScalarAttribute(ModifiedAttr))
+	{
+		// §1.5 Failure Mode #5: enforce strict [0.85, 1.15] scalar modifier bounds even for instant/override GEs
+		const float CurrentVal = ModifiedAttr.GetNumericValue(this);
+		const float ClampedVal = FMath::Clamp(CurrentVal, MinTokenScalar, MaxTokenScalar);
+		if (!FMath::IsNearlyEqual(CurrentVal, ClampedVal))
+		{
+			if (FGameplayAttributeData* AttrData = ModifiedAttr.GetGameplayAttributeData(this))
+			{
+				AttrData->SetBaseValue(ClampedVal);
+				AttrData->SetCurrentValue(ClampedVal);
+			}
+		}
 	}
 
 	SyncStatusTags(TargetASC);

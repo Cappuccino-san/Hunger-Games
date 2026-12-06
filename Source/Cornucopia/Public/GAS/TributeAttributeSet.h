@@ -60,6 +60,9 @@ public:
 	/** Resolves a DT_TributeTokens.csv TargetAttribute name into its corresponding FGameplayAttribute. */
 	static FGameplayAttribute FindTokenTargetAttributeByName(FName AttributeName);
 
+	/** Returns true if Attribute is one of the 8 Tribute Token scalar modifiers strictly clamped to [0.85, 1.15]. */
+	static bool IsTokenScalarAttribute(const FGameplayAttribute& Attribute);
+
 	/** Effective MaxStamina factoring §2.2 Nutrition < 25 (-15% MaxStamina) threshold penalty. */
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Attributes")
 	float GetEffectiveMaxStamina() const;

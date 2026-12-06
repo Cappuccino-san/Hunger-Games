@@ -56,6 +56,19 @@ void UCornucopiaTelemetrySubsystem::RecordArenaMetrics(uint32 InHeightfieldCRC32
 	GenerationTimeSeconds = InGenerationTimeSeconds;
 }
 
+void UCornucopiaTelemetrySubsystem::RecordEquippedToken(int32 TributeId, const FString& TokenRowName)
+{
+	if (TributeId >= 0 && !TokenRowName.IsEmpty())
+	{
+		EquippedTokensByTributeId.Add(TributeId, TokenRowName);
+	}
+}
+
+FString UCornucopiaTelemetrySubsystem::GetEquippedTokenForTribute(int32 TributeId) const
+{
+	return EquippedTokensByTributeId.FindRef(TributeId);
+}
+
 void UCornucopiaTelemetrySubsystem::RecordElimination(const FEliminationTelemetryRecord& Record)
 {
 	if (bSessionActive)

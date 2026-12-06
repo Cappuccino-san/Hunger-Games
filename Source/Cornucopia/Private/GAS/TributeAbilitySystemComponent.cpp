@@ -85,6 +85,7 @@ void UTributeAbilitySystemComponent::EndPlay(const EEndPlayReason::Type EndPlayR
 		World->GetTimerManager().ClearTimer(PoiseBrokenTimerHandle);
 	}
 	StopVitalsDecayEffect();
+	ClearActiveTokenEffect();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -378,13 +379,28 @@ int32 UTributeAbilitySystemComponent::GetEquippedTokenTagCount() const
 	return Count;
 }
 
+int32 UTributeAbilitySystemComponent::GetActiveTokenStackCount() const
+{
+	if (!ActiveTokenEffectHandle.IsValid())
+	{
+		return 0;
+	}
+	return GetCurrentStackCount(ActiveTokenEffectHandle);
+}
+
 bool UTributeAbilitySystemComponent::RegisterActiveTokenEffect(FActiveGameplayEffectHandle Handle,
                                                                FGameplayTag TokenTag)
 {
-	// §1.5 Failure Mode #5: strictly prevent duplicate Tribute Token stacking
-	if (!ensureMsgf(!ActiveTokenEffectHandle.IsValid() && GetEquippedTokenTagCount() <= 1,
-	                TEXT("Duplicate Tribute Token application blocked on %s (existing=%s, attempted=%s)"),
-	                *GetNameSafe(GetOwner()), *ActiveTokenTag.ToString(), *TokenTag.ToString()))
+	const int32 AppliedStackCount = Handle.IsValid() ? GetCurrentStackCount(Handle) : 0;
+
+	// §1.5 Failure Mode #5: strictly prevent duplicate Tribute Token stacking (max 1 active Token.* effect & stack ==
+	// 1)
+	if (!ensureMsgf(Handle.IsValid() && !ActiveTokenEffectHandle.IsValid() && GetEquippedTokenTagCount() <= 1 &&
+	                    AppliedStackCount <= 1,
+	                TEXT("Duplicate Tribute Token application blocked on %s (existing=%s, attempted=%s, stacks=%d, "
+	                     "tokenTags=%d)"),
+	                *GetNameSafe(GetOwner()), *ActiveTokenTag.ToString(), *TokenTag.ToString(), AppliedStackCount,
+	                GetEquippedTokenTagCount()))
 	{
 		if (Handle.IsValid())
 		{

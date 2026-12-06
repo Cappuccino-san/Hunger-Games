@@ -55,6 +55,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Rendering")
 	void ApplyRenderTierPreset(ERenderTierPreset TierPreset);
 
+	// --- [M2.02] Pre-Match Player Token Selection & Seeded AI Token Assignment ---
+	/** Pre-match selector for the player tribute's equipped token (validates against DT_TributeTokens). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Tokens")
+	bool SetSelectedPlayerToken(FName TokenRowName);
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
+	FName GetSelectedPlayerToken() const { return MatchConfig.PlayerTokenRowName; }
+
+	/** Deterministically assigns tokens for all 24/48 tributes (player selection + Tokens RNG channel for AI). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Tokens")
+	TMap<int32, FString> AssignMatchTributeTokens();
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
+	FName GetAssignedTokenForTribute(int32 TributeId) const;
+
+	const TMap<int32, FString>& GetAssignedTokensByTributeId() const { return AssignedTokensByTributeId; }
+
 	/** Records tribute elimination in telemetry & GameState (deduplicates podium landmine blasts already logged). */
 	void NotifyTributeEliminated(ATributeCharacter* Victim, AActor* InstigatorActor, AActor* CauserActor,
 	                             const FGameplayTag& DamageSourceTag);
@@ -87,6 +104,8 @@ private:
 	FString CachedArchetypeRowName;
 	FString CachedLootManifestHash;
 	FString TelemetryFileSuffix;
+	TMap<int32, FString> AssignedTokensByTributeId;
 	double ArenaGenerationStartSeconds = 0.0;
 	bool bAutoSoakAllBots = false;
+	bool bExplicitPlayerTokenSpecified = false;
 };

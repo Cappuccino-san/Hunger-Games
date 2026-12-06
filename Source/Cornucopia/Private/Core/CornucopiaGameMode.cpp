@@ -12,10 +12,13 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GAS/TributeAbilitySystemComponent.h"
+#include "GAS/TributeTokenComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
+#include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -68,6 +71,26 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 	bAutoSoakAllBots = FParse::Param(CmdLine, TEXT("AutoSoakAllBots"));
 	TelemetryFileSuffix.Reset();
 	FParse::Value(CmdLine, TEXT("-TelemetrySuffix="), TelemetryFileSuffix);
+
+	bExplicitPlayerTokenSpecified = false;
+	FString ParsedPlayerToken;
+	if (!FParse::Value(CmdLine, TEXT("-PlayerToken="), ParsedPlayerToken))
+	{
+		ParsedPlayerToken = UGameplayStatics::ParseOption(Options, TEXT("PlayerToken"));
+	}
+	if (!ParsedPlayerToken.IsEmpty())
+	{
+		if (SetSelectedPlayerToken(FName(*ParsedPlayerToken)))
+		{
+			bExplicitPlayerTokenSpecified = true;
+		}
+		else
+		{
+			UE_LOG(LogCornucopia, Warning,
+			       TEXT("ACornucopiaGameMode::InitGame: invalid PlayerToken '%s'; keeping default '%s'."),
+			       *ParsedPlayerToken, *MatchConfig.PlayerTokenRowName.ToString());
+		}
+	}
 
 	if (UGameInstance* GI = GetGameInstance())
 	{
@@ -174,13 +197,15 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 	CachedArchetypeRowName = ArchetypeRowName;
 	CachedLootManifestHash = LootManifestHash;
 
+	// Assign deterministic match tokens (pre-match player selection + isolated Tokens RNG channel for AI tributes)
+	AssignMatchTributeTokens();
+
 	if (UWorld* World = GetWorld())
 	{
 		if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
 		{
-			TMap<int32, FString> EmptyTokens;
 			Telemetry->BeginMatchSession(MatchConfig, CachedArenaLayoutHash, ArchetypeRowName, LootManifestHash,
-			                             EmptyTokens);
+			                             AssignedTokensByTributeId);
 		}
 	}
 
@@ -258,6 +283,11 @@ void ACornucopiaGameMode::RestartPlayer(AController* NewPlayer)
 		if (APodiumActor* Podium0 = GetPodiumForTribute(0))
 		{
 			Tribute->AssignToPodium(Podium0, /*InTributeId=*/0);
+			const FName AssignedToken = GetAssignedTokenForTribute(0);
+			if (!AssignedToken.IsNone())
+			{
+				Tribute->EquipTributeToken(AssignedToken);
+			}
 		}
 		else
 		{
@@ -302,6 +332,11 @@ void ACornucopiaGameMode::SeatPlayerTributesOnPodiums()
 			if (IsValid(Assigned))
 			{
 				Tribute->AssignToPodium(Assigned, NextPodiumIdx);
+				const FName AssignedToken = GetAssignedTokenForTribute(NextPodiumIdx);
+				if (!AssignedToken.IsNone())
+				{
+					Tribute->EquipTributeToken(AssignedToken);
+				}
 				++NextPodiumIdx;
 			}
 		}
@@ -569,6 +604,115 @@ void ACornucopiaGameMode::ApplyRenderTierPreset(ERenderTierPreset TierPreset)
 	}
 }
 
+bool ACornucopiaGameMode::SetSelectedPlayerToken(FName TokenRowName)
+{
+	FNamedTributeTokenEntry Resolved;
+	if (!UTributeTokenComponent::ResolveTokenEntry(TokenRowName, nullptr, Resolved))
+	{
+		return false;
+	}
+
+	MatchConfig.PlayerTokenRowName = Resolved.TokenId;
+	bExplicitPlayerTokenSpecified = true;
+	AssignedTokensByTributeId.Add(0, Resolved.TokenId.ToString());
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
+		{
+			Telemetry->RecordEquippedToken(0, Resolved.TokenId.ToString());
+		}
+
+		// If the local player tribute is already spawned (e.g. pre-match lobby or podium countdown), update live
+		if (APlayerController* PC = World->GetFirstPlayerController())
+		{
+			if (ATributeCharacter* PlayerTribute = Cast<ATributeCharacter>(PC->GetPawn()))
+			{
+				PlayerTribute->EquipTributeToken(Resolved.TokenId);
+			}
+		}
+	}
+
+	UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameMode::SetSelectedPlayerToken -> %s (%s)"),
+	       *Resolved.TokenId.ToString(), *Resolved.Row.DisplayName);
+	return true;
+}
+
+TMap<int32, FString> ACornucopiaGameMode::AssignMatchTributeTokens()
+{
+	AssignedTokensByTributeId.Reset();
+
+	TArray<FNamedTributeTokenEntry> SortedTokens;
+	UTributeTokenComponent::LoadAllTokenEntries(nullptr, SortedTokens);
+	if (SortedTokens.IsEmpty())
+	{
+		return AssignedTokensByTributeId;
+	}
+
+	// Obtain isolated Tokens RNG channel deterministically derived from MatchSeed so other channels are never perturbed
+	FRandomStream LocalTokensRng(
+	    UCornucopiaRNGSubsystem::DeriveChannelSeed(MatchConfig.MatchSeed, ECornucopiaRNGChannel::Tokens));
+	FRandomStream* TokensRng = &LocalTokensRng;
+	if (UGameInstance* GI = GetGameInstance())
+	{
+		if (UCornucopiaRNGSubsystem* RNG = GI->GetSubsystem<UCornucopiaRNGSubsystem>())
+		{
+			TokensRng = &RNG->GetStream(ECornucopiaRNGChannel::Tokens);
+			TokensRng->Initialize(
+			    UCornucopiaRNGSubsystem::DeriveChannelSeed(MatchConfig.MatchSeed, ECornucopiaRNGChannel::Tokens));
+		}
+	}
+
+	const int32 TotalTributes = MatchConfig.GetTotalTributeCount();
+	AssignedTokensByTributeId.Reserve(TotalTributes);
+
+	// Validate player pre-match selection (fallback to TOK_MockingjayPin if unset/invalid)
+	FNamedTributeTokenEntry ResolvedPlayerToken;
+	if (!UTributeTokenComponent::ResolveTokenEntry(MatchConfig.PlayerTokenRowName, nullptr, ResolvedPlayerToken))
+	{
+		ResolvedPlayerToken = SortedTokens[0];
+		for (const FNamedTributeTokenEntry& Candidate : SortedTokens)
+		{
+			if (Candidate.TokenId == FName(TEXT("TOK_MockingjayPin")))
+			{
+				ResolvedPlayerToken = Candidate;
+				break;
+			}
+		}
+		MatchConfig.PlayerTokenRowName = ResolvedPlayerToken.TokenId;
+	}
+
+	for (int32 TributeId = 0; TributeId < TotalTributes; ++TributeId)
+	{
+		const int32 RolledIndex = TokensRng->RandRange(0, SortedTokens.Num() - 1);
+		FName SelectedTokenId = SortedTokens[RolledIndex].TokenId;
+
+		// Tribute 0 uses the pre-match player selection in interactive play or whenever -PlayerToken= was explicit.
+		if (TributeId == 0 && (!bAutoSoakAllBots || bExplicitPlayerTokenSpecified))
+		{
+			SelectedTokenId = ResolvedPlayerToken.TokenId;
+		}
+
+		AssignedTokensByTributeId.Add(TributeId, SelectedTokenId.ToString());
+	}
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("ACornucopiaGameMode::AssignMatchTributeTokens READY | Seed=%d | Tributes=%d | Tribute0=%s | "
+	            "CatalogSize=%d"),
+	       MatchConfig.MatchSeed, TotalTributes, *AssignedTokensByTributeId.FindRef(0), SortedTokens.Num());
+
+	return AssignedTokensByTributeId;
+}
+
+FName ACornucopiaGameMode::GetAssignedTokenForTribute(int32 TributeId) const
+{
+	if (const FString* Found = AssignedTokensByTributeId.Find(TributeId))
+	{
+		return FName(**Found);
+	}
+	return (TributeId == 0) ? MatchConfig.PlayerTokenRowName : NAME_None;
+}
+
 void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AActor* InstigatorActor,
                                                   AActor* CauserActor, const FGameplayTag& DamageSourceTag)
 {
@@ -602,6 +746,15 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 		}
 		Record.VictimId = Victim->GetTributeId();
 		Record.AttackerId = AttackerId;
+		const FName VictimTokenId = Victim->GetEquippedTokenId();
+		Record.VictimToken =
+		    !VictimTokenId.IsNone() ? VictimTokenId.ToString() : AssignedTokensByTributeId.FindRef(Record.VictimId);
+		if (AttackerTribute && AttackerId != INDEX_NONE)
+		{
+			const FName AttackerTokenId = AttackerTribute->GetEquippedTokenId();
+			Record.AttackerToken =
+			    !AttackerTokenId.IsNone() ? AttackerTokenId.ToString() : AssignedTokensByTributeId.FindRef(AttackerId);
+		}
 		Record.DamageSourceTag = DamageSourceTag.IsValid() ? DamageSourceTag.ToString() : TEXT("Damage.Unknown");
 		Record.WorldLocation = Victim->GetActorLocation();
 		Telemetry->RecordElimination(Record);

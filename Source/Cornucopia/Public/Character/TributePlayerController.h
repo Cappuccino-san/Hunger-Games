@@ -62,6 +62,15 @@ public:
 	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
 	void CornucopiaSetVital(const FString& VitalName, float Value);
 
+	/** PIE debug command: equips (replaces) a Tribute Token by ID (e.g. TOK_MockingjayPin, TOK_SilverLocket). */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaEquipToken(const FString& TokenID);
+
+	/** PIE debug command: logs equipped Tribute Token, Token.* tag, stack count, charm socket, and all 8 modifier
+	 * values. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaLogToken();
+
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;

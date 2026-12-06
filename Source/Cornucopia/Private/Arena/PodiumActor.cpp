@@ -417,6 +417,7 @@ void APodiumActor::DetonateLandmine(AActor* ViolatingTribute, const FVector& Det
 			}
 			Record.VictimId = AssignedTributeId;
 			Record.AttackerId = INDEX_NONE;
+			Record.VictimToken = Telemetry->GetEquippedTokenForTribute(AssignedTributeId);
 			Record.DamageSourceTag = LandmineTag.ToString();
 			Record.WorldLocation = DetonationLocation;
 			Telemetry->RecordElimination(Record);
