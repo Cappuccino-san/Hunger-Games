@@ -2,6 +2,8 @@
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/CornucopiaGenerator.h"
 #include "Arena/PodiumActor.h"
+#include "Character/TributeCharacter.h"
+#include "Character/TributePlayerController.h"
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaModule.h"
 #include "Core/CornucopiaRNGSubsystem.h"
@@ -9,14 +11,18 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
+#include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 
 ACornucopiaGameMode::ACornucopiaGameMode()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	GameStateClass = ACornucopiaGameState::StaticClass();
+	DefaultPawnClass = ATributeCharacter::StaticClass();
+	PlayerControllerClass = ATributePlayerController::StaticClass();
 }
 
 void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
@@ -61,6 +67,23 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 		if (UCornucopiaRNGSubsystem* RNG = GI->GetSubsystem<UCornucopiaRNGSubsystem>())
 		{
 			RNG->InitializeMatchSeed(MatchConfig.MatchSeed);
+		}
+	}
+
+	// Prefer the thin Data-Only BP_TributeCharacter subclass when present; fallback cleanly to C++ ATributeCharacter.
+	if (DefaultPawnClass == ATributeCharacter::StaticClass())
+	{
+		static const FSoftClassPath TributeBPClassPath(
+		    TEXT("/Game/Cornucopia/Blueprints/BP_TributeCharacter.BP_TributeCharacter_C"));
+		const FString BPPkgName = TributeBPClassPath.GetLongPackageName();
+		if (!BPPkgName.IsEmpty() && FPackageName::DoesPackageExist(BPPkgName))
+		{
+			if (UClass* LoadedBPClass = TributeBPClassPath.TryLoadClass<ATributeCharacter>())
+			{
+				DefaultPawnClass = LoadedBPClass;
+				UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameMode using DefaultPawnClass=%s"),
+				       *LoadedBPClass->GetPathName());
+			}
 		}
 	}
 
@@ -157,8 +180,10 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 	       TEXT("ACornucopiaGameMode Stage 2 complete: Archetype=%s | SpawnedLoot=%d | LootManifestHash=%s"),
 	       *ArchetypeRowName, SpawnedLootCount, *LootManifestHash);
 
-	// Stage 3: Place 24 (Standard24) or 48 (QuarterQuell48) radial podium blocks & start 60 s countdown.
+	// Stage 3: Place 24 (Standard24) or 48 (QuarterQuell48) radial podium blocks, seat player tribute, & start 60 s
+	// countdown.
 	PlacePodiums();
+	SeatPlayerTributesOnPodiums();
 
 	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
 	{
@@ -166,6 +191,79 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
 		GS->OnPodiumCountdownReleased.AddDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
 		GS->BeginPodiumCountdown(ACornucopiaGameState::DefaultCountdownSeconds);
+	}
+}
+
+AActor* ACornucopiaGameMode::ChoosePlayerStart_Implementation(AController* Player)
+{
+	if (APodiumActor* Podium0 = GetPodiumForTribute(0))
+	{
+		return Podium0;
+	}
+	return Super::ChoosePlayerStart_Implementation(Player);
+}
+
+void ACornucopiaGameMode::RestartPlayer(AController* NewPlayer)
+{
+	Super::RestartPlayer(NewPlayer);
+
+	if (!IsValid(NewPlayer))
+	{
+		return;
+	}
+
+	if (ATributeCharacter* Tribute = Cast<ATributeCharacter>(NewPlayer->GetPawn()))
+	{
+		if (APodiumActor* Podium0 = GetPodiumForTribute(0))
+		{
+			Tribute->AssignToPodium(Podium0, /*InTributeId=*/0);
+		}
+		else
+		{
+			// Hold player safely suspended above arena center until Stage 1-3 terrain cook & PlacePodiums complete.
+			Tribute->SetAwaitingArenaGeneration(true);
+			Tribute->SetActorLocationAndRotation(FVector(-3800.0f, 0.0f, 1400.0f), FRotator(-15.0f, 0.0f, 0.0f), false,
+			                                     nullptr, ETeleportType::TeleportPhysics);
+			if (APlayerController* PC = Cast<APlayerController>(NewPlayer))
+			{
+				PC->SetControlRotation(FRotator(-15.0f, 0.0f, 0.0f));
+			}
+		}
+	}
+}
+
+void ACornucopiaGameMode::SeatPlayerTributesOnPodiums()
+{
+	UWorld* World = GetWorld();
+	APodiumActor* PlayerPodium = GetPodiumForTribute(0);
+	if (!World || !IsValid(PlayerPodium))
+	{
+		return;
+	}
+
+	int32 NextPodiumIdx = 0;
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* PC = It->Get();
+		if (!IsValid(PC))
+		{
+			continue;
+		}
+
+		if (!IsValid(PC->GetPawn()))
+		{
+			RestartPlayer(PC);
+		}
+
+		if (ATributeCharacter* Tribute = Cast<ATributeCharacter>(PC->GetPawn()))
+		{
+			APodiumActor* Assigned = GetPodiumForTribute(NextPodiumIdx);
+			if (IsValid(Assigned))
+			{
+				Tribute->AssignToPodium(Assigned, NextPodiumIdx);
+				++NextPodiumIdx;
+			}
+		}
 	}
 }
 

@@ -22,6 +22,8 @@ public:
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
 	virtual void StartPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void RestartPlayer(AController* NewPlayer) override;
+	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 
 	/**
 	 * Stage 3 (§1.4 / [M1.03]): places 24 podiums on a 45 m ring (Standard24) or 48 podiums on a
@@ -64,6 +66,8 @@ private:
 
 	UFUNCTION()
 	void HandleCountdownReleased();
+
+	void SeatPlayerTributesOnPodiums();
 
 	FMatchConfiguration MatchConfig;
 
