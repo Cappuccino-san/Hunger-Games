@@ -146,8 +146,27 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Loot")
 	void ReleaseAllReservationsForTribute(int32 TributeId);
 
+	/** Releases all reservations held on a slot (invoked automatically when the pickup is consumed). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Loot")
+	void ClearReservationsForSlot(int32 LootSlotIndex);
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
 	int32 GetReservationCount(int32 LootSlotIndex) const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
+	int32 GetMaxActiveReservationsAcrossAllSlots() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
+	ALootPickupActor* FindLootActorBySlotIndex(int32 LootSlotIndex) const;
+
+	/**
+	 * Queries and atomically reserves the best available unconsumed Cornucopia loot slot (< MaxReservationsPerItem)
+	 * for TributeId, scoring weapons/consumables/distance/risk deterministically without deadlocking the Star Plinth.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Loot")
+	bool TryReserveBestAvailableLoot(int32 TributeId, const FVector& BotLocation, float RiskTolerance,
+	                                 bool bNeedsWeapon, bool bNeedsConsumable, int32& OutSlotIndex,
+	                                 ALootPickupActor*& OutLootActor);
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
 	bool IsGenerated() const { return bIsGenerated; }
@@ -233,6 +252,9 @@ private:
 
 	UFUNCTION()
 	void HandleArenaReady(const FString& ArenaLayoutHash, UArenaWaypointGraph* WaypointGraph);
+
+	UFUNCTION()
+	void HandleSpawnedLootConsumed(ALootPickupActor* PickupActor, AActor* CollectorActor);
 
 	void UnbindFromArenaReady();
 	bool IsTerrainCollisionReadyGateSatisfied() const;

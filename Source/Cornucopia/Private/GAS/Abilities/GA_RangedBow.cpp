@@ -1,4 +1,5 @@
 #include "GAS/Abilities/GA_RangedBow.h"
+#include "AI/TributeAIController.h"
 #include "Arena/LootPickupActor.h"
 #include "Camera/CameraComponent.h"
 #include "Character/BallisticProjectile.h"
@@ -178,48 +179,53 @@ FVector UGA_RangedBow::ComputeLaunchOriginAndVelocity(const ATributeCharacter* T
 
 	OutLaunchOrigin = Tribute->GetActorLocation() + FVector(0.0f, 0.0f, 54.0f) + AimForward * 38.0f + AimRight * 12.0f;
 
-	// Converge projectile cleanly onto the 3P OTS camera center crosshair hit point across Pawns + World geometry
+	// Converge projectile cleanly onto the 3P OTS camera center crosshair hit point for human players;
+	// AI tributes aim directly via GetBaseAimRotation() (Controller ControlRotation / FocalPoint).
 	FVector AimDirection = AimForward;
-	if (const UCameraComponent* Cam = Tribute->GetFollowCamera())
+	if (Tribute->IsPlayerControlled())
 	{
-		const FVector CamStart = Cam->GetComponentLocation();
-		const FVector CamForward = Cam->GetForwardVector();
-		const FVector CamEnd = CamStart + CamForward * 15000.0f;
-
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaBowCrosshair), false, Tribute);
-		FCollisionObjectQueryParams ObjParams;
-		ObjParams.AddObjectTypesToQuery(ECC_Pawn);
-		ObjParams.AddObjectTypesToQuery(ECC_PhysicsBody);
-		ObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
-		ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
-
-		FVector TargetPoint = CamEnd;
-		if (const UWorld* World = GetWorld())
+		if (const UCameraComponent* Cam = Tribute->GetFollowCamera())
 		{
-			TArray<FHitResult> CamHits;
-			if (World->LineTraceMultiByObjectType(CamHits, CamStart, CamEnd, ObjParams, Params))
+			const FVector CamStart = Cam->GetComponentLocation();
+			const FVector CamForward = Cam->GetForwardVector();
+			const FVector CamEnd = CamStart + CamForward * 15000.0f;
+
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaBowCrosshair), false, Tribute);
+			FCollisionObjectQueryParams ObjParams;
+			ObjParams.AddObjectTypesToQuery(ECC_Pawn);
+			ObjParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+			ObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
+			ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+
+			FVector TargetPoint = CamEnd;
+			if (const UWorld* World = GetWorld())
 			{
-				CamHits.Sort([](const FHitResult& A, const FHitResult& B) { return A.Distance < B.Distance; });
-				for (const FHitResult& CamHit : CamHits)
+				TArray<FHitResult> CamHits;
+				if (World->LineTraceMultiByObjectType(CamHits, CamStart, CamEnd, ObjParams, Params))
 				{
-					const AActor* HitActor = CamHit.GetActor();
-					if (!HitActor || HitActor == Tribute || Cast<ALootPickupActor>(HitActor) != nullptr ||
-					    Cast<ACornucopiaProjectile>(HitActor) != nullptr)
+					CamHits.Sort([](const FHitResult& A, const FHitResult& B) { return A.Distance < B.Distance; });
+					for (const FHitResult& CamHit : CamHits)
 					{
-						continue;
-					}
-					// Require target point to be genuinely in front of the muzzle plane (avoids backward convergence)
-					const float ForwardDistFromMuzzle =
-					    static_cast<float>(FVector::DotProduct(CamHit.ImpactPoint - OutLaunchOrigin, CamForward));
-					if (ForwardDistFromMuzzle > 40.0f)
-					{
-						TargetPoint = CamHit.ImpactPoint;
-						break;
+						const AActor* HitActor = CamHit.GetActor();
+						if (!HitActor || HitActor == Tribute || Cast<ALootPickupActor>(HitActor) != nullptr ||
+						    Cast<ACornucopiaProjectile>(HitActor) != nullptr)
+						{
+							continue;
+						}
+						// Require target point to be genuinely in front of the muzzle plane (avoids backward
+						// convergence)
+						const float ForwardDistFromMuzzle =
+						    static_cast<float>(FVector::DotProduct(CamHit.ImpactPoint - OutLaunchOrigin, CamForward));
+						if (ForwardDistFromMuzzle > 40.0f)
+						{
+							TargetPoint = CamHit.ImpactPoint;
+							break;
+						}
 					}
 				}
 			}
+			AimDirection = (TargetPoint - OutLaunchOrigin).GetSafeNormal();
 		}
-		AimDirection = (TargetPoint - OutLaunchOrigin).GetSafeNormal();
 	}
 
 	return AimDirection * LaunchSpeed;
@@ -269,6 +275,8 @@ void UGA_RangedBow::FireBallisticProjectile(ATributeCharacter* Tribute)
 
 	Tribute->PlayWeaponDrawMontage(ActiveArchetype, /*bRelease=*/true);
 	Tribute->NotifyBowShotReleased();
+	ATributeAIController::ReportTributeNoiseEvent(Tribute, FName(TEXT("BowShot")),
+	                                              ATributeAIController::RangedActionNoiseRadiusCm, 1.0f);
 	if (UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent())
 	{
 		ASC->NotifyCombatEngagement();

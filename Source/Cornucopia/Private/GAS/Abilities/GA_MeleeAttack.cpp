@@ -1,4 +1,5 @@
 #include "GAS/Abilities/GA_MeleeAttack.h"
+#include "AI/TributeAIController.h"
 #include "AbilitySystemInterface.h"
 #include "Character/TributeCharacter.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -173,6 +174,9 @@ void UGA_MeleeAttack::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	Tribute->SetActiveMeleeAbility(this);
 	Tribute->BeginMeleeAimAlignment(WindupDuration + ActiveDuration * 0.65f);
 	Tribute->PlayWeaponAttackMontage(ActiveArchetype, bIsHeavySwing);
+	ATributeAIController::ReportTributeNoiseEvent(
+	    Tribute, bIsHeavySwing ? FName(TEXT("MeleeHeavy")) : FName(TEXT("MeleeLight")),
+	    ATributeAIController::MeleeActionNoiseRadiusCm * (bIsHeavySwing ? 1.15f : 0.90f), 1.0f);
 	ASC->NotifyCombatEngagement();
 
 	if (UWorld* World = GetWorld())

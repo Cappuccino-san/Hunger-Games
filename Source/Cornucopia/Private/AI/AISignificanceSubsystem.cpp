@@ -1,4 +1,5 @@
 #include "AI/AISignificanceSubsystem.h"
+#include "AI/TributeAIController.h"
 #include "AIController.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/ArenaWaypointGraph.h"
@@ -504,6 +505,11 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 	Record.CurrentTier = NewTier;
 	Record.bTierAppliedOnce = true;
 	Bot->SetAISignificanceTier(NewTier);
+
+	if (ATributeAIController* TributeAICon = Cast<ATributeAIController>(AICon))
+	{
+		TributeAICon->OnSignificanceTierChanged(OldTier, NewTier);
+	}
 
 	if (bWasAppliedBefore && OldTier != NewTier)
 	{
@@ -1319,6 +1325,20 @@ int32 UAISignificanceSubsystem::SpawnBotTributes(int32 BotCount, bool bDistribut
 
 		Bot->SetTributeId(TributeId);
 		Bot->SetIsAISimulatedTribute(true);
+
+		// Possess with ATributeAIController and roll deterministic match personality ([M3.02])
+		if (!IsValid(Bot->GetController()))
+		{
+			FActorSpawnParameters CtrlParams;
+			CtrlParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			if (ATributeAIController* BotController = World->SpawnActor<ATributeAIController>(
+			        ATributeAIController::StaticClass(), SpawnLoc, SpawnRot, CtrlParams))
+			{
+				const int32 ActiveSeed = GM ? GM->GetMatchConfig().MatchSeed : SeededMatchSeed;
+				BotController->InitializeForMatch(ActiveSeed, TributeId);
+				BotController->Possess(Bot);
+			}
+		}
 
 		if (IsValid(TargetPodium))
 		{

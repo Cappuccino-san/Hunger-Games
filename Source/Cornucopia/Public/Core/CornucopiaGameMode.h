@@ -52,6 +52,21 @@ public:
 
 	const TArray<TObjectPtr<APodiumActor>>& GetSpawnedPodiums() const { return SpawnedPodiums; }
 
+	/** Spawns & possesses 23 (Standard24) or 47 (QuarterQuell48) AI tributes onto Podiums 1..N-1 ([M3.02]). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
+	int32 SpawnAITributesOnPodiums();
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
+	void ClearSpawnedAITributes();
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|AI")
+	int32 GetSpawnedAITributeCount() const { return SpawnedAITributes.Num(); }
+
+	const TArray<TObjectPtr<ATributeCharacter>>& GetSpawnedAITributes() const { return SpawnedAITributes; }
+
+	/** Overrides match mode & seed cleanly for headless verification tests before PlacePodiums/SpawnAITributes. */
+	void ConfigureMatchForTest(int32 InSeed, EMatchMode InMode);
+
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Rendering")
 	void ApplyRenderTierPreset(ERenderTierPreset TierPreset);
 
@@ -99,6 +114,9 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<APodiumActor>> SpawnedPodiums;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<ATributeCharacter>> SpawnedAITributes;
 
 	FString CachedArenaLayoutHash;
 	FString CachedArchetypeRowName;

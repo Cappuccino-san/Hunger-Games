@@ -1,4 +1,5 @@
 #include "GAS/Abilities/GA_ThrowWeapon.h"
+#include "AI/TributeAIController.h"
 #include "Arena/LootPickupActor.h"
 #include "Camera/CameraComponent.h"
 #include "Character/BallisticProjectile.h"
@@ -173,42 +174,48 @@ void UGA_ThrowWeapon::ReleaseThrownProjectile()
 	    Tribute->GetActorLocation() + FVector(0.0f, 0.0f, 56.0f) + AimForward * 46.0f + AimRight * 18.0f;
 
 	FVector LaunchDir = AimForward;
-	if (const UCameraComponent* Cam = Tribute->GetFollowCamera())
+	if (Tribute->IsPlayerControlled())
 	{
-		const FVector CamStart = Cam->GetComponentLocation();
-		const FVector CamForward = Cam->GetForwardVector();
-		const FVector CamEnd = CamStart + CamForward * 12000.0f;
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaThrowCrosshair), false, Tribute);
-		FCollisionObjectQueryParams ObjParams;
-		ObjParams.AddObjectTypesToQuery(ECC_Pawn);
-		ObjParams.AddObjectTypesToQuery(ECC_PhysicsBody);
-		ObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
-		ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
-
-		FVector TargetPoint = CamEnd;
-		TArray<FHitResult> CamHits;
-		if (World->LineTraceMultiByObjectType(CamHits, CamStart, CamEnd, ObjParams, Params))
+		if (const UCameraComponent* Cam = Tribute->GetFollowCamera())
 		{
-			CamHits.Sort([](const FHitResult& A, const FHitResult& B) { return A.Distance < B.Distance; });
-			for (const FHitResult& CamHit : CamHits)
+			const FVector CamStart = Cam->GetComponentLocation();
+			const FVector CamForward = Cam->GetForwardVector();
+			const FVector CamEnd = CamStart + CamForward * 12000.0f;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaThrowCrosshair), false, Tribute);
+			FCollisionObjectQueryParams ObjParams;
+			ObjParams.AddObjectTypesToQuery(ECC_Pawn);
+			ObjParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+			ObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
+			ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+
+			FVector TargetPoint = CamEnd;
+			TArray<FHitResult> CamHits;
+			if (World->LineTraceMultiByObjectType(CamHits, CamStart, CamEnd, ObjParams, Params))
 			{
-				const AActor* HitActor = CamHit.GetActor();
-				if (!HitActor || HitActor == Tribute || Cast<ALootPickupActor>(HitActor) != nullptr ||
-				    Cast<ACornucopiaProjectile>(HitActor) != nullptr)
+				CamHits.Sort([](const FHitResult& A, const FHitResult& B) { return A.Distance < B.Distance; });
+				for (const FHitResult& CamHit : CamHits)
 				{
-					continue;
-				}
-				const float ForwardDistFromMuzzle =
-				    static_cast<float>(FVector::DotProduct(CamHit.ImpactPoint - LaunchOrigin, CamForward));
-				if (ForwardDistFromMuzzle > 40.0f)
-				{
-					TargetPoint = CamHit.ImpactPoint;
-					break;
+					const AActor* HitActor = CamHit.GetActor();
+					if (!HitActor || HitActor == Tribute || Cast<ALootPickupActor>(HitActor) != nullptr ||
+					    Cast<ACornucopiaProjectile>(HitActor) != nullptr)
+					{
+						continue;
+					}
+					const float ForwardDistFromMuzzle =
+					    static_cast<float>(FVector::DotProduct(CamHit.ImpactPoint - LaunchOrigin, CamForward));
+					if (ForwardDistFromMuzzle > 40.0f)
+					{
+						TargetPoint = CamHit.ImpactPoint;
+						break;
+					}
 				}
 			}
+			LaunchDir = (TargetPoint - LaunchOrigin).GetSafeNormal();
 		}
-		LaunchDir = (TargetPoint - LaunchOrigin).GetSafeNormal();
 	}
+
+	ATributeAIController::ReportTributeNoiseEvent(Tribute, FName(TEXT("ThrowWeapon")),
+	                                              ATributeAIController::RangedActionNoiseRadiusCm, 0.9f);
 
 	FCornucopiaProjectileLaunchParams Params;
 	Params.SourceItemId = ThrownItemId;

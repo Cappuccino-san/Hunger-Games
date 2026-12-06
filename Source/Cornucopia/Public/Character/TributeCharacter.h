@@ -303,6 +303,21 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
 	bool RequestDodge();
 
+	/** Starts ballistic bow/sling draw via GA_RangedBow (AI & Blueprint entry point). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	bool RequestBowDraw();
+
+	/** Releases an active ballistic bow/sling draw cleanly (AI & Blueprint entry point). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	void ReleaseBowDraw();
+
+	/** AI locomotion gait helpers (respect encumbrance, stamina, and crouch capsule bounds). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
+	void SetAIWantsToSprint(bool bShouldSprint);
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
+	void SetAIWantsToCrouch(bool bShouldCrouch);
+
 	/** Activates GA_ConsumeItem to eat/drink/bandage an item held in UInventoryComponent. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Survival")
 	bool RequestConsumeItem(FName ItemId);
@@ -749,6 +764,7 @@ private:
 	float BowReleaseFollowThroughRemaining = 0.0f;
 	float ThrowAnimRemainingSeconds = 0.0f;
 	float ThrowAnimTotalSeconds = 0.48f;
+	float FootstepNoiseAccumulator = 0.0f;
 	float TargetMeleeAimYaw = 0.0f;
 	float MeleeAimAlignRemaining = 0.0f;
 	bool bMeleeAimAlignActive = false;

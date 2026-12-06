@@ -1,5 +1,6 @@
 #include "Character/TributeCharacter.h"
 #include "AI/AISignificanceSubsystem.h"
+#include "AI/TributeAIController.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Arena/LootPickupActor.h"
@@ -189,6 +190,8 @@ void AppendOrientedBeamXZ(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& St
 ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 {
 	PrimaryActorTick.bCanEverTick = true;
+	AIControllerClass = ATributeAIController::StaticClass();
+	AutoPossessAI = EAutoPossessAI::Disabled;
 
 	// Capsule tuned to match RecastNavMesh AgentRadius=34 / AgentHeight=180 and APodiumActor::GetTributeSpawnTransform
 	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
@@ -683,6 +686,44 @@ void ATributeCharacter::Tick(float DeltaSeconds)
 	TickCombat(DeltaSeconds);
 	UpdateBloodTrailDecals(DeltaSeconds);
 	UpdateFallbackVisualPose(DeltaSeconds);
+
+	// Periodic footstep hearing stimuli scaled by biome/water surface and CrouchNoiseRadius token ([M3.02])
+	if (!IsPodiumLocked() && CurrentAISignificanceTier != EAISignificanceTier::Tier2_AbstractedOffscreen)
+	{
+		const UCharacterMovementComponent* MoveComp = GetCharacterMovement();
+		const float Speed2D = MoveComp ? static_cast<float>(MoveComp->Velocity.Size2D()) : 0.0f;
+		if (MoveComp && !MoveComp->IsFalling() && Speed2D > 45.0f)
+		{
+			FootstepNoiseAccumulator += DeltaSeconds;
+			const float Cadence = (CurrentGait == ETributeGait::Sprint) ? 0.32f : 0.48f;
+			if (FootstepNoiseAccumulator >= Cadence)
+			{
+				FootstepNoiseAccumulator = 0.0f;
+				float BaseRadius = ATributeAIController::JogFootstepNoiseRadiusCm;
+				FName StepTag(TEXT("FootstepJog"));
+				if (bIsCrouched || CurrentGait == ETributeGait::Crouch)
+				{
+					BaseRadius = ATributeAIController::CrouchFootstepNoiseRadiusCm;
+					StepTag = FName(TEXT("FootstepCrouch"));
+				}
+				else if (CurrentGait == ETributeGait::Sprint || CurrentGait == ETributeGait::Slide)
+				{
+					BaseRadius = ATributeAIController::SprintFootstepNoiseRadiusCm;
+					StepTag = FName(TEXT("FootstepSprint"));
+				}
+				else if (CurrentGait == ETributeGait::Walk)
+				{
+					BaseRadius = ATributeAIController::WalkFootstepNoiseRadiusCm;
+					StepTag = FName(TEXT("FootstepWalk"));
+				}
+				ATributeAIController::ReportTributeNoiseEvent(this, StepTag, BaseRadius, 1.0f);
+			}
+		}
+		else
+		{
+			FootstepNoiseAccumulator = 0.0f;
+		}
+	}
 
 	// Belt-and-suspenders [M1.03] step-off check whenever assigned to an armed podium during countdown
 	if (APodiumActor* Podium = AssignedPodium.Get())
@@ -1773,10 +1814,13 @@ void ATributeCharacter::ApplyPodiumLockState(bool bLocked)
 		}
 		else if (!bIsDead && !bAwaitingArenaGeneration)
 		{
-			MoveComp->GravityScale = DefaultGravityScale;
-			if (MoveComp->MovementMode == MOVE_None)
+			if (!bIsAISimulatedTribute || CurrentAISignificanceTier != EAISignificanceTier::Tier2_AbstractedOffscreen)
 			{
-				MoveComp->SetMovementMode(MOVE_Walking);
+				MoveComp->GravityScale = DefaultGravityScale;
+				if (MoveComp->MovementMode == MOVE_None)
+				{
+					MoveComp->SetMovementMode(MOVE_Walking);
+				}
 			}
 		}
 	}
@@ -2274,6 +2318,56 @@ bool ATributeCharacter::RequestDodge()
 		return false;
 	}
 	return AbilitySystemComponent->TryActivateAbilityByClass(UGA_Dodge::StaticClass());
+}
+
+bool ATributeCharacter::RequestBowDraw()
+{
+	if (!AbilitySystemComponent || bIsDead || IsPodiumLocked() || !IsRangedWeaponEquipped())
+	{
+		return false;
+	}
+	if (IsBowDrawing())
+	{
+		return true;
+	}
+	return AbilitySystemComponent->TryActivateAbilityByClass(UGA_RangedBow::StaticClass());
+}
+
+void ATributeCharacter::ReleaseBowDraw()
+{
+	if (UGA_RangedBow* ActiveBow = ActiveBowAbility.Get())
+	{
+		ActiveBow->ReleaseShot();
+	}
+	bRangedAimHoldStarted = false;
+}
+
+void ATributeCharacter::SetAIWantsToSprint(bool bShouldSprint)
+{
+	if (bShouldSprint && !bIsDead && !IsPodiumLocked() && !bIsCrouched && !IsConsuming() && !IsCrafting())
+	{
+		bWantsToSprint = true;
+	}
+	else
+	{
+		bWantsToSprint = false;
+	}
+}
+
+void ATributeCharacter::SetAIWantsToCrouch(bool bShouldCrouch)
+{
+	if (bShouldCrouch)
+	{
+		bWantsToSprint = false;
+		if (!bIsCrouched)
+		{
+			Crouch();
+		}
+	}
+	else if (bIsCrouched)
+	{
+		UnCrouch();
+	}
 }
 
 bool ATributeCharacter::RequestConsumeItem(FName ItemId)

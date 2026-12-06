@@ -1,4 +1,6 @@
 #include "Core/CornucopiaGameMode.h"
+#include "AI/AISignificanceSubsystem.h"
+#include "AI/TributeAIController.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/CornucopiaGenerator.h"
 #include "Arena/PodiumActor.h"
@@ -213,10 +215,11 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 	       TEXT("ACornucopiaGameMode Stage 2 complete: Archetype=%s | SpawnedLoot=%d | LootManifestHash=%s"),
 	       *ArchetypeRowName, SpawnedLootCount, *LootManifestHash);
 
-	// Stage 3: Place 24 (Standard24) or 48 (QuarterQuell48) radial podium blocks, seat player tribute, & start 60 s
-	// countdown.
+	// Stage 3: Place 24 (Standard24) or 48 (QuarterQuell48) radial podium blocks, seat player & AI tributes,
+	// & start 60 s countdown.
 	PlacePodiums();
 	SeatPlayerTributesOnPodiums();
+	SpawnAITributesOnPodiums();
 
 	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
 	{
@@ -381,6 +384,137 @@ void ACornucopiaGameMode::ClearPodiums()
 APodiumActor* ACornucopiaGameMode::GetPodiumForTribute(int32 TributeIndex) const
 {
 	return SpawnedPodiums.IsValidIndex(TributeIndex) ? SpawnedPodiums[TributeIndex].Get() : nullptr;
+}
+
+void ACornucopiaGameMode::ConfigureMatchForTest(int32 InSeed, EMatchMode InMode)
+{
+	MatchConfig.MatchSeed = InSeed;
+	MatchConfig.MatchMode = InMode;
+}
+
+void ACornucopiaGameMode::ClearSpawnedAITributes()
+{
+	for (TObjectPtr<ATributeCharacter>& Bot : SpawnedAITributes)
+	{
+		if (IsValid(Bot))
+		{
+			if (AController* Ctrl = Bot->GetController())
+			{
+				Ctrl->UnPossess();
+				Ctrl->Destroy();
+			}
+			Bot->Destroy();
+		}
+	}
+	SpawnedAITributes.Reset();
+}
+
+int32 ACornucopiaGameMode::SpawnAITributesOnPodiums()
+{
+	ClearSpawnedAITributes();
+
+	UWorld* World = GetWorld();
+	if (!World || SpawnedPodiums.Num() < 2)
+	{
+		return 0;
+	}
+
+	const int32 TotalTributes = MatchConfig.GetTotalTributeCount();
+	const int32 TargetAICount = FMath::Min(TotalTributes - 1, SpawnedPodiums.Num() - 1);
+	if (TargetAICount <= 0)
+	{
+		return 0;
+	}
+
+	if (AssignedTokensByTributeId.Num() < TotalTributes)
+	{
+		AssignMatchTributeTokens();
+	}
+
+	UClass* BotClass = (DefaultPawnClass && DefaultPawnClass->IsChildOf(ATributeCharacter::StaticClass()))
+	                       ? DefaultPawnClass.Get()
+	                       : ATributeCharacter::StaticClass();
+
+	UAISignificanceSubsystem* AISig = World->GetSubsystem<UAISignificanceSubsystem>();
+	if (AISig)
+	{
+		AISig->InitializeAIRNG(MatchConfig.MatchSeed);
+	}
+
+	FActorSpawnParameters PawnParams;
+	PawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	FActorSpawnParameters CtrlParams;
+	CtrlParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	SpawnedAITributes.Reserve(TargetAICount);
+	int32 RushBotCount = 0;
+
+	for (int32 TributeId = 1; TributeId <= TargetAICount; ++TributeId)
+	{
+		APodiumActor* Podium = GetPodiumForTribute(TributeId);
+		if (!IsValid(Podium))
+		{
+			continue;
+		}
+
+		const FTransform SpawnXform = Podium->GetTributeSpawnTransform(ATributeCharacter::DefaultCapsuleHalfHeightCm);
+		ATributeCharacter* Bot = World->SpawnActor<ATributeCharacter>(BotClass, SpawnXform.GetLocation(),
+		                                                              SpawnXform.GetRotation().Rotator(), PawnParams);
+		if (!IsValid(Bot))
+		{
+			continue;
+		}
+
+		Bot->SetTributeId(TributeId);
+		Bot->SetIsAISimulatedTribute(true);
+
+		ATributeAIController* AIController =
+		    World->SpawnActor<ATributeAIController>(ATributeAIController::StaticClass(), SpawnXform.GetLocation(),
+		                                            SpawnXform.GetRotation().Rotator(), CtrlParams);
+		if (IsValid(AIController))
+		{
+			AIController->InitializeForMatch(MatchConfig.MatchSeed, TributeId);
+			AIController->Possess(Bot);
+			if (AIController->WantsCornucopiaRush())
+			{
+				++RushBotCount;
+			}
+		}
+
+		// Lock AI tribute safely atop launch pedestal facing inward during -60 s -> 0 s countdown
+		Bot->AssignToPodium(Podium, TributeId);
+
+		const FName AssignedToken = GetAssignedTokenForTribute(TributeId);
+		if (!AssignedToken.IsNone())
+		{
+			Bot->EquipTributeToken(AssignedToken);
+		}
+
+		if (AISig)
+		{
+			AISig->RegisterAITribute(Bot);
+		}
+
+		SpawnedAITributes.Add(Bot);
+	}
+
+	if (AISig && !SpawnedAITributes.IsEmpty())
+	{
+		FVector ViewerLoc = FVector::ZeroVector;
+		if (const APodiumActor* Podium0 = GetPodiumForTribute(0))
+		{
+			ViewerLoc = Podium0->GetActorLocation();
+		}
+		AISig->UpdateTiers(ViewerLoc, 0.0f);
+	}
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("ACornucopiaGameMode::SpawnAITributesOnPodiums READY | Mode=%s | SpawnedAI=%d/%d | RushSplit=%d rush "
+	            "/ %d bolt"),
+	       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
+	       SpawnedAITributes.Num(), TargetAICount, RushBotCount, SpawnedAITributes.Num() - RushBotCount);
+
+	return SpawnedAITributes.Num();
 }
 
 int32 ACornucopiaGameMode::PlacePodiums()
@@ -555,6 +689,12 @@ int32 ACornucopiaGameMode::PlacePodiums()
 	            "deg | WaterViolations=%d | FlattenedPads=%d"),
 	       bIsQuarterQuell ? TEXT("QuarterQuell48") : TEXT("Standard24"), SpawnedPodiums.Num(), TotalPodiums,
 	       MinSpacingM, MaxMeasuredSlopeDeg, WaterViolationCount, FlattenedPadCount);
+
+	if (ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
+	{
+		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
+		GS->OnPodiumCountdownReleased.AddDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
+	}
 
 	OnPodiumsPlaced.Broadcast(SpawnedPodiums.Num());
 	return SpawnedPodiums.Num();

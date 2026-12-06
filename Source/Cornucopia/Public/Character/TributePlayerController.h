@@ -131,6 +131,11 @@ public:
 	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|AI")
 	void CornucopiaSpawnBots(int32 Count = 0);
 
+	/** PIE debug command: logs all active ATributeAIController states, RiskTolerance splits, reservations & unstuck
+	 * counts. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|AI")
+	void CornucopiaLogAI();
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	UCornucopiaHUDWidget* GetCornucopiaHUDWidget() const { return HUDWidget; }
 

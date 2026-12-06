@@ -1960,6 +1960,7 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 
 			Pickup->InitializeFromItemRow(RolledItem->ItemID, RolledItem->Row, Quantity, SlotId, HalfExtentCm,
 			                              VerifiedGapCm, LootVisualMaterial);
+			Pickup->OnLootConsumed.AddDynamic(this, &ACornucopiaGenerator::HandleSpawnedLootConsumed);
 			SpawnedLootActors.Add(Pickup);
 
 			FSpawnedLootRecord Record;
@@ -2346,11 +2347,30 @@ void ACornucopiaGenerator::PushManifestToTelemetry() const
 	}
 }
 
+void ACornucopiaGenerator::HandleSpawnedLootConsumed(ALootPickupActor* PickupActor, AActor* /*CollectorActor*/)
+{
+	if (IsValid(PickupActor))
+	{
+		ClearReservationsForSlot(PickupActor->GetLootSlotIndex());
+	}
+}
+
 bool ACornucopiaGenerator::TryReserveLootItem(int32 LootSlotIndex, int32 TributeId)
 {
 	if (LootSlotIndex < 0 || TributeId < 0)
 	{
 		return false;
+	}
+
+	// Refuse reserving a spawned slot whose pickup has already been claimed or destroyed
+	if (SpawnedLootRecords.IsValidIndex(LootSlotIndex))
+	{
+		const ALootPickupActor* Pickup = SpawnedLootRecords[LootSlotIndex].PickupActor.Get();
+		if (!IsValid(Pickup) || Pickup->IsConsumed())
+		{
+			LootReservationsBySlot.Remove(LootSlotIndex);
+			return false;
+		}
 	}
 
 	TArray<int32>& Claimants = LootReservationsBySlot.FindOrAdd(LootSlotIndex);
@@ -2391,6 +2411,11 @@ void ACornucopiaGenerator::ReleaseAllReservationsForTribute(int32 TributeId)
 	}
 }
 
+void ACornucopiaGenerator::ClearReservationsForSlot(int32 LootSlotIndex)
+{
+	LootReservationsBySlot.Remove(LootSlotIndex);
+}
+
 int32 ACornucopiaGenerator::GetReservationCount(int32 LootSlotIndex) const
 {
 	if (const TArray<int32>* Claimants = LootReservationsBySlot.Find(LootSlotIndex))
@@ -2398,4 +2423,140 @@ int32 ACornucopiaGenerator::GetReservationCount(int32 LootSlotIndex) const
 		return Claimants->Num();
 	}
 	return 0;
+}
+
+int32 ACornucopiaGenerator::GetMaxActiveReservationsAcrossAllSlots() const
+{
+	int32 MaxCount = 0;
+	for (const TPair<int32, TArray<int32>>& Pair : LootReservationsBySlot)
+	{
+		MaxCount = FMath::Max(MaxCount, Pair.Value.Num());
+	}
+	return MaxCount;
+}
+
+ALootPickupActor* ACornucopiaGenerator::FindLootActorBySlotIndex(int32 LootSlotIndex) const
+{
+	if (SpawnedLootRecords.IsValidIndex(LootSlotIndex) && SpawnedLootRecords[LootSlotIndex].SlotIndex == LootSlotIndex)
+	{
+		ALootPickupActor* Direct = SpawnedLootRecords[LootSlotIndex].PickupActor.Get();
+		return (IsValid(Direct) && !Direct->IsConsumed()) ? Direct : nullptr;
+	}
+
+	for (const FSpawnedLootRecord& Rec : SpawnedLootRecords)
+	{
+		if (Rec.SlotIndex == LootSlotIndex)
+		{
+			ALootPickupActor* Found = Rec.PickupActor.Get();
+			return (IsValid(Found) && !Found->IsConsumed()) ? Found : nullptr;
+		}
+	}
+	return nullptr;
+}
+
+bool ACornucopiaGenerator::TryReserveBestAvailableLoot(int32 TributeId, const FVector& BotLocation, float RiskTolerance,
+                                                       bool bNeedsWeapon, bool bNeedsConsumable, int32& OutSlotIndex,
+                                                       ALootPickupActor*& OutLootActor)
+{
+	OutSlotIndex = INDEX_NONE;
+	OutLootActor = nullptr;
+
+	if (TributeId < 0 || SpawnedLootRecords.IsEmpty())
+	{
+		return false;
+	}
+
+	const float ClampedRisk = FMath::Clamp(RiskTolerance, 0.0f, 1.0f);
+	int32 BestSlotIndex = INDEX_NONE;
+	ALootPickupActor* BestActor = nullptr;
+	float BestScore = -TNumericLimits<float>::Max();
+
+	for (const FSpawnedLootRecord& Rec : SpawnedLootRecords)
+	{
+		ALootPickupActor* Pickup = Rec.PickupActor.Get();
+		if (!IsValid(Pickup) || Pickup->IsConsumed())
+		{
+			continue;
+		}
+
+		// Check reservation capacity (allow if TributeId already holds a reservation on this slot)
+		const TArray<int32>* Claimants = LootReservationsBySlot.Find(Rec.SlotIndex);
+		const int32 ExistingClaimants = Claimants ? Claimants->Num() : 0;
+		const bool bAlreadyMine = Claimants && Claimants->Contains(TributeId);
+		if (!bAlreadyMine && ExistingClaimants >= MaxReservationsPerItem)
+		{
+			continue;
+		}
+
+		const FName Cat = Pickup->GetCategory();
+		const FName Tier = Pickup->GetLootTier();
+		const float DistMeters = static_cast<float>(FVector::Dist2D(BotLocation, Pickup->GetActorLocation())) * 0.01f;
+
+		float Score = 0.0f;
+		// Strong preference for weapons when unarmed; balanced utility once armed
+		if (Cat == FName(TEXT("Weapon")))
+		{
+			Score += bNeedsWeapon ? 120.0f : 22.0f;
+		}
+		else if (Cat == FName(TEXT("Medical")) || Cat == FName(TEXT("Consumable")))
+		{
+			Score += bNeedsConsumable ? 68.0f : 34.0f;
+		}
+		else if (Cat == FName(TEXT("Gear")))
+		{
+			Score += 52.0f;
+		}
+		else if (Cat == FName(TEXT("Ammo")))
+		{
+			Score += bNeedsWeapon ? 18.0f : 42.0f;
+		}
+		else
+		{
+			Score += 14.0f;
+		}
+
+		// Tier preference modulated by RiskTolerance: bold bots dive Center; cautious bots favor Outer/Mid
+		if (Tier == FName(TEXT("Center")))
+		{
+			Score += FMath::Lerp(-15.0f, 45.0f, ClampedRisk);
+		}
+		else if (Tier == FName(TEXT("Mid")))
+		{
+			Score += 15.0f;
+		}
+		else
+		{
+			Score += FMath::Lerp(32.0f, -5.0f, ClampedRisk);
+		}
+
+		// Penalize contested slots (1 existing claimant) so bots spread out cleanly across the plinth
+		if (!bAlreadyMine && ExistingClaimants > 0)
+		{
+			Score -= 28.0f;
+		}
+
+		// Distance penalty (closer loot preferred) + deterministic slot tie-break
+		Score -= DistMeters * 1.45f;
+		Score -= static_cast<float>(Rec.SlotIndex) * 0.001f;
+
+		if (Score > BestScore)
+		{
+			BestScore = Score;
+			BestSlotIndex = Rec.SlotIndex;
+			BestActor = Pickup;
+		}
+	}
+
+	if (BestSlotIndex != INDEX_NONE && IsValid(BestActor))
+	{
+		ReleaseAllReservationsForTribute(TributeId);
+		if (TryReserveLootItem(BestSlotIndex, TributeId))
+		{
+			OutSlotIndex = BestSlotIndex;
+			OutLootActor = BestActor;
+			return true;
+		}
+	}
+
+	return false;
 }

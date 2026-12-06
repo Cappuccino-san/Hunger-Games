@@ -1,5 +1,7 @@
 #include "Character/TributePlayerController.h"
 #include "AI/AISignificanceSubsystem.h"
+#include "AI/TributeAIController.h"
+#include "Arena/CornucopiaGenerator.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Blueprint/UserWidget.h"
 #include "Camera/PlayerCameraManager.h"
@@ -1369,4 +1371,62 @@ void ATributePlayerController::CornucopiaSpawnBots(int32 Count)
 #endif
 		}
 	}
+}
+
+void ATributePlayerController::CornucopiaLogAI()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	int32 TotalAI = 0;
+	int32 RushBots = 0;
+	int32 ActiveReservations = 0;
+	int32 TotalRecoveries = 0;
+	int32 TotalStuckFlags = 0;
+
+	for (TActorIterator<ATributeAIController> It(World); It; ++It)
+	{
+		const ATributeAIController* AICon = *It;
+		if (!IsValid(AICon))
+		{
+			continue;
+		}
+		++TotalAI;
+		if (AICon->WantsCornucopiaRush())
+		{
+			++RushBots;
+		}
+		if (AICon->GetReservedLootSlotIndex() != INDEX_NONE)
+		{
+			++ActiveReservations;
+		}
+		TotalRecoveries += AICon->GetTotalUnstuckRecoveries();
+		TotalStuckFlags += AICon->GetStuckAgentFlagCount();
+		UE_LOG(LogCornucopia, Log, TEXT("  %s"), *AICon->FormatAIDebugSummary());
+	}
+
+	int32 MaxPerItem = 0;
+	for (TActorIterator<ACornucopiaGenerator> It(World); It; ++It)
+	{
+		if (IsValid(*It))
+		{
+			MaxPerItem = FMath::Max(MaxPerItem, It->GetMaxActiveReservationsAcrossAllSlots());
+		}
+	}
+
+	const FString Header = FString::Printf(
+	    TEXT("AIControllers=%d | Rush=%d Bolt=%d | ActiveReservations=%d (MaxPerSlot=%d/%d) | UnstuckRecoveries=%d | "
+	         "StuckFlags=%d"),
+	    TotalAI, RushBots, TotalAI - RushBots, ActiveReservations, MaxPerItem,
+	    ACornucopiaGenerator::MaxReservationsPerItem, TotalRecoveries, TotalStuckFlags);
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaLogAI: %s"), *Header);
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(4122, 10.0f, FColor::Yellow, FString::Printf(TEXT("[AI] %s"), *Header));
+	}
+#endif
 }

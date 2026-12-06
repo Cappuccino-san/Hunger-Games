@@ -1,4 +1,5 @@
 #include "GAS/Abilities/GA_FieldCraft.h"
+#include "AI/TributeAIController.h"
 #include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
 #include "Core/CornucopiaGameplayTags.h"
@@ -94,6 +95,8 @@ void UGA_FieldCraft::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	CraftComp->NotifyAbilityCraftStarted(this, ActiveEntry, EffectiveDurationSeconds);
 	Tribute->SetLastCombatEventSummary(
 	    FString::Printf(TEXT("CRAFTING %s (%.1f s)..."), *ActiveEntry.Row.DisplayName, EffectiveDurationSeconds));
+	ATributeAIController::ReportTributeNoiseEvent(Tribute, FName(TEXT("FieldCraft")),
+	                                              ActiveEntry.Row.NoiseRadiusMeters * 100.0f, 0.85f);
 
 	UE_LOG(LogCornucopia, Log, TEXT("UGA_FieldCraft[%s] started %s | Duration=%.2f s | Noise=%.1f m"),
 	       *Tribute->GetName(), *ActiveEntry.RecipeId.ToString(), EffectiveDurationSeconds,
