@@ -25,10 +25,8 @@ AArenaTerrainChunk::AArenaTerrainChunk()
 	DynamicMeshComponent->SetCastShadow(true);
 }
 
-void AArenaTerrainChunk::InitializeChunkMesh(
-	const FIntPoint& InChunkCoord,
-	UE::Geometry::FDynamicMesh3&& InMesh,
-	UMaterialInterface* InTerrainMaterial)
+void AArenaTerrainChunk::InitializeChunkMesh(const FIntPoint& InChunkCoord, UE::Geometry::FDynamicMesh3&& InMesh,
+                                             UMaterialInterface* InTerrainMaterial)
 {
 	ChunkCoord = InChunkCoord;
 	bCollisionCookRequested = true;
@@ -36,8 +34,8 @@ void AArenaTerrainChunk::InitializeChunkMesh(
 
 	if (!DynamicMeshComponent)
 	{
-		UE_LOG(LogCornucopia, Error, TEXT("AArenaTerrainChunk (%d,%d) missing DynamicMeshComponent!"),
-			ChunkCoord.X, ChunkCoord.Y);
+		UE_LOG(LogCornucopia, Error, TEXT("AArenaTerrainChunk (%d,%d) missing DynamicMeshComponent!"), ChunkCoord.X,
+		       ChunkCoord.Y);
 		return;
 	}
 
@@ -80,7 +78,8 @@ bool AArenaTerrainChunk::IsCollisionCooked() const
 
 	// When async cooking is active, UDynamicMeshComponent constructs a new UBodySetup
 	// and swaps it into MeshBodySetup inside FinishPhysicsAsyncCook().
-	if (DynamicMeshComponent->bUseAsyncCooking && PreviousBodySetup.IsValid() && CurrentBodySetup == PreviousBodySetup.Get())
+	if (DynamicMeshComponent->bUseAsyncCooking && PreviousBodySetup.IsValid() &&
+	    CurrentBodySetup == PreviousBodySetup.Get())
 	{
 		return false;
 	}

@@ -58,8 +58,8 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 		}
 	}
 
-	UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameMode::InitGame Seed=%d Mode=%d Tributes=%d"),
-		MatchConfig.MatchSeed, static_cast<int32>(MatchConfig.MatchMode), MatchConfig.GetTotalTributeCount());
+	UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameMode::InitGame Seed=%d Mode=%d Tributes=%d"), MatchConfig.MatchSeed,
+	       static_cast<int32>(MatchConfig.MatchMode), MatchConfig.GetTotalTributeCount());
 }
 
 void ACornucopiaGameMode::StartPlay()

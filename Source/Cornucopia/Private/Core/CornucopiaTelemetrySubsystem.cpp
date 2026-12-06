@@ -7,12 +7,11 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 
-void UCornucopiaTelemetrySubsystem::BeginMatchSession(
-	const FMatchConfiguration& InConfig,
-	const FString& InArenaLayoutHash,
-	const FString& InCornucopiaArchetype,
-	const FString& InLootManifestHash,
-	const TMap<int32, FString>& InEquippedTokens)
+void UCornucopiaTelemetrySubsystem::BeginMatchSession(const FMatchConfiguration& InConfig,
+                                                      const FString& InArenaLayoutHash,
+                                                      const FString& InCornucopiaArchetype,
+                                                      const FString& InLootManifestHash,
+                                                      const TMap<int32, FString>& InEquippedTokens)
 {
 	ActiveConfig = InConfig;
 	ArenaLayoutHash = InArenaLayoutHash;
@@ -55,24 +54,21 @@ void UCornucopiaTelemetrySubsystem::RecordUnnavigableSpawn(int32 TributeId, cons
 	if (bSessionActive)
 	{
 		++UnnavigableSpawnCount;
-		UE_LOG(LogCornucopia, Error, TEXT("Unnavigable spawn detected for TributeId=%d at %s"),
-			TributeId, *AttemptedLocation.ToCompactString());
+		UE_LOG(LogCornucopia, Error, TEXT("Unnavigable spawn detected for TributeId=%d at %s"), TributeId,
+		       *AttemptedLocation.ToCompactString());
 	}
 }
 
-bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(
-	int32 WinnerTributeId,
-	float TotalDurationSeconds,
-	FString& OutFilePath)
+bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(int32 WinnerTributeId, float TotalDurationSeconds,
+                                                          FString& OutFilePath)
 {
 	if (!bSessionActive)
 	{
 		return false;
 	}
 
-	const FString ModeString = ActiveConfig.MatchMode == EMatchMode::QuarterQuell48
-		? TEXT("QuarterQuell48")
-		: TEXT("Standard24");
+	const FString ModeString =
+	    ActiveConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24");
 
 	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
 	Root->SetNumberField(TEXT("MatchSeed"), ActiveConfig.MatchSeed);
@@ -147,9 +143,11 @@ bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(
 
 	const FString TelemetryDir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Telemetry"));
 	IFileManager::Get().MakeDirectory(*TelemetryDir, true);
-	OutFilePath = FPaths::Combine(TelemetryDir, FString::Printf(TEXT("match_%s_%d.json"), *ModeString, ActiveConfig.MatchSeed));
+	OutFilePath =
+	    FPaths::Combine(TelemetryDir, FString::Printf(TEXT("match_%s_%d.json"), *ModeString, ActiveConfig.MatchSeed));
 
-	const bool bSaved = FFileHelper::SaveStringToFile(OutputString, *OutFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	const bool bSaved =
+	    FFileHelper::SaveStringToFile(OutputString, *OutFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	bSessionActive = false;
 
 	UE_LOG(LogCornucopia, Log, TEXT("Telemetry exported (%s): %s"), bSaved ? TEXT("OK") : TEXT("FAILED"), *OutFilePath);

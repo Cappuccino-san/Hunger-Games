@@ -78,12 +78,9 @@ class CORNUCOPIA_API UCornucopiaTelemetrySubsystem : public UWorldSubsystem
 	GENERATED_BODY()
 
 public:
-	void BeginMatchSession(
-		const FMatchConfiguration& InConfig,
-		const FString& InArenaLayoutHash,
-		const FString& InCornucopiaArchetype,
-		const FString& InLootManifestHash,
-		const TMap<int32, FString>& InEquippedTokens);
+	void BeginMatchSession(const FMatchConfiguration& InConfig, const FString& InArenaLayoutHash,
+	                       const FString& InCornucopiaArchetype, const FString& InLootManifestHash,
+	                       const TMap<int32, FString>& InEquippedTokens);
 
 	void RecordElimination(const FEliminationTelemetryRecord& Record);
 	void RecordGamemakerTrigger(const FGamemakerTelemetryRecord& Record);

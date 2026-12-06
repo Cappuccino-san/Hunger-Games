@@ -8,41 +8,42 @@
 
 namespace
 {
-	constexpr int32 HFDim = 513;
-	constexpr int32 MetaDim = 512;
-	constexpr float ArenaSizeCm = 102400.0f;
+constexpr int32 HFDim = 513;
+constexpr int32 MetaDim = 512;
+constexpr float ArenaSizeCm = 102400.0f;
 
-	float SampleHeightfieldBilinear(const TArray<float>& HeightfieldCm513, float WorldX, float WorldY)
+float SampleHeightfieldBilinear(const TArray<float>& HeightfieldCm513, float WorldX, float WorldY)
+{
+	if (HeightfieldCm513.Num() != HFDim * HFDim)
 	{
-		if (HeightfieldCm513.Num() != HFDim * HFDim)
-		{
-			return 0.0f;
-		}
-		const float U = FMath::Clamp((WorldX + UArenaWaypointGraph::ArenaHalfExtentCm) / ArenaSizeCm, 0.0f, 1.0f) * (HFDim - 1);
-		const float V = FMath::Clamp((WorldY + UArenaWaypointGraph::ArenaHalfExtentCm) / ArenaSizeCm, 0.0f, 1.0f) * (HFDim - 1);
-		const int32 X0 = FMath::Clamp(FMath::FloorToInt(U), 0, HFDim - 1);
-		const int32 Y0 = FMath::Clamp(FMath::FloorToInt(V), 0, HFDim - 1);
-		const int32 X1 = FMath::Min(X0 + 1, HFDim - 1);
-		const int32 Y1 = FMath::Min(Y0 + 1, HFDim - 1);
-		const float Fx = U - static_cast<float>(X0);
-		const float Fy = V - static_cast<float>(Y0);
-
-		const float H00 = HeightfieldCm513[Y0 * HFDim + X0];
-		const float H10 = HeightfieldCm513[Y0 * HFDim + X1];
-		const float H01 = HeightfieldCm513[Y1 * HFDim + X0];
-		const float H11 = HeightfieldCm513[Y1 * HFDim + X1];
-
-		return FMath::Lerp(FMath::Lerp(H00, H10, Fx), FMath::Lerp(H01, H11, Fx), Fy);
+		return 0.0f;
 	}
+	const float U =
+	    FMath::Clamp((WorldX + UArenaWaypointGraph::ArenaHalfExtentCm) / ArenaSizeCm, 0.0f, 1.0f) * (HFDim - 1);
+	const float V =
+	    FMath::Clamp((WorldY + UArenaWaypointGraph::ArenaHalfExtentCm) / ArenaSizeCm, 0.0f, 1.0f) * (HFDim - 1);
+	const int32 X0 = FMath::Clamp(FMath::FloorToInt(U), 0, HFDim - 1);
+	const int32 Y0 = FMath::Clamp(FMath::FloorToInt(V), 0, HFDim - 1);
+	const int32 X1 = FMath::Min(X0 + 1, HFDim - 1);
+	const int32 Y1 = FMath::Min(Y0 + 1, HFDim - 1);
+	const float Fx = U - static_cast<float>(X0);
+	const float Fy = V - static_cast<float>(Y0);
+
+	const float H00 = HeightfieldCm513[Y0 * HFDim + X0];
+	const float H10 = HeightfieldCm513[Y0 * HFDim + X1];
+	const float H01 = HeightfieldCm513[Y1 * HFDim + X0];
+	const float H11 = HeightfieldCm513[Y1 * HFDim + X1];
+
+	return FMath::Lerp(FMath::Lerp(H00, H10, Fx), FMath::Lerp(H01, H11, Fx), Fy);
 }
+} // namespace
 
 FIntPoint UArenaWaypointGraph::WorldToGridCoord(const FVector& WorldLocation)
 {
 	const float NormX = (WorldLocation.X + ArenaHalfExtentCm) / CellSpacingCm;
 	const float NormY = (WorldLocation.Y + ArenaHalfExtentCm) / CellSpacingCm;
-	return FIntPoint(
-		FMath::Clamp(FMath::FloorToInt(NormX), 0, GraphResolution - 1),
-		FMath::Clamp(FMath::FloorToInt(NormY), 0, GraphResolution - 1));
+	return FIntPoint(FMath::Clamp(FMath::FloorToInt(NormX), 0, GraphResolution - 1),
+	                 FMath::Clamp(FMath::FloorToInt(NormY), 0, GraphResolution - 1));
 }
 
 FVector UArenaWaypointGraph::GridCoordToWorldXY(const FIntPoint& Coord)
@@ -52,13 +53,10 @@ FVector UArenaWaypointGraph::GridCoordToWorldXY(const FIntPoint& Coord)
 	return FVector(WorldX, WorldY, 0.0f);
 }
 
-bool UArenaWaypointGraph::BuildAndValidatePostCollisionCook(
-	UWorld* World,
-	const TArray<float>& HeightfieldCm513,
-	const TArray<float>& WaterDepthCm512,
-	const TArray<uint8>& BiomeGrid512,
-	float MaxSlopeDeg,
-	float MaxWaterCm)
+bool UArenaWaypointGraph::BuildAndValidatePostCollisionCook(UWorld* World, const TArray<float>& HeightfieldCm513,
+                                                            const TArray<float>& WaterDepthCm512,
+                                                            const TArray<uint8>& BiomeGrid512, float MaxSlopeDeg,
+                                                            float MaxWaterCm)
 {
 	const double StartTimeSec = FPlatformTime::Seconds();
 
@@ -89,9 +87,8 @@ bool UArenaWaypointGraph::BuildAndValidatePostCollisionCook(
 			const int32 MetaIdx = MetaY * MetaDim + MetaX;
 
 			Node.WaterDepthCm = WaterDepthCm512.IsValidIndex(MetaIdx) ? WaterDepthCm512[MetaIdx] : 0.0f;
-			Node.Biome = BiomeGrid512.IsValidIndex(MetaIdx)
-				? static_cast<EBiomeArchetype>(BiomeGrid512[MetaIdx])
-				: EBiomeArchetype::DensePineForest;
+			Node.Biome = BiomeGrid512.IsValidIndex(MetaIdx) ? static_cast<EBiomeArchetype>(BiomeGrid512[MetaIdx])
+			                                                : EBiomeArchetype::DensePineForest;
 
 			bool bGotSurface = false;
 			if (World)
@@ -102,7 +99,8 @@ bool UArenaWaypointGraph::BuildAndValidatePostCollisionCook(
 				if (World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_WorldStatic, TraceParams))
 				{
 					Node.WorldLocation = Hit.ImpactPoint;
-					const float UpDot = static_cast<float>(FMath::Clamp(FVector::DotProduct(Hit.ImpactNormal.GetSafeNormal(), FVector::UpVector), -1.0, 1.0));
+					const float UpDot = static_cast<float>(FMath::Clamp(
+					    FVector::DotProduct(Hit.ImpactNormal.GetSafeNormal(), FVector::UpVector), -1.0, 1.0));
 					Node.SlopeDegrees = FMath::RadiansToDegrees(FMath::Acos(UpDot));
 					bGotSurface = true;
 					++PhysicsTraceHits;
@@ -132,10 +130,7 @@ bool UArenaWaypointGraph::BuildAndValidatePostCollisionCook(
 	}
 
 	// Step 2: Connect 8-way walkable neighbors with edge slope validation.
-	static constexpr int32 Offsets[8][2] = {
-		{ 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
-		{ 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 }
-	};
+	static constexpr int32 Offsets[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
 
 	const float MaxEdgeTan = FMath::Tan(FMath::DegreesToRadians(MaxSlopeDeg));
 
@@ -194,7 +189,8 @@ bool UArenaWaypointGraph::BuildAndValidatePostCollisionCook(
 				const int32 CandidateIdx = GridCoordToIndex(CX, CY);
 				if (Nodes[CandidateIdx].bWalkable)
 				{
-					const float DistSq = static_cast<float>(FVector::DistSquared2D(Nodes[CandidateIdx].WorldLocation, FVector::ZeroVector));
+					const float DistSq = static_cast<float>(
+					    FVector::DistSquared2D(Nodes[CandidateIdx].WorldLocation, FVector::ZeroVector));
 					if (DistSq < BestDistSq)
 					{
 						BestDistSq = DistSq;
@@ -234,8 +230,10 @@ bool UArenaWaypointGraph::BuildAndValidatePostCollisionCook(
 	const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeSec) * 1000.0;
 
 	UE_LOG(LogCornucopia, Log,
-		TEXT("UArenaWaypointGraph validated post-collision-cook in %.2f ms | TraceHits=%d/%d | Walkable=%d | Reachable=%d | Isolated=%d"),
-		ElapsedMs, PhysicsTraceHits, Nodes.Num(), TotalWalkableNodes, ReachableNodeCount, GetUnreachableIslandNodeCount());
+	       TEXT("UArenaWaypointGraph validated post-collision-cook in %.2f ms | TraceHits=%d/%d | Walkable=%d | "
+	            "Reachable=%d | Isolated=%d"),
+	       ElapsedMs, PhysicsTraceHits, Nodes.Num(), TotalWalkableNodes, ReachableNodeCount,
+	       GetUnreachableIslandNodeCount());
 
 	return ReachableNodeCount > 0;
 }
@@ -284,7 +282,8 @@ int32 UArenaWaypointGraph::FindNearestReachableNode(const FVector& WorldLocation
 	return BestIdx;
 }
 
-bool UArenaWaypointGraph::FindPath(const FVector& StartWorld, const FVector& GoalWorld, TArray<FVector>& OutWaypoints) const
+bool UArenaWaypointGraph::FindPath(const FVector& StartWorld, const FVector& GoalWorld,
+                                   TArray<FVector>& OutWaypoints) const
 {
 	OutWaypoints.Reset();
 	if (!bIsValidated)
@@ -325,7 +324,8 @@ bool UArenaWaypointGraph::FindPath(const FVector& StartWorld, const FVector& Goa
 	OpenHeap.Reserve(128);
 
 	GScore[StartIdx] = 0.0f;
-	OpenHeap.HeapPush({ StartIdx, static_cast<float>(FVector::Dist2D(Nodes[StartIdx].WorldLocation, Nodes[GoalIdx].WorldLocation)) });
+	OpenHeap.HeapPush(
+	    {StartIdx, static_cast<float>(FVector::Dist2D(Nodes[StartIdx].WorldLocation, Nodes[GoalIdx].WorldLocation))});
 
 	while (OpenHeap.Num() > 0)
 	{
@@ -360,14 +360,16 @@ bool UArenaWaypointGraph::FindPath(const FVector& StartWorld, const FVector& Goa
 				continue;
 			}
 
-			const float StepCost = static_cast<float>(FVector::Dist2D(CurrentNode.WorldLocation, Nodes[NeighborIdx].WorldLocation));
+			const float StepCost =
+			    static_cast<float>(FVector::Dist2D(CurrentNode.WorldLocation, Nodes[NeighborIdx].WorldLocation));
 			const float TentativeG = GScore[Current.NodeIdx] + StepCost;
 			if (TentativeG < GScore[NeighborIdx])
 			{
 				CameFrom[NeighborIdx] = Current.NodeIdx;
 				GScore[NeighborIdx] = TentativeG;
-				const float H = static_cast<float>(FVector::Dist2D(Nodes[NeighborIdx].WorldLocation, Nodes[GoalIdx].WorldLocation));
-				OpenHeap.HeapPush({ NeighborIdx, TentativeG + H });
+				const float H =
+				    static_cast<float>(FVector::Dist2D(Nodes[NeighborIdx].WorldLocation, Nodes[GoalIdx].WorldLocation));
+				OpenHeap.HeapPush({NeighborIdx, TentativeG + H});
 			}
 		}
 	}

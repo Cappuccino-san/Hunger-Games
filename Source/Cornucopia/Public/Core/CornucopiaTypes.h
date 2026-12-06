@@ -75,28 +75,13 @@ struct CORNUCOPIA_API FMatchConfiguration
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Match")
 	ERenderTierPreset RenderTier = ERenderTierPreset::Tier_A_SoftwareLumen;
 
-	int32 GetTotalTributeCount() const
-	{
-		return MatchMode == EMatchMode::QuarterQuell48 ? 48 : 24;
-	}
+	int32 GetTotalTributeCount() const { return MatchMode == EMatchMode::QuarterQuell48 ? 48 : 24; }
 
-	float GetLootScaleMultiplier() const
-	{
-		return MatchMode == EMatchMode::QuarterQuell48 ? 1.8f : 1.0f;
-	}
+	float GetLootScaleMultiplier() const { return MatchMode == EMatchMode::QuarterQuell48 ? 1.8f : 1.0f; }
 
-	float GetPodiumInnerRadiusMeters() const
-	{
-		return MatchMode == EMatchMode::QuarterQuell48 ? 68.0f : 45.0f;
-	}
+	float GetPodiumInnerRadiusMeters() const { return MatchMode == EMatchMode::QuarterQuell48 ? 68.0f : 45.0f; }
 
-	float GetPodiumOuterRadiusMeters() const
-	{
-		return MatchMode == EMatchMode::QuarterQuell48 ? 75.0f : 45.0f;
-	}
+	float GetPodiumOuterRadiusMeters() const { return MatchMode == EMatchMode::QuarterQuell48 ? 75.0f : 45.0f; }
 
-	float GetGamemakerStallThresholdSeconds() const
-	{
-		return MatchMode == EMatchMode::QuarterQuell48 ? 60.0f : 90.0f;
-	}
+	float GetGamemakerStallThresholdSeconds() const { return MatchMode == EMatchMode::QuarterQuell48 ? 60.0f : 90.0f; }
 };

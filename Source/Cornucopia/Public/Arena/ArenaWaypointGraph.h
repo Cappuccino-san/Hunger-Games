@@ -53,7 +53,7 @@ class CORNUCOPIA_API UArenaWaypointGraph : public UObject
 
 public:
 	static constexpr int32 GraphResolution = 32;
-	static constexpr float CellSpacingCm = 3200.0f; // 32 m per coarse cell (32 * 32 m = 1024 m)
+	static constexpr float CellSpacingCm = 3200.0f;      // 32 m per coarse cell (32 * 32 m = 1024 m)
 	static constexpr float ArenaHalfExtentCm = 51200.0f; // 512 m half-extent
 	static constexpr float MaxWalkableSlopeDegrees = 38.0f;
 	static constexpr float MaxWadableWaterDepthCm = 45.0f;
@@ -64,13 +64,10 @@ public:
 	 * from the Cornucopia center (0,0).
 	 * Must only be invoked after all 64 AArenaTerrainChunk actors have completed collision cooking.
 	 */
-	bool BuildAndValidatePostCollisionCook(
-		UWorld* World,
-		const TArray<float>& HeightfieldCm513,
-		const TArray<float>& WaterDepthCm512,
-		const TArray<uint8>& BiomeGrid512,
-		float MaxSlopeDeg = MaxWalkableSlopeDegrees,
-		float MaxWaterCm = MaxWadableWaterDepthCm);
+	bool BuildAndValidatePostCollisionCook(UWorld* World, const TArray<float>& HeightfieldCm513,
+	                                       const TArray<float>& WaterDepthCm512, const TArray<uint8>& BiomeGrid512,
+	                                       float MaxSlopeDeg = MaxWalkableSlopeDegrees,
+	                                       float MaxWaterCm = MaxWadableWaterDepthCm);
 
 	/** True once collision-gated bake & BFS flood-fill have completed. */
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena|Navigation")

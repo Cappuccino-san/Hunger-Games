@@ -34,10 +34,8 @@ public:
 	 * Assigns a pre-built GeometryCore FDynamicMesh3 to this chunk, applies the optional
 	 * master terrain material, and kicks off async Chaos complex-as-simple collision cooking.
 	 */
-	void InitializeChunkMesh(
-		const FIntPoint& InChunkCoord,
-		UE::Geometry::FDynamicMesh3&& InMesh,
-		UMaterialInterface* InTerrainMaterial = nullptr);
+	void InitializeChunkMesh(const FIntPoint& InChunkCoord, UE::Geometry::FDynamicMesh3&& InMesh,
+	                         UMaterialInterface* InTerrainMaterial = nullptr);
 
 	/**
 	 * Polls whether the most recently requested Chaos complex-as-simple collision cook

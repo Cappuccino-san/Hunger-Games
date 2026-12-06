@@ -11,10 +11,8 @@ class UArenaWaypointGraph;
 class UDataTable;
 class UMaterialInterface;
 
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
-	FOnCornucopiaArenaReady,
-	const FString&, ArenaLayoutHash,
-	UArenaWaypointGraph*, WaypointGraph);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCornucopiaArenaReady, const FString&, ArenaLayoutHash,
+                                             UArenaWaypointGraph*, WaypointGraph);
 
 USTRUCT(BlueprintType)
 struct CORNUCOPIA_API FBiomeVoronoiSite
@@ -64,7 +62,7 @@ public:
 	static constexpr float ArenaHalfExtentCm = 51200.0f; // [-512 m, +512 m]
 	static constexpr int32 VertsPerChunkAxis = 65;       // 64 quads/chunk = 2.0 m spacing
 	static constexpr int32 QuadsPerChunkAxis = 64;
-	static constexpr float VertexSpacingCm = 200.0f;     // 2.0 m vertex spacing
+	static constexpr float VertexSpacingCm = 200.0f;                              // 2.0 m vertex spacing
 	static constexpr int32 GlobalGridDim = ChunksPerAxis * QuadsPerChunkAxis + 1; // 513
 	static constexpr int32 MetaGridDim = ChunksPerAxis * QuadsPerChunkAxis;       // 512 (2.0 m/texel)
 	static constexpr float WaterTableZCm = -220.0f;
@@ -129,7 +127,8 @@ public:
 	 * confirms BFS reachability from Cornucopia center (0,0), slope <= MaxSlopeDeg, and water depth <= 0.
 	 */
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
-	bool IsLocationValidForSpawn(const FVector& WorldLocation, float MaxSlopeDeg = 22.0f, bool bAllowShallowWater = false) const;
+	bool IsLocationValidForSpawn(const FVector& WorldLocation, float MaxSlopeDeg = 22.0f,
+	                             bool bAllowShallowWater = false) const;
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
 	float SampleHeightAtWorldXY(float WorldX, float WorldY) const;
@@ -149,7 +148,8 @@ public:
 	const TArray<uint8>& GetWalkabilityGrid512() const { return WalkabilityGrid512; }
 	const TArray<float>& GetWaterDepthGrid512() const { return WaterDepthCm512; }
 
-	/** Fired on the Game Thread once 64/64 chunks complete async Chaos collision cook and WaypointGraph BFS finishes. */
+	/** Fired on the Game Thread once 64/64 chunks complete async Chaos collision cook and WaypointGraph BFS finishes.
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "Cornucopia|Arena")
 	FOnCornucopiaArenaReady OnArenaReady;
 
