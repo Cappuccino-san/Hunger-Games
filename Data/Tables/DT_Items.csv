@@ -1,0 +1,22 @@
+---,DisplayName,Category,WeaponArchetype,LootTier,WeightKg,BaseDamage,PoiseDamage,BleedApplyRate,StaminaCost,RangeMeters,bThrowable,bRecoverable,RestoreHealth,RestoreHydration,RestoreNutrition,ToxicityDelta,MaxStack,SpawnWeight
+WPN_CombatKnife,Combat Knife,Weapon,CombatKnife,Mid,0.45,22.0,18.0,2.5,11.0,1.7,True,True,0.0,0.0,0.0,0.0,1,1.35
+WPN_HuntingSpear,Hunting Spear,Weapon,Spear,Center,2.10,36.0,34.0,3.2,18.0,2.7,True,True,0.0,0.0,0.0,0.0,1,1.00
+WPN_ImprovisedSpear,Improvised Wooden Spear,Weapon,Spear,Outer,1.60,26.0,24.0,1.8,16.0,2.5,True,True,0.0,0.0,0.0,0.0,1,0.50
+WPN_Hatchet,Camp Hatchet,Weapon,Hatchet,Center,1.45,32.0,42.0,2.8,17.0,1.9,False,False,0.0,0.0,0.0,0.0,1,1.10
+WPN_Machete,Heavy Machete,Weapon,Hatchet,Center,1.70,38.0,40.0,3.8,19.0,2.1,False,False,0.0,0.0,0.0,0.0,1,0.85
+WPN_RecurveBow,Recurve Hunting Bow,Weapon,RecurveBow,Center,1.30,44.0,22.0,2.2,9.0,75.0,False,False,0.0,0.0,0.0,0.0,1,0.75
+WPN_ImprovisedSling,Leather Sling,Weapon,ImprovisedSling,Outer,0.30,18.0,28.0,0.0,10.0,40.0,False,False,0.0,0.0,0.0,0.0,1,1.25
+AMMO_Arrow,Broadhead Arrow,Ammo,RecurveBow,Mid,0.06,0.0,0.0,0.0,0.0,0.0,False,True,0.0,0.0,0.0,0.0,12,1.40
+AMMO_SlingStone,River Sling Stone,Ammo,ImprovisedSling,Outer,0.12,0.0,0.0,0.0,0.0,0.0,True,False,0.0,0.0,0.0,0.0,16,1.60
+CONS_WaterPurified,Purified Water Canteen,Consumable,None,Mid,0.90,0.0,0.0,0.0,0.0,0.0,False,False,0.0,48.0,0.0,-8.0,2,1.10
+CONS_WaterUntreated,Untreated River Water,Consumable,None,Outer,0.90,0.0,0.0,0.0,0.0,0.0,False,False,0.0,36.0,0.0,35.0,2,0.00
+CONS_RationPack,Capitol Dried Rations,Consumable,None,Mid,0.55,0.0,0.0,0.0,0.0,0.0,False,False,5.0,0.0,50.0,0.0,3,1.20
+MED_Bandage,Cloth Bandage,Medical,None,Outer,0.15,0.0,0.0,0.0,0.0,0.0,False,False,22.0,0.0,0.0,0.0,4,1.30
+MED_AntidoteVial,Sponsor Antidote Vial,Medical,None,Center,0.20,0.0,0.0,0.0,0.0,0.0,False,False,15.0,10.0,0.0,-100.0,2,0.55
+TRAP_Snare,Wire Snare Trap,Trap,None,Outer,0.70,18.0,100.0,1.5,12.0,1.5,False,True,0.0,0.0,0.0,0.0,2,0.80
+MAT_ClothScrap,Torn Cloth Scrap,Material,None,Outer,0.10,0.0,0.0,0.0,0.0,0.0,False,False,0.0,0.0,0.0,0.0,8,1.50
+MAT_HardwoodBranch,Seasoned Hardwood Branch,Material,None,Outer,0.80,0.0,0.0,0.0,0.0,0.0,False,False,0.0,0.0,0.0,0.0,6,1.50
+MAT_Cordage,Braided Cordage,Material,None,Outer,0.15,0.0,0.0,0.0,0.0,0.0,False,False,0.0,0.0,0.0,0.0,8,1.40
+MAT_MedicinalHerb,Bitterroot Herb,Material,None,Outer,0.08,0.0,0.0,0.0,0.0,0.0,False,False,0.0,0.0,0.0,-15.0,6,1.10
+MAT_FlintShard,Sharp Flint Shard,Material,None,Outer,0.12,0.0,0.0,0.0,0.0,0.0,False,False,0.0,0.0,0.0,0.0,8,1.30
+GEAR_TacticalPack,Expedition Pack (+8 kg cap),Gear,None,Mid,0.80,0.0,0.0,0.0,0.0,0.0,False,False,0.0,0.0,0.0,0.0,1,0.90

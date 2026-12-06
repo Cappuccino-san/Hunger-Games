@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0.0",
+  "engine_version": "5.6",
+  "policy": "All packs listed below are excluded from Git and Git LFS via .gitignore. Hydrate locally from Fab / Epic Games Launcher into the exact target_dir paths before cooking.",
+  "max_texture_resolution_px": 2048,
+  "packs": [
+    {
+      "id": "epic_game_animation_sample_5_6",
+      "name": "Game Animation Sample Project (GASP UE 5.6)",
+      "source": "Fab / Epic Games Official (Free)",
+      "required": true,
+      "milestone": "M1",
+      "target_dir": "Content/External/GASP",
+      "expected_sentinel_files": [
+        "Content/External/GASP/Characters/UEFN_Mannequin/Meshes/SKM_UEFN_Mannequin.uasset"
+      ],
+      "purpose": "Manny/Quinn skeletal rig, PoseSearch Motion Matching databases, Chooser tables, and traversal anims."
+    },
+    {
+      "id": "megascans_pine_forest_biome",
+      "name": "Quixel Megascans European Black Alder & Nordic Conifer Essentials",
+      "source": "Fab / Quixel Megascans (Free)",
+      "required": true,
+      "milestone": "M4",
+      "target_dir": "Content/External/Megascans/PineForest",
+      "expected_sentinel_files": [
+        "Content/External/Megascans/PineForest/MANIFEST_HYDRATED.marker"
+      ],
+      "purpose": "Max 3 conifer variants + 3 forest boulder/ground ORM sets clamped to 2K for PCG HISM scattering."
+    },
+    {
+      "id": "megascans_highland_ruins_biome",
+      "name": "Quixel Megascans Quarry Cliffs & Modular Stone Ruins",
+      "source": "Fab / Quixel Megascans (Free)",
+      "required": true,
+      "milestone": "M4",
+      "target_dir": "Content/External/Megascans/HighlandRuins",
+      "expected_sentinel_files": [
+        "Content/External/Megascans/HighlandRuins/MANIFEST_HYDRATED.marker"
+      ],
+      "purpose": "Modular stone walls, monoliths, rock outcrops, and Cornucopia archetype structural props."
+    },
+    {
+      "id": "megascans_river_marsh_scorched",
+      "name": "Quixel Megascans Wetland Reeds, Riverbed Pebbles & Charred Ground",
+      "source": "Fab / Quixel Megascans (Free)",
+      "required": true,
+      "milestone": "M4",
+      "target_dir": "Content/External/Megascans/RiverMarshScorched",
+      "expected_sentinel_files": [
+        "Content/External/Megascans/RiverMarshScorched/MANIFEST_HYDRATED.marker"
+      ],
+      "purpose": "River Gorge, Misty Marsh, and Scorched Basin ground textures, reeds, and charred timber."
+    },
+    {
+      "id": "fab_survival_weapons_pack",
+      "name": "Modular Survival Melee & Recurve Bow Meshes",
+      "source": "Fab (Free / Licensed Local Pack)",
+      "required": true,
+      "milestone": "M2",
+      "target_dir": "Content/External/Weapons",
+      "expected_sentinel_files": [
+        "Content/External/Weapons/MANIFEST_HYDRATED.marker"
+      ],
+      "purpose": "Static/Skeletal meshes for Combat Knife, Spear, Hatchet/Machete, Recurve Bow, Arrows, and Sling."
+    },
+    {
+      "id": "fab_metasounds_foley_sfx",
+      "name": "Outdoor Foley, Bow Draw, Melee Impact & Cannon SFX Library",
+      "source": "Fab / Sonniss GDC Audio Bundle (Local)",
+      "required": true,
+      "milestone": "M4",
+      "target_dir": "Content/External/Audio",
+      "expected_sentinel_files": [
+        "Content/External/Audio/MANIFEST_HYDRATED.marker"
+      ],
+      "purpose": "Source WAVs feeding project-authored MetaSounds graphs under Content/Cornucopia/Audio/."
+    }
+  ]
+}

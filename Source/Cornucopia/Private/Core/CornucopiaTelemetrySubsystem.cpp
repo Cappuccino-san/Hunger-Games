@@ -1,0 +1,157 @@
+#include "Core/CornucopiaTelemetrySubsystem.h"
+#include "Core/CornucopiaModule.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+
+void UCornucopiaTelemetrySubsystem::BeginMatchSession(
+	const FMatchConfiguration& InConfig,
+	const FString& InArenaLayoutHash,
+	const FString& InCornucopiaArchetype,
+	const FString& InLootManifestHash,
+	const TMap<int32, FString>& InEquippedTokens)
+{
+	ActiveConfig = InConfig;
+	ArenaLayoutHash = InArenaLayoutHash;
+	CornucopiaArchetype = InCornucopiaArchetype;
+	LootManifestHash = InLootManifestHash;
+	EquippedTokensByTributeId = InEquippedTokens;
+	Eliminations.Reset();
+	GamemakerEvents.Reset();
+	StuckAgentFlags.Reset();
+	UnnavigableSpawnCount = 0;
+	bSessionActive = true;
+}
+
+void UCornucopiaTelemetrySubsystem::RecordElimination(const FEliminationTelemetryRecord& Record)
+{
+	if (bSessionActive)
+	{
+		Eliminations.Add(Record);
+	}
+}
+
+void UCornucopiaTelemetrySubsystem::RecordGamemakerTrigger(const FGamemakerTelemetryRecord& Record)
+{
+	if (bSessionActive)
+	{
+		GamemakerEvents.Add(Record);
+	}
+}
+
+void UCornucopiaTelemetrySubsystem::RecordStuckAgentFlag(const FStuckAgentTelemetryRecord& Record)
+{
+	if (bSessionActive)
+	{
+		StuckAgentFlags.Add(Record);
+	}
+}
+
+void UCornucopiaTelemetrySubsystem::RecordUnnavigableSpawn(int32 TributeId, const FVector& AttemptedLocation)
+{
+	if (bSessionActive)
+	{
+		++UnnavigableSpawnCount;
+		UE_LOG(LogCornucopia, Error, TEXT("Unnavigable spawn detected for TributeId=%d at %s"),
+			TributeId, *AttemptedLocation.ToCompactString());
+	}
+}
+
+bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(
+	int32 WinnerTributeId,
+	float TotalDurationSeconds,
+	FString& OutFilePath)
+{
+	if (!bSessionActive)
+	{
+		return false;
+	}
+
+	const FString ModeString = ActiveConfig.MatchMode == EMatchMode::QuarterQuell48
+		? TEXT("QuarterQuell48")
+		: TEXT("Standard24");
+
+	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetNumberField(TEXT("MatchSeed"), ActiveConfig.MatchSeed);
+	Root->SetStringField(TEXT("MatchMode"), ModeString);
+	Root->SetNumberField(TEXT("TotalTributes"), ActiveConfig.GetTotalTributeCount());
+	Root->SetStringField(TEXT("ArenaLayoutHash"), ArenaLayoutHash);
+	Root->SetStringField(TEXT("CornucopiaArchetype"), CornucopiaArchetype);
+	Root->SetStringField(TEXT("LootManifestHash"), LootManifestHash);
+	Root->SetNumberField(TEXT("WinnerTributeId"), WinnerTributeId);
+	Root->SetStringField(TEXT("WinnerToken"), EquippedTokensByTributeId.FindRef(WinnerTributeId));
+	Root->SetNumberField(TEXT("DurationSeconds"), TotalDurationSeconds);
+	Root->SetNumberField(TEXT("UnnavigableSpawns"), UnnavigableSpawnCount);
+
+	const TSharedRef<FJsonObject> TokensObj = MakeShared<FJsonObject>();
+	TArray<int32> SortedIds;
+	EquippedTokensByTributeId.GetKeys(SortedIds);
+	SortedIds.Sort();
+	for (const int32 Id : SortedIds)
+	{
+		TokensObj->SetStringField(FString::FromInt(Id), EquippedTokensByTributeId[Id]);
+	}
+	Root->SetObjectField(TEXT("EquippedTokens"), TokensObj);
+
+	TArray<TSharedPtr<FJsonValue>> ElimValues;
+	for (const FEliminationTelemetryRecord& E : Eliminations)
+	{
+		const TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+		Obj->SetNumberField(TEXT("Timestamp"), E.MatchTimestampSeconds);
+		Obj->SetNumberField(TEXT("VictimId"), E.VictimId);
+		Obj->SetNumberField(TEXT("AttackerId"), E.AttackerId);
+		Obj->SetStringField(TEXT("VictimToken"), E.VictimToken);
+		Obj->SetStringField(TEXT("AttackerToken"), E.AttackerToken);
+		Obj->SetStringField(TEXT("DamageSource"), E.DamageSourceTag);
+		Obj->SetNumberField(TEXT("X"), E.WorldLocation.X);
+		Obj->SetNumberField(TEXT("Y"), E.WorldLocation.Y);
+		Obj->SetNumberField(TEXT("Z"), E.WorldLocation.Z);
+		ElimValues.Add(MakeShared<FJsonValueObject>(Obj));
+	}
+	Root->SetArrayField(TEXT("Eliminations"), ElimValues);
+
+	TArray<TSharedPtr<FJsonValue>> GmValues;
+	for (const FGamemakerTelemetryRecord& G : GamemakerEvents)
+	{
+		const TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+		Obj->SetNumberField(TEXT("Timestamp"), G.MatchTimestampSeconds);
+		Obj->SetStringField(TEXT("EventRowName"), G.EventRowName);
+		Obj->SetStringField(TEXT("TriggerReason"), G.TriggerReason);
+		Obj->SetNumberField(TEXT("X"), G.TargetLocation.X);
+		Obj->SetNumberField(TEXT("Y"), G.TargetLocation.Y);
+		Obj->SetNumberField(TEXT("Z"), G.TargetLocation.Z);
+		GmValues.Add(MakeShared<FJsonValueObject>(Obj));
+	}
+	Root->SetArrayField(TEXT("GamemakerTriggers"), GmValues);
+
+	TArray<TSharedPtr<FJsonValue>> StuckValues;
+	for (const FStuckAgentTelemetryRecord& S : StuckAgentFlags)
+	{
+		const TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+		Obj->SetNumberField(TEXT("Timestamp"), S.MatchTimestampSeconds);
+		Obj->SetNumberField(TEXT("TributeId"), S.TributeId);
+		Obj->SetNumberField(TEXT("DisplacementMeters"), S.DisplacementMeters);
+		Obj->SetNumberField(TEXT("X"), S.WorldLocation.X);
+		Obj->SetNumberField(TEXT("Y"), S.WorldLocation.Y);
+		Obj->SetNumberField(TEXT("Z"), S.WorldLocation.Z);
+		StuckValues.Add(MakeShared<FJsonValueObject>(Obj));
+	}
+	Root->SetArrayField(TEXT("StuckAgentFlags"), StuckValues);
+
+	FString OutputString;
+	const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&OutputString);
+	FJsonSerializer::Serialize(Root, Writer);
+
+	const FString TelemetryDir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Telemetry"));
+	IFileManager::Get().MakeDirectory(*TelemetryDir, true);
+	OutFilePath = FPaths::Combine(TelemetryDir, FString::Printf(TEXT("match_%s_%d.json"), *ModeString, ActiveConfig.MatchSeed));
+
+	const bool bSaved = FFileHelper::SaveStringToFile(OutputString, *OutFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	bSessionActive = false;
+
+	UE_LOG(LogCornucopia, Log, TEXT("Telemetry exported (%s): %s"), bSaved ? TEXT("OK") : TEXT("FAILED"), *OutFilePath);
+	return bSaved;
+}

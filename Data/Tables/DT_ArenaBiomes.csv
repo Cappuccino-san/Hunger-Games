@@ -1,0 +1,6 @@
+---,DisplayName,BiomeType,VertexColorChannel,ElevationMinMeters,ElevationMaxMeters,NoiseFrequency,AmbientTempC,HydrationDrainMult,TreeDensityPer100m2,RockDensityPer100m2,StandardToxicWaterChance,QuarterQuellToxicWaterChance,QuarterQuellVenomHazardChance
+BIO_DensePineForest,Dense Pine Forest,DensePineForest,0,6.0,42.0,0.0038,14.5,0.95,2.40,0.60,0.10,0.65,0.25
+BIO_RiverGorge,River Gorge,RiverGorge,3,-12.0,28.0,0.0052,16.0,0.85,1.10,1.45,0.15,0.75,0.30
+BIO_RockyHighlandRuins,Rocky Highland Ruins,RockyHighlandRuins,1,24.0,68.0,0.0046,11.0,1.05,0.45,2.30,0.20,0.70,0.30
+BIO_ScorchedBasin,Scorched Basin,ScorchedBasin,2,2.0,26.0,0.0032,34.0,1.55,0.15,1.30,0.40,0.90,0.40
+BIO_MistyMarsh,Misty Marsh,MistyMarsh,3,-4.0,10.0,0.0041,19.5,1.10,1.35,0.50,0.35,0.95,0.55

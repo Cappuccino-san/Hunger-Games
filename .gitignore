@@ -1,0 +1,48 @@
+# ==============================================================================
+# Project Cornucopia - UE 5.6 Production .gitignore
+# ==============================================================================
+
+# Unreal Engine Build & Local Derived Data
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+Build/Windows/PipelineCaches/*.rec.upipelinecache
+
+# IDE & Visual Studio Files
+.vs/
+.vscode/
+.idea/
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.xcodeproj
+*.xcworkspace
+compile_commands.json
+
+# External Third-Party Asset Packs (Hydrated locally via Content/External/MANIFEST.json)
+Content/External/*
+!Content/External/MANIFEST.json
+
+# Starter / Scratch / Auto-generated Editor Content
+Content/Developers/
+Content/Collections/
+Content/__ExternalActors__/Temp/
+Content/__ExternalObjects__/Temp/
+
+# Python & Local Automation Caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# OS Artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+*.tmp

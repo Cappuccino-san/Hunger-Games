@@ -1,0 +1,38 @@
+#include "Core/CornucopiaGameplayTags.h"
+
+namespace CornucopiaTags
+{
+	UE_DEFINE_GAMEPLAY_TAG(Token_MockingjayPin, "Token.MockingjayPin");
+	UE_DEFINE_GAMEPLAY_TAG(Token_CoalCharm, "Token.CoalCharm");
+	UE_DEFINE_GAMEPLAY_TAG(Token_SilverLocket, "Token.SilverLocket");
+	UE_DEFINE_GAMEPLAY_TAG(Token_WovenCord, "Token.WovenCord");
+	UE_DEFINE_GAMEPLAY_TAG(Token_RiverStone, "Token.RiverStone");
+	UE_DEFINE_GAMEPLAY_TAG(Token_PineNeedleBrooch, "Token.PineNeedleBrooch");
+	UE_DEFINE_GAMEPLAY_TAG(Token_IronRing, "Token.IronRing");
+	UE_DEFINE_GAMEPLAY_TAG(Token_DriedHerbSachet, "Token.DriedHerbSachet");
+
+	UE_DEFINE_GAMEPLAY_TAG(State_PodiumLocked, "State.PodiumLocked");
+	UE_DEFINE_GAMEPLAY_TAG(State_Dead, "State.Dead");
+	UE_DEFINE_GAMEPLAY_TAG(State_PoiseBroken, "State.PoiseBroken");
+	UE_DEFINE_GAMEPLAY_TAG(State_ParryWindow, "State.ParryWindow");
+	UE_DEFINE_GAMEPLAY_TAG(State_Blocking, "State.Blocking");
+	UE_DEFINE_GAMEPLAY_TAG(State_Exhausted, "State.Exhausted");
+	UE_DEFINE_GAMEPLAY_TAG(State_Bleeding, "State.Bleeding");
+	UE_DEFINE_GAMEPLAY_TAG(State_Intoxicated, "State.Intoxicated");
+	UE_DEFINE_GAMEPLAY_TAG(State_InCombat, "State.InCombat");
+	UE_DEFINE_GAMEPLAY_TAG(State_AmbushHidden, "State.AmbushHidden");
+
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Melee_Light, "Damage.Melee.Light");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Melee_Heavy, "Damage.Melee.Heavy");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Ballistic_Arrow, "Damage.Ballistic.Arrow");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Ballistic_Thrown, "Damage.Ballistic.Thrown");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Hazard_Landmine, "Damage.Hazard.Landmine");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Hazard_Zone, "Damage.Hazard.Zone");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Hazard_Firestorm, "Damage.Hazard.Firestorm");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Hazard_ToxicFog, "Damage.Hazard.ToxicFog");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Hazard_Muttation, "Damage.Hazard.Muttation");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Bleed, "Damage.Survival.Bleed");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Dehydration, "Damage.Survival.Dehydration");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Starvation, "Damage.Survival.Starvation");
+	UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Toxicity, "Damage.Survival.Toxicity");
+}

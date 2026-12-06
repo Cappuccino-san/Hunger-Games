@@ -1,0 +1,67 @@
+name: Cornucopia CI — Schema, Style & LFS Hygiene
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate-repo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate Phase 0 CSV Schemas & External MANIFEST
+        run: |
+          python3 Scripts/validate_schemas.py \
+            --tables-dir Data/Tables \
+            --check-manifest Content/External/MANIFEST.json
+
+      - name: Enforce External Asset Hygiene & Forbidden Artifact Check
+        run: |
+          set -euo pipefail
+          EXTERNAL_VIOLATIONS=$(git ls-files 'Content/External/*' | grep -v '^Content/External/MANIFEST.json$' || true)
+          if [ -n "$EXTERNAL_VIOLATIONS" ]; then
+            echo "ERROR: Third-party assets committed under Content/External/:"
+            echo "$EXTERNAL_VIOLATIONS"
+            exit 1
+          fi
+          FORBIDDEN=$(git ls-files | grep -E '^(Binaries|DerivedDataCache|Intermediate|Saved)/|\.(sln|suo|sdf|pdb|log)$' || true)
+          if [ -n "$FORBIDDEN" ]; then
+            echo "ERROR: Forbidden build or IDE artifacts committed:"
+            echo "$FORBIDDEN"
+            exit 1
+          fi
+          echo "Hygiene check passed."
+
+      - name: Verify Git LFS Pointers for Tracked Binary Extensions
+        run: |
+          set -euo pipefail
+          NON_LFS=0
+          while IFS= read -r file; do
+            if [ -f "$file" ]; then
+              if ! head -n 1 "$file" | grep -q '^version https://git-lfs.github.com/spec/v1'; then
+                echo "ERROR: Binary file not stored as Git LFS pointer: $file"
+                NON_LFS=1
+              fi
+            fi
+          done < <(git ls-files '*.uasset' '*.umap' '*.wav' '*.ogg' '*.png' '*.tga' '*.exr' '*.fbx' '*.glb' '*.spc')
+          exit $NON_LFS
+
+      - name: Check C++ Formatting (clang-format)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang-format
+          FILES=$(find Source/Cornucopia -type f \( -name '*.h' -o -name '*.cpp' \))
+          if [ -n "$FILES" ]; then
+            clang-format --dry-run --Werror $FILES
+          fi
+          echo "clang-format check passed."

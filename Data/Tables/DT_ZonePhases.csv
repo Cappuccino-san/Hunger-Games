@@ -1,0 +1,13 @@
+---,MatchMode,PhaseIndex,StartTimeSeconds,EndTimeSeconds,StartRadiusMeters,EndRadiusMeters,EdgeDamagePerSecond
+STD_Phase0_Podium,Standard24,0,0.0,60.0,512.0,512.0,0.0
+STD_Phase1_Bloodbath,Standard24,1,60.0,240.0,512.0,420.0,2.0
+STD_Phase2_Hunt,Standard24,2,240.0,450.0,420.0,280.0,4.5
+STD_Phase3_Squeeze,Standard24,3,450.0,660.0,280.0,150.0,8.0
+STD_Phase4_Finale,Standard24,4,660.0,870.0,150.0,55.0,14.0
+STD_Phase5_SuddenDeath,Standard24,5,870.0,1080.0,55.0,0.0,25.0
+QQ_Phase0_Podium,QuarterQuell48,0,0.0,60.0,512.0,512.0,0.0
+QQ_Phase1_Bloodbath,QuarterQuell48,1,60.0,200.0,512.0,380.0,3.5
+QQ_Phase2_Hunt,QuarterQuell48,2,200.0,390.0,380.0,230.0,6.5
+QQ_Phase3_Squeeze,QuarterQuell48,3,390.0,600.0,230.0,120.0,11.0
+QQ_Phase4_Finale,QuarterQuell48,4,600.0,820.0,120.0,45.0,18.0
+QQ_Phase5_SuddenDeath,QuarterQuell48,5,820.0,1080.0,45.0,0.0,35.0

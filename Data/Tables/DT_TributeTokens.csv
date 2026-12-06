@@ -1,0 +1,9 @@
+---,DisplayName,TokenTag,TargetAttribute,ModifierOp,ModifierMagnitude,CharmSocketName,Description
+TOK_MockingjayPin,Mockingjay Pin,"(TagName=""Token.MockingjayPin"")",BowDrawStaminaCost,Multiply,-0.12,socket_collar_left,Reduces bow draw stamina drain by 12% and tightens sway.
+TOK_CoalCharm,District 12 Coal Charm,"(TagName=""Token.CoalCharm"")",SprintStaminaCost,Multiply,-0.10,socket_wrist_left,Reduces sprinting stamina drain by 10%.
+TOK_SilverLocket,Silver Locket,"(TagName=""Token.SilverLocket"")",IncomingBleedRate,Multiply,-0.15,socket_collar_left,Reduces incoming bleed rate by 15%.
+TOK_WovenCord,Woven Reed Cord,"(TagName=""Token.WovenCord"")",CraftDurationScale,Multiply,-0.14,socket_wrist_right,Speeds up radial field crafting by 14%.
+TOK_RiverStone,Polished River Stone,"(TagName=""Token.RiverStone"")",HydrationDrainRate,Multiply,-0.12,socket_belt_left,Conserves hydration by slowing drain by 12%.
+TOK_PineNeedleBrooch,Pine Needle Brooch,"(TagName=""Token.PineNeedleBrooch"")",CrouchNoiseRadius,Multiply,-0.15,socket_collar_right,Reduces crouch footstep hearing radius by 15%.
+TOK_IronRing,Forged Iron Ring,"(TagName=""Token.IronRing"")",PoiseRegenRate,Multiply,0.12,socket_hand_left,Accelerates combat poise recovery by 12%.
+TOK_DriedHerbSachet,Dried Herb Sachet,"(TagName=""Token.DriedHerbSachet"")",IncomingToxicityRate,Multiply,-0.15,socket_belt_right,Reduces toxicity accumulation from bad water or fog by 15%.

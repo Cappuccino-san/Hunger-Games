@@ -1,0 +1,102 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "CornucopiaTypes.generated.h"
+
+UENUM(BlueprintType)
+enum class EMatchMode : uint8
+{
+	Standard24 UMETA(DisplayName = "Standard (24 Tributes)"),
+	QuarterQuell48 UMETA(DisplayName = "50th Quarter Quell (48 Tributes)")
+};
+
+UENUM(BlueprintType)
+enum class ERenderTierPreset : uint8
+{
+	Tier_A_SoftwareLumen UMETA(DisplayName = "Tier A - Software Lumen + VSM + TSR"),
+	Tier_B_NonRT UMETA(DisplayName = "Tier B - Non-RT SSGI + CSM + TSR")
+};
+
+UENUM(BlueprintType)
+enum class ECornucopiaRNGChannel : uint8
+{
+	Terrain,
+	Biomes,
+	Cornucopia,
+	Loot,
+	Podiums,
+	Tokens,
+	AI,
+	Gamemaker
+};
+
+UENUM(BlueprintType)
+enum class EBiomeArchetype : uint8
+{
+	DensePineForest,
+	RiverGorge,
+	RockyHighlandRuins,
+	ScorchedBasin,
+	MistyMarsh
+};
+
+UENUM(BlueprintType)
+enum class ECornucopiaArchetype : uint8
+{
+	ClassicHorn,
+	RuinedAmphitheater,
+	SunkenVault,
+	MonolithicRing,
+	SplitBridgeClearing
+};
+
+UENUM(BlueprintType)
+enum class EAISignificanceTier : uint8
+{
+	Tier0_Full60Hz,
+	Tier1_Throttled10Hz,
+	Tier2_AbstractedOffscreen
+};
+
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FMatchConfiguration
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Match")
+	int32 MatchSeed = 1001;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Match")
+	EMatchMode MatchMode = EMatchMode::Standard24;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Match")
+	FName PlayerTokenRowName = FName(TEXT("TOK_MockingjayPin"));
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Match")
+	ERenderTierPreset RenderTier = ERenderTierPreset::Tier_A_SoftwareLumen;
+
+	int32 GetTotalTributeCount() const
+	{
+		return MatchMode == EMatchMode::QuarterQuell48 ? 48 : 24;
+	}
+
+	float GetLootScaleMultiplier() const
+	{
+		return MatchMode == EMatchMode::QuarterQuell48 ? 1.8f : 1.0f;
+	}
+
+	float GetPodiumInnerRadiusMeters() const
+	{
+		return MatchMode == EMatchMode::QuarterQuell48 ? 68.0f : 45.0f;
+	}
+
+	float GetPodiumOuterRadiusMeters() const
+	{
+		return MatchMode == EMatchMode::QuarterQuell48 ? 75.0f : 45.0f;
+	}
+
+	float GetGamemakerStallThresholdSeconds() const
+	{
+		return MatchMode == EMatchMode::QuarterQuell48 ? 60.0f : 90.0f;
+	}
+};

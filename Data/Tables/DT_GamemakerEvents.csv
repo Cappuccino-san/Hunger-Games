@@ -1,0 +1,6 @@
+---,DisplayName,EventType,StandardWeight,QuarterQuellWeight,MinMatchTimeSeconds,DurationSeconds,EffectRadiusMeters,DamagePerSecond,CooldownSeconds,bTargetsCluster
+GM_Firestorm,Localized Rolling Firestorm,Firestorm,1.20,1.60,150.0,55.0,65.0,14.0,150.0,True
+GM_ToxicFog,Creeping Toxic Fog Bank,ToxicFog,1.10,1.80,180.0,70.0,80.0,8.5,140.0,True
+GM_MuttationPack,3-Hound Muttation Pack,MuttationPack,0.90,1.40,240.0,90.0,110.0,18.0,200.0,True
+GM_SponsorDrop,Silver Parachute Sponsor Drop,SponsorDrop,1.30,1.25,120.0,45.0,35.0,0.0,120.0,False
+GM_AcidSquall,Corrosive Acid Rain Squall,AcidSquall,0.50,1.35,210.0,40.0,95.0,6.0,180.0,True
