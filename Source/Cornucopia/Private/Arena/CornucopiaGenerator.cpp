@@ -994,13 +994,34 @@ bool ACornucopiaGenerator::GenerateStructure(const FCornucopiaArchetypeRow& Arch
 	bIsGenerated = true;
 	PushManifestToTelemetry();
 
+	int32 SpawnedCenter = 0;
+	int32 SpawnedMid = 0;
+	int32 SpawnedOuter = 0;
+	for (const FSpawnedLootRecord& Rec : SpawnedLootRecords)
+	{
+		if (Rec.LootTier == FName(TEXT("Center")))
+		{
+			++SpawnedCenter;
+		}
+		else if (Rec.LootTier == FName(TEXT("Mid")))
+		{
+			++SpawnedMid;
+		}
+		else
+		{
+			++SpawnedOuter;
+		}
+	}
+
 	const double ElapsedMs = (FPlatformTime::Seconds() - StartSec) * 1000.0;
 	UE_LOG(LogCornucopia, Log,
-	       TEXT("ACornucopiaGenerator READY | Seed=%d Mode=%s Archetype=%s (%s) Yaw=%.1f | Loot=%d/%d (Dropped=%d) | "
-	            "MaxGap=%.2f cm | Time=%.2f ms | LootManifestHash=%s"),
+	       TEXT("ACornucopiaGenerator READY | Seed=%d Mode=%s Archetype=%s (%s) Yaw=%.1f | Loot=%d/%d "
+	            "(Center=%d Mid=%d Outer=%d Dropped=%d) | PlinthOnly=100%% | MaxGap=%.2f cm | Time=%.2f ms | "
+	            "LootManifestHash=%s"),
 	       ActiveMatchSeed, Mode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
 	       *SelectedArchetypeRowName, *ArchetypeRow.DisplayName, ActiveStructureYawDeg, SpawnedLootRecords.Num(),
-	       TargetLootSlotCount, DroppedLootSlotCount, MaxVerifiedGroundGapCm, ElapsedMs, *LootManifestHash);
+	       TargetLootSlotCount, SpawnedCenter, SpawnedMid, SpawnedOuter, DroppedLootSlotCount, MaxVerifiedGroundGapCm,
+	       ElapsedMs, *LootManifestHash);
 
 	OnCornucopiaGenerated.Broadcast(SelectedArchetypeRowName, LootManifestHash, SpawnedLootRecords.Num());
 	return true;
@@ -1220,15 +1241,48 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 	UE::Geometry::FDynamicMesh3 CoverMesh;
 	InitializeMeshWithMaterialAttributes(CoverMesh);
 
-	const float FootprintRadiusCm = FMath::Clamp(ArchetypeRow.StructureFootprintM * 50.0f, 950.0f, 1650.0f);
+	// Scale Star Plinth cleanly for QuarterQuell48 (76 items) vs Standard24 (42 items) so all 3 loot tiers
+	// fit comfortably inside the Cornucopia pavilion with zero outer-terrain spillover.
+	const float ModePlinthScale = (Mode == EMatchMode::QuarterQuell48) ? 1.26f : 1.06f;
+	const float FootprintRadiusCm =
+	    FMath::Clamp(ArchetypeRow.StructureFootprintM * 50.0f, 950.0f, 1650.0f) * ModePlinthScale;
 	const float StructureYawRad = FMath::DegreesToRadians(StructureYawDeg);
 	const FQuat StructureQuat(FVector::UpVector, StructureYawRad);
 	const FVector ActorOrigin = GetActorLocation();
+
+	ActivePlinthBounds = FWalkablePlinthBounds();
 
 	auto LocalToWorldXY = [&](const FVector& LocalPos) -> FVector2D
 	{
 		const FVector WorldPos = ActorOrigin + StructureQuat.RotateVector(LocalPos);
 		return FVector2D(WorldPos.X, WorldPos.Y);
+	};
+
+	auto RecordStarPlinthBounds =
+	    [&](int32 NumStarPoints, float OuterPointR, float InnerValleyR, float PlinthDeckZ, float BaseAngleOffsetRad)
+	{
+		ActivePlinthBounds.WalkablePolyWorldXY.Reset();
+		const int32 TotalVerts = FMath::Max(6, NumStarPoints * 2);
+		ActivePlinthBounds.WalkablePolyWorldXY.Reserve(TotalVerts);
+
+		for (int32 i = 0; i < TotalVerts; ++i)
+		{
+			const float Angle =
+			    BaseAngleOffsetRad + (static_cast<float>(i) / static_cast<float>(TotalVerts)) * UE_TWO_PI;
+			const bool bIsOuterPoint = (i % 2 == 0);
+			// White trim band overhangs by +18/+12 cm; inset by PlinthEdgeSafetyInsetCm for safe walkable loot bounds.
+			const float SafeR = FMath::Max(120.0f, (bIsOuterPoint ? (OuterPointR + 18.0f) : (InnerValleyR + 12.0f)) -
+			                                           PlinthEdgeSafetyInsetCm);
+			ActivePlinthBounds.WalkablePolyWorldXY.Add(
+			    LocalToWorldXY(FVector(FMath::Cos(Angle) * SafeR, FMath::Sin(Angle) * SafeR, 0.0f)));
+		}
+
+		ActivePlinthBounds.ValleyRadiusCm = FMath::Max(200.0f, InnerValleyR - PlinthEdgeSafetyInsetCm);
+		ActivePlinthBounds.OuterPointRadiusCm = FMath::Max(300.0f, OuterPointR - PlinthEdgeSafetyInsetCm);
+		ActivePlinthBounds.PlinthDeckWorldZ = ActorOrigin.Z + PlinthDeckZ;
+		// Strictly confine loot to the walkable plinth deck, plum inner sanctuary, top landing, and interior pedestals.
+		ActivePlinthBounds.MinAllowedLootWorldZ = ActivePlinthBounds.PlinthDeckWorldZ - 20.0f;
+		ActivePlinthBounds.MaxAllowedLootWorldZ = ActivePlinthBounds.PlinthDeckWorldZ + 110.0f;
 	};
 
 	auto AddLocalStructureBox = [&](const FVector& LocalCenter, const FVector& HalfExtent, const FRotator& LocalRot,
@@ -1301,6 +1355,12 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 	};
 
 	// Build 1 of 5 distinct Star-Spire Pavilion archetypes in UDynamicMeshComponent.
+	// Spires anchor cleanly near the star points so the hollow plum sanctuary, Mid chamber/alcoves,
+	// and Outer star-plinth perimeter deck provide generous flat walkable loot area inside the Cornucopia.
+	float ActivePlinthDeckLocalZ = 72.0f;
+	int32 ActiveStarPoints = 5;
+	float ActiveStarAngleOffsetRad = 0.0f;
+
 	switch (ArchetypeRow.Archetype)
 	{
 	case ECornucopiaArchetype::ClassicHorn:
@@ -1309,29 +1369,32 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 		// open grand entry plaza on +X, raised 5-pointed gold-skirted star plinth with white top trim.
 		constexpr int32 NumPoints = 5;
 		const float PlinthDeckZ = 74.0f;
-		const float OuterR = FootprintRadiusCm * 0.98f;
-		const float ValleyR = FootprintRadiusCm * 0.64f;
+		const float OuterR = FootprintRadiusCm * 1.10f;
+		const float ValleyR = FootprintRadiusCm * 0.78f;
 		const float BaseOffset = PI; // Point 0 faces -X (tall horn crest), opening faces +X
+
+		ActivePlinthDeckLocalZ = PlinthDeckZ;
+		ActiveStarPoints = NumPoints;
+		ActiveStarAngleOffsetRad = BaseOffset;
 
 		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, BaseOffset,
 		                 StructureQuat);
+		RecordStarPlinthBounds(NumPoints, OuterR, ValleyR, PlinthDeckZ, BaseOffset);
 
 		for (int32 i = 0; i < NumPoints; ++i)
 		{
 			const float SpireAngle = BaseOffset + (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
-			// Rear spire (i==0) rises tallest like a sculpted Capitol horn crest; front flanking spires sweep sleekly.
 			const float CrestFactor = (i == 0) ? 1.24f : ((i == 1 || i == 4) ? 1.06f : 0.92f);
-			const float TipZ = PlinthDeckZ + 1060.0f * CrestFactor;
-			const float TipR = (i == 0) ? 190.0f : 270.0f;
+			const float TipZ = PlinthDeckZ + 1080.0f * CrestFactor;
+			const float TipR = (i == 0) ? 210.0f : 290.0f;
 			const float LeanCm = (i == 2) ? 95.0f : ((i == 3) ? -95.0f : 0.0f);
 
-			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.92f, ValleyR * 0.72f, TipR, PlinthDeckZ,
-			                           TipZ, 235.0f, 1.0f, LeanCm, StructureQuat);
+			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.90f, ValleyR * 0.80f, TipR, PlinthDeckZ,
+			                           TipZ, 190.0f * ModePlinthScale, 1.0f, LeanCm, StructureQuat);
 
-			// Recessed entry stairs in all 5 star valleys between the spires (widest grand staircase at +X).
 			const float ValleyAngle = SpireAngle + (UE_TWO_PI / static_cast<float>(NumPoints * 2));
-			const float StairWidth = (i == 2) ? 410.0f : 280.0f;
-			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 10.0f, PlinthDeckZ, StairWidth);
+			const float StairWidth = (i == 2) ? 430.0f : 300.0f;
+			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 8.0f, PlinthDeckZ, StairWidth);
 		}
 		break;
 	}
@@ -1342,11 +1405,16 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 		// varying heights, encircled by a grounded semicircular white-and-gold stepped amphitheater terrace.
 		constexpr int32 NumPoints = 6;
 		const float PlinthDeckZ = 72.0f;
-		const float OuterR = FootprintRadiusCm * 0.86f;
-		const float ValleyR = FootprintRadiusCm * 0.58f;
+		const float OuterR = FootprintRadiusCm * 1.04f;
+		const float ValleyR = FootprintRadiusCm * 0.74f;
+
+		ActivePlinthDeckLocalZ = PlinthDeckZ;
+		ActiveStarPoints = NumPoints;
+		ActiveStarAngleOffsetRad = 0.0f;
 
 		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, 0.0f,
 		                 StructureQuat);
+		RecordStarPlinthBounds(NumPoints, OuterR, ValleyR, PlinthDeckZ, 0.0f);
 
 		for (int32 i = 0; i < NumPoints; ++i)
 		{
@@ -1355,22 +1423,21 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 			const float Truncation = bIsRuined ? CornucopiaRng.FRandRange(0.46f, 0.68f) : 1.0f;
 			const float TipZ = PlinthDeckZ + 1140.0f;
 
-			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.90f, ValleyR * 0.70f, 285.0f, PlinthDeckZ,
-			                           TipZ, 225.0f, Truncation, 0.0f, StructureQuat);
+			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.90f, ValleyR * 0.82f, 300.0f, PlinthDeckZ,
+			                           TipZ, 185.0f * ModePlinthScale, Truncation, 0.0f, StructureQuat);
 
 			const float ValleyAngle = SpireAngle + (UE_TWO_PI / static_cast<float>(NumPoints * 2));
-			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 10.0f, PlinthDeckZ, 270.0f);
+			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 8.0f, PlinthDeckZ, 280.0f);
 		}
 
-		// Grounded outer semicircular amphitheater terrace walls (220 deg arc, 2 breaches), each block individually
-		// ground-traced with a -120 cm buried foundation skirt so zero gaps appear over sloped aprons.
+		// Grounded outer semicircular amphitheater terrace walls outside the star plinth.
 		constexpr int32 ArcSegs = 8;
-		const float TerraceR = FootprintRadiusCm * 1.12f;
+		const float TerraceR = OuterR + 320.0f;
 		for (int32 s = 0; s < ArcSegs; ++s)
 		{
 			if (s == 2 || s == 5)
 			{
-				continue; // Open radial bloodbath egress breaches
+				continue;
 			}
 			const float Deg = FMath::Lerp(-105.0f, 105.0f, (static_cast<float>(s) + 0.5f) / ArcSegs);
 			const float Rad = FMath::DegreesToRadians(Deg);
@@ -1382,7 +1449,6 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 			const float SegTopZ = 165.0f + ((s % 2 == 0) ? 55.0f : 0.0f);
 			const float FullH = FMath::Max(60.0f, SegTopZ - SegSkirtBotZ);
 
-			// Gold skirt + white top cap terrace wall.
 			AddLocalStructureBox(
 			    FVector(FMath::Cos(Rad) * TerraceR, FMath::Sin(Rad) * TerraceR, SegSkirtBotZ + FullH * 0.5f),
 			    FVector(82.0f, 215.0f, FullH * 0.5f), FRotator(0.0f, Deg, 0.0f), Color_CapitolGold,
@@ -1396,33 +1462,38 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 
 	case ECornucopiaArchetype::SunkenVault:
 	{
-		// Low-profile fortified 6-spire Star Vault: low recessed stash deck (+32 cm) framed by wide heavily-canted
-		// armored metallic spires arching inward over an open central skylight oculus + 4 cardinal stair entries.
+		// Low-profile fortified 6-spire Star Vault: low recessed stash deck (+34 cm) framed by wide heavily-canted
+		// armored metallic spires arching inward over an open central skylight oculus + 6 valley stair entries.
 		constexpr int32 NumPoints = 6;
-		const float PlinthDeckZ = 32.0f;
-		const float OuterR = FootprintRadiusCm * 0.96f;
-		const float ValleyR = FootprintRadiusCm * 0.68f;
+		const float PlinthDeckZ = 34.0f;
+		const float OuterR = FootprintRadiusCm * 1.10f;
+		const float ValleyR = FootprintRadiusCm * 0.80f;
+		const float BaseOffset = PI / 6.0f;
 
-		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, PI / 6.0f,
+		ActivePlinthDeckLocalZ = PlinthDeckZ;
+		ActiveStarPoints = NumPoints;
+		ActiveStarAngleOffsetRad = BaseOffset;
+
+		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, BaseOffset,
 		                 StructureQuat);
+		RecordStarPlinthBounds(NumPoints, OuterR, ValleyR, PlinthDeckZ, BaseOffset);
 
 		for (int32 i = 0; i < NumPoints; ++i)
 		{
-			const float SpireAngle = (PI / 6.0f) + (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
-			// Shorter, wider armored vault spires curving aggressively inward toward central oculus.
-			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.95f, ValleyR * 0.72f, 220.0f, PlinthDeckZ,
-			                           PlinthDeckZ + 760.0f, 285.0f, 0.92f, 0.0f, StructureQuat);
+			const float SpireAngle = BaseOffset + (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
+			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.92f, ValleyR * 0.82f, 240.0f, PlinthDeckZ,
+			                           PlinthDeckZ + 780.0f, 225.0f * ModePlinthScale, 0.92f, 0.0f, StructureQuat);
 
 			const float ValleyAngle = SpireAngle + (UE_TWO_PI / static_cast<float>(NumPoints * 2));
-			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 8.0f, PlinthDeckZ, 260.0f);
+			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 8.0f, PlinthDeckZ, 280.0f);
 		}
 
-		// Grounded corner blast-rib buttresses anchoring the outer star points.
+		// Grounded corner blast-rib buttresses anchoring the outer star points outside the plinth.
 		for (int32 i = 0; i < NumPoints; ++i)
 		{
-			const float Ang = (PI / 6.0f) + (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
+			const float Ang = BaseOffset + (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
 			const float Deg = FMath::RadiansToDegrees(Ang);
-			const float ButtR = OuterR + 135.0f;
+			const float ButtR = OuterR + 150.0f;
 			const FVector2D ButtW = LocalToWorldXY(FVector(FMath::Cos(Ang) * ButtR, FMath::Sin(Ang) * ButtR, 0.0f));
 			const float ButtMinZ =
 			    SampleMinGroundZOverFootprint(ButtW, 80.0f, 95.0f, StructureYawDeg + Deg, ActorOrigin.Z);
@@ -1443,11 +1514,16 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 		// silver-and-plum monolith spires + alternating high silver-white lintel headers spanning between pairs.
 		constexpr int32 NumPoints = 6;
 		const float PlinthDeckZ = 82.0f;
-		const float OuterR = FootprintRadiusCm * 0.98f;
-		const float ValleyR = FootprintRadiusCm * 0.72f;
+		const float OuterR = FootprintRadiusCm * 1.08f;
+		const float ValleyR = FootprintRadiusCm * 0.78f;
+
+		ActivePlinthDeckLocalZ = PlinthDeckZ;
+		ActiveStarPoints = NumPoints;
+		ActiveStarAngleOffsetRad = 0.0f;
 
 		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, 0.0f,
 		                 StructureQuat);
+		RecordStarPlinthBounds(NumPoints, OuterR, ValleyR, PlinthDeckZ, 0.0f);
 
 		TArray<FVector> LintelAnchors;
 		LintelAnchors.Reserve(NumPoints);
@@ -1456,19 +1532,18 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 		{
 			const float SpireAngle = (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
 			const float TipZ = PlinthDeckZ + CornucopiaRng.FRandRange(1180.0f, 1380.0f);
-			const float TipR = OuterR * 0.42f; // Tall grand ring silhouette with wider open central sky
+			const float TipR = OuterR * 0.44f;
 
-			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.94f, ValleyR * 0.80f, TipR, PlinthDeckZ,
-			                           TipZ, 210.0f, 1.0f, 0.0f, StructureQuat);
+			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.92f, ValleyR * 0.84f, TipR, PlinthDeckZ,
+			                           TipZ, 175.0f * ModePlinthScale, 1.0f, 0.0f, StructureQuat);
 
-			LintelAnchors.Add(FVector(FMath::Cos(SpireAngle) * (OuterR * 0.64f),
-			                          FMath::Sin(SpireAngle) * (OuterR * 0.64f), PlinthDeckZ + 660.0f));
+			LintelAnchors.Add(FVector(FMath::Cos(SpireAngle) * (OuterR * 0.66f),
+			                          FMath::Sin(SpireAngle) * (OuterR * 0.66f), PlinthDeckZ + 660.0f));
 
 			const float ValleyAngle = SpireAngle + (UE_TWO_PI / static_cast<float>(NumPoints * 2));
-			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 10.0f, PlinthDeckZ, 340.0f);
+			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 8.0f, PlinthDeckZ, 350.0f);
 		}
 
-		// Architectural white/gold header beams linking alternating spire pairs high overhead.
 		for (int32 i = 0; i < NumPoints; i += 2)
 		{
 			const FVector& A = LintelAnchors[i];
@@ -1487,76 +1562,75 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 
 	case ECornucopiaArchetype::SplitBridgeClearing:
 	{
-		// Split Star Pavilion: elongated 6-point star plinth with twin opposing 3-spire wings (+/- Y) and an open
+		// Split Star Pavilion: 6-point star plinth with twin opposing 3-spire wings (+/- Y) and an open
 		// central bridged grand walkway along X with white-and-gold stepped approach ramps.
 		constexpr int32 NumPoints = 6;
 		const float PlinthDeckZ = 66.0f;
-		const float OuterR = FootprintRadiusCm * 0.94f;
-		const float ValleyR = FootprintRadiusCm * 0.62f;
+		const float OuterR = FootprintRadiusCm * 1.08f;
+		const float ValleyR = FootprintRadiusCm * 0.78f;
+		const float BaseOffset = PI / 6.0f;
 
-		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, PI / 6.0f,
+		ActivePlinthDeckLocalZ = PlinthDeckZ;
+		ActiveStarPoints = NumPoints;
+		ActiveStarAngleOffsetRad = BaseOffset;
+
+		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, BaseOffset,
 		                 StructureQuat);
+		RecordStarPlinthBounds(NumPoints, OuterR, ValleyR, PlinthDeckZ, BaseOffset);
 
-		// Twin 3-spire wings on +Y and -Y leaving wide unobstructed central X corridor.
 		const float WingAnglesDeg[6] = {38.0f, 90.0f, 142.0f, -142.0f, -90.0f, -38.0f};
 		for (int32 i = 0; i < 6; ++i)
 		{
 			const float Rad = FMath::DegreesToRadians(WingAnglesDeg[i]);
 			const bool bIsCenterWing = (i == 1 || i == 4);
 			const float TipZ = PlinthDeckZ + (bIsCenterWing ? 1180.0f : 940.0f);
-			AppendSweepingConcaveSpire(StructureMesh, Rad, OuterR * 0.94f, ValleyR * 0.72f, 260.0f, PlinthDeckZ, TipZ,
-			                           215.0f, 1.0f, 0.0f, StructureQuat);
+			AppendSweepingConcaveSpire(StructureMesh, Rad, OuterR * 0.90f, ValleyR * 0.82f, 280.0f, PlinthDeckZ, TipZ,
+			                           180.0f * ModePlinthScale, 1.0f, 0.0f, StructureQuat);
 		}
 
-		// Elevated silver/gold arch bridge linking the two center wing spires overhead (+Y <-> -Y).
-		AddLocalStructureBox(FVector(0.0f, 0.0f, PlinthDeckZ + 440.0f), FVector(190.0f, ValleyR * 0.88f, 34.0f),
+		AddLocalStructureBox(FVector(0.0f, 0.0f, PlinthDeckZ + 440.0f), FVector(190.0f, ValleyR * 0.86f, 34.0f),
 		                     FRotator::ZeroRotator, Color_SilverExterior, MatSlot_SilverExterior);
-		AddLocalStructureBox(FVector(0.0f, 0.0f, PlinthDeckZ + 402.0f), FVector(170.0f, ValleyR * 0.82f, 12.0f),
+		AddLocalStructureBox(FVector(0.0f, 0.0f, PlinthDeckZ + 402.0f), FVector(170.0f, ValleyR * 0.80f, 12.0f),
 		                     FRotator::ZeroRotator, Color_CapitolGold, MatSlot_CapitolGold);
 
-		// Grand approach staircases along +X and -X + secondary side stairs.
-		AddGroundedValleyStaircase(0.0f, ValleyR - 10.0f, PlinthDeckZ, 440.0f);
-		AddGroundedValleyStaircase(PI, ValleyR - 10.0f, PlinthDeckZ, 440.0f);
-		AddGroundedValleyStaircase(PI * 0.35f, ValleyR - 10.0f, PlinthDeckZ, 240.0f);
-		AddGroundedValleyStaircase(-PI * 0.65f, ValleyR - 10.0f, PlinthDeckZ, 240.0f);
+		AddGroundedValleyStaircase(0.0f, ValleyR - 8.0f, PlinthDeckZ, 440.0f);
+		AddGroundedValleyStaircase(PI, ValleyR - 8.0f, PlinthDeckZ, 440.0f);
+		AddGroundedValleyStaircase(PI * 0.35f, ValleyR - 8.0f, PlinthDeckZ, 260.0f);
+		AddGroundedValleyStaircase(-PI * 0.65f, ValleyR - 8.0f, PlinthDeckZ, 260.0f);
 		break;
 	}
 	}
 
-	// Generate deterministic supply pedestals (Center ring) + perimeter cover modules driven by BaseCoverModules.
-	// Every detached module is individually ground-traced across its footprint with a -120 cm buried foundation skirt.
+	// Generate deterministic interior supply pedestals (inside the deep-plum sanctuary) + exterior cover barriers.
 	TArray<FCoverBoxPlacement> CoverPlacements;
 	const float ModeCoverScale = (Mode == EMatchMode::QuarterQuell48) ? 1.25f : 1.0f;
 	const int32 TotalModules =
 	    FMath::Max(6, FMath::RoundToInt(static_cast<float>(ArchetypeRow.BaseCoverModules) * ModeCoverScale));
-	const int32 PedestalCount = FMath::Clamp(TotalModules / 3, 4, 8);
+	const int32 PedestalCount = FMath::Clamp(ActiveStarPoints, 4, 6);
 	const int32 CoverCount = FMath::Max(4, TotalModules - PedestalCount);
 
-	// 1. Supply pedestals on the stash apron: dark-stone base + brushed gold trim + 156x156 cm white flat loot tray.
-	const float PedestalRingRadiusCm = FMath::Clamp(FootprintRadiusCm * 1.06f, 1080.0f, 1340.0f);
+	// 1. Interior sanctuary supply pedestals: seated flush atop the Star Plinth deck (rooted -32 cm into plinth)
+	// strictly inside the Center sanctuary ring so high-tier Center weapons display prominently beneath the spires.
+	const float InteriorPedestalRadiusCm = FMath::Clamp(ActivePlinthBounds.ValleyRadiusCm * 0.30f, 220.0f, 380.0f);
 	for (int32 p = 0; p < PedestalCount; ++p)
 	{
-		const float Deg = (static_cast<float>(p) / static_cast<float>(PedestalCount)) * 360.0f +
-		                  CornucopiaRng.FRandRange(-8.0f, 8.0f);
-		const float Rad = FMath::DegreesToRadians(Deg);
-		const float R = PedestalRingRadiusCm + CornucopiaRng.FRandRange(-45.0f, 65.0f);
-		const FVector LocalXY(FMath::Cos(Rad) * R, FMath::Sin(Rad) * R, 0.0f);
+		const float Rad =
+		    ActiveStarAngleOffsetRad + (static_cast<float>(p) + 0.5f) * (UE_TWO_PI / static_cast<float>(PedestalCount));
+		const float Deg = FMath::RadiansToDegrees(Rad);
+		const FVector LocalXY(FMath::Cos(Rad) * InteriorPedestalRadiusCm, FMath::Sin(Rad) * InteriorPedestalRadiusCm,
+		                      0.0f);
 		const FVector2D WorldXY = LocalToWorldXY(LocalXY);
 		const float PedYaw = StructureYawDeg + Deg;
 
-		const float CenterAnalyticZ = SampleTerrainHeightOrZero(WorldXY.X, WorldXY.Y);
-		float CenterTracedZ = CenterAnalyticZ;
-		TraceTerrainGroundZ(WorldXY.X, WorldXY.Y, CenterAnalyticZ, CenterTracedZ);
-		const float MinCornerWorldZ = SampleMinGroundZOverFootprint(WorldXY, 82.0f, 82.0f, PedYaw, CenterTracedZ);
-
-		const float PedestalTopLocalZ = (CenterTracedZ - ActorOrigin.Z) + CornucopiaRng.FRandRange(52.0f, 68.0f);
-		const float SkirtBottomLocalZ = (MinCornerWorldZ - ActorOrigin.Z) - 120.0f;
-		const float FullHeight = FMath::Max(50.0f, PedestalTopLocalZ - SkirtBottomLocalZ);
+		const float PedestalVisibleH = CornucopiaRng.FRandRange(38.0f, 50.0f);
+		const float PedestalTopLocalZ = ActivePlinthDeckLocalZ + PedestalVisibleH;
+		const float RootBottomLocalZ = ActivePlinthDeckLocalZ - 32.0f;
+		const float FullHeight = PedestalTopLocalZ - RootBottomLocalZ;
 
 		FCoverBoxPlacement Ped;
-		Ped.HalfExtent = FVector(78.0f, 78.0f, FullHeight * 0.5f);
+		Ped.HalfExtent = FVector(76.0f, 76.0f, FullHeight * 0.5f);
 		Ped.CenterLocal =
-		    FVector(WorldXY.X - ActorOrigin.X, WorldXY.Y - ActorOrigin.Y, SkirtBottomLocalZ + FullHeight * 0.5f);
+		    FVector(WorldXY.X - ActorOrigin.X, WorldXY.Y - ActorOrigin.Y, RootBottomLocalZ + FullHeight * 0.5f);
 		Ped.YawDegrees = PedYaw;
 		Ped.Color = Color_DarkStone;
 		Ped.MaterialSlot = MatSlot_DarkStone;
@@ -1566,9 +1640,10 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 		OutPedestalAnchorsWorldXY.Add(WorldXY);
 	}
 
-	// 2. Perimeter architectural cover barriers around the Mid-ring perimeter (individually ground-traced + skirted).
-	const float CoverRingMinCm = FootprintRadiusCm + 520.0f;
-	const float CoverRingMaxCm = FMath::Min(2850.0f, FootprintRadiusCm + 1350.0f);
+	// 2. Perimeter architectural cover barriers outside the Star Plinth apron (tactical cover only — never lootable;
+	// individually ground-traced + -120 cm buried foundation skirt).
+	const float CoverRingMinCm = ActivePlinthBounds.OuterPointRadiusCm + 460.0f;
+	const float CoverRingMaxCm = FMath::Min(3300.0f, ActivePlinthBounds.OuterPointRadiusCm + 1150.0f);
 	for (int32 c = 0; c < CoverCount; ++c)
 	{
 		const float Deg =
@@ -1715,7 +1790,19 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 	DroppedLootSlotCount = 0;
 	MaxVerifiedGroundGapCm = 0.0f;
 
-	const float OuterRingMaxCm = (Mode == EMatchMode::QuarterQuell48) ? OuterRingMaxQuellCm : OuterRingMaxStandardCm;
+	// Remap all 3 loot tiers strictly inside the Cornucopia's walkable Star Plinth footprint:
+	//   Center (Gold)  : deep-plum inner sanctuary beneath the spires (+ interior sanctuary pedestals)
+	//   Mid    (Cyan)  : inner chamber floor ring & spire alcove bays
+	//   Outer  (Copper): walkable star-plinth perimeter deck, star-point alcoves & top entryway landings
+	const float ValleyR = ActivePlinthBounds.ValleyRadiusCm;
+	const float OuterPointR = ActivePlinthBounds.OuterPointRadiusCm;
+
+	const float CenterMinR = ValleyR * CenterRingMinFraction;
+	const float CenterMaxR = ValleyR * CenterRingMaxFraction;
+	const float MidMinR = ValleyR * MidRingMinFraction;
+	const float MidMaxR = ValleyR * MidRingMaxFraction;
+	const float OuterMinR = ValleyR * OuterRingMinFraction;
+	const float OuterMaxR = OuterPointR * OuterRingMaxFraction;
 
 	struct FRingSpec
 	{
@@ -1728,9 +1815,9 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 	};
 
 	const FRingSpec Rings[3] = {
-	    {FName(TEXT("Center")), CenterSlots, CenterRingMinCm, CenterRingMaxCm, &CenterPool, true},
-	    {FName(TEXT("Mid")), MidSlots, MidRingMinCm, MidRingMaxCm, &MidPool, false},
-	    {FName(TEXT("Outer")), OuterSlots, OuterRingMinCm, OuterRingMaxCm, &OuterPool, false},
+	    {FName(TEXT("Center")), CenterSlots, CenterMinR, CenterMaxR, &CenterPool, true},
+	    {FName(TEXT("Mid")), MidSlots, MidMinR, MidMaxR, &MidPool, false},
+	    {FName(TEXT("Outer")), OuterSlots, OuterMinR, OuterMaxR, &OuterPool, false},
 	};
 
 	const FVector Origin = GetActorLocation();
@@ -1766,8 +1853,9 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 			const FVector HalfExtentCm = ALootPickupActor::ComputeHalfExtentForItem(RolledItem->Row);
 			const float DesiredYawDeg = FMath::RoundToFloat(LootRng.FRandRange(0.0f, 360.0f) * 10.0f) * 0.1f;
 
-			// Compute deterministic candidate XY: prioritize pedestal centers for initial Center-ring slots.
-			FVector2D CandidateXY;
+			// Compute deterministic interior candidate XY: prioritize interior sanctuary pedestals for initial Center
+			// slots; for Outer/Mid/remaining Center slots, sample strictly within the walkable star-plinth polygon.
+			FVector2D CandidateXY(Origin.X, Origin.Y);
 			if (Ring.bPreferPedestals && LocalSlot < PedestalAnchorsWorldXY.Num())
 			{
 				CandidateXY = PedestalAnchorsWorldXY[LocalSlot];
@@ -1781,9 +1869,10 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 				    Ring.bPreferPedestals ? (LocalSlot - PedestalAnchorsWorldXY.Num()) : LocalSlot;
 				const float SectorStep = UE_TWO_PI / static_cast<float>(NonPedestalCount);
 				const float Angle = RingBaseAngle + (static_cast<float>(SectorIndex) + 0.5f) * SectorStep +
-				                    LootRng.FRandRange(-SectorStep * 0.32f, SectorStep * 0.32f);
+				                    LootRng.FRandRange(-SectorStep * 0.30f, SectorStep * 0.30f);
 
-				// Area-uniform radial sampling inside [MinRadiusCm, MaxRadiusCm].
+				// Area-uniform radial sampling inside [MinRadiusCm, MaxRadiusCm], pulled inward into the star polygon
+				// if this angle passes through a star valley rather than a star point.
 				const float U = LootRng.FRand();
 				const float MinSq = Ring.MinRadiusCm * Ring.MinRadiusCm;
 				const float MaxSq = Ring.MaxRadiusCm * Ring.MaxRadiusCm;
@@ -1791,19 +1880,34 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 
 				CandidateXY =
 				    FVector2D(Origin.X + FMath::Cos(Angle) * RadiusCm, Origin.Y + FMath::Sin(Angle) * RadiusCm);
+
+				if (!IsPointInsideWalkablePlinth(CandidateXY))
+				{
+					for (int32 PullStep = 1; PullStep <= 8; ++PullStep)
+					{
+						const float PullAlpha = 1.0f - (static_cast<float>(PullStep) / 9.0f);
+						const float PulledR = FMath::Lerp(Ring.MinRadiusCm * 0.85f, RadiusCm, PullAlpha);
+						const FVector2D PulledXY(Origin.X + FMath::Cos(Angle) * PulledR,
+						                         Origin.Y + FMath::Sin(Angle) * PulledR);
+						if (IsPointInsideWalkablePlinth(PulledXY))
+						{
+							CandidateXY = PulledXY;
+							break;
+						}
+					}
+				}
 			}
 
 			FVector SnappedLocation = FVector::ZeroVector;
 			float VerifiedGapCm = 0.0f;
-			if (!TryFindValidGroundSnappedTransform(CandidateXY, HalfExtentCm, DesiredYawDeg, SnappedLocation,
-			                                        VerifiedGapCm))
+			if (!TryFindValidGroundSnappedTransform(CandidateXY, Ring.MinRadiusCm, Ring.MaxRadiusCm, HalfExtentCm,
+			                                        DesiredYawDeg, LootRng, SnappedLocation, VerifiedGapCm))
 			{
 				++DroppedLootSlotCount;
 				UE_LOG(LogCornucopia, Verbose,
-				       TEXT("ACornucopiaGenerator: Dropped loot slot %d (%s, tier=%s) after %d spiral offsets near "
-				            "(%.1f, %.1f)"),
-				       SlotId, *RolledItem->ItemID.ToString(), *Ring.TierName.ToString(), MaxSpiralOffsets,
-				       CandidateXY.X, CandidateXY.Y);
+				       TEXT("ACornucopiaGenerator: Dropped interior loot slot %d (%s, tier=%s) after spiral + "
+				            "interior fallback near (%.1f, %.1f)"),
+				       SlotId, *RolledItem->ItemID.ToString(), *Ring.TierName.ToString(), CandidateXY.X, CandidateXY.Y);
 				continue;
 			}
 
@@ -1892,12 +1996,42 @@ int32 ACornucopiaGenerator::RollItemQuantity(const FItemDataRow& ItemRow, FRando
 	return LootRng.RandRange(1, FMath::Min(2, ItemRow.MaxStack));
 }
 
+bool ACornucopiaGenerator::IsPointInsideWalkablePlinth(const FVector2D& WorldXY) const
+{
+	const int32 N = ActivePlinthBounds.WalkablePolyWorldXY.Num();
+	if (N < 3)
+	{
+		return false;
+	}
+
+	// Classic 2D ray-casting point-in-star-polygon test.
+	bool bInside = false;
+	for (int32 i = 0, j = N - 1; i < N; j = i++)
+	{
+		const FVector2D& Pi = ActivePlinthBounds.WalkablePolyWorldXY[i];
+		const FVector2D& Pj = ActivePlinthBounds.WalkablePolyWorldXY[j];
+		const bool bCrossesY = ((Pi.Y > WorldXY.Y) != (Pj.Y > WorldXY.Y));
+		if (bCrossesY)
+		{
+			const double IntersectX = (Pj.X - Pi.X) * (WorldXY.Y - Pi.Y) / (Pj.Y - Pi.Y) + Pi.X;
+			if (WorldXY.X < IntersectX)
+			{
+				bInside = !bInside;
+			}
+		}
+	}
+
+	return bInside;
+}
+
 bool ACornucopiaGenerator::TryFindValidGroundSnappedTransform(const FVector2D& InitialCandidateXY,
+                                                              float RingMinRadiusCm, float RingMaxRadiusCm,
                                                               const FVector& ItemHalfExtentCm, float DesiredYawDeg,
-                                                              FVector& OutSnappedLocation,
+                                                              FRandomStream& LootRng, FVector& OutSnappedLocation,
                                                               float& OutGroundSnapGapCm) const
 {
-	// Attempt 0: exact initial candidate; Attempts 1..8: deterministic radial spiral (+45 cm step per §1.5 Failure #4).
+	// Pass 1: Attempt 0 (initial candidate) + Attempts 1..8 deterministic radial spiral (+45 cm step per §1.5
+	// Failure #4), strictly rejecting any spiral offset that steps outside the walkable Cornucopia plinth.
 	constexpr float GoldenAngleRad = 2.39996323f;
 
 	for (int32 Attempt = 0; Attempt <= MaxSpiralOffsets; ++Attempt)
@@ -1911,7 +2045,39 @@ bool ACornucopiaGenerator::TryFindValidGroundSnappedTransform(const FVector2D& I
 			CandidateXY.Y += FMath::Sin(SpiralAngle) * SpiralRadiusCm;
 		}
 
+		if (!IsPointInsideWalkablePlinth(CandidateXY))
+		{
+			continue;
+		}
+
 		if (EvaluateSingleGroundSnapCandidate(CandidateXY, ItemHalfExtentCm, DesiredYawDeg, OutSnappedLocation,
+		                                      OutGroundSnapGapCm))
+		{
+			return true;
+		}
+	}
+
+	// Pass 2: Deterministic interior-only fallback sweep inside the tier's own Cornucopia plinth band so blocked
+	// spire-base candidates relocate to an open plinth bay rather than dropping or spilling onto outer terrain.
+	const FVector Origin = GetActorLocation();
+	const float BaseFallbackAngle = LootRng.FRandRange(0.0f, UE_TWO_PI);
+	const float SafeMinR = FMath::Max(40.0f, RingMinRadiusCm * 0.72f);
+	const float SafeMaxR = FMath::Min(RingMaxRadiusCm, ActivePlinthBounds.OuterPointRadiusCm);
+
+	for (int32 FallbackIdx = 0; FallbackIdx < MaxInteriorFallbackAttempts; ++FallbackIdx)
+	{
+		const float Angle = BaseFallbackAngle + static_cast<float>(FallbackIdx) * GoldenAngleRad;
+		const float RadialFrac = static_cast<float>((FallbackIdx * 5 + 3) % MaxInteriorFallbackAttempts) /
+		                         static_cast<float>(MaxInteriorFallbackAttempts);
+		const float R = FMath::Lerp(SafeMinR, SafeMaxR, RadialFrac);
+		const FVector2D FallbackXY(Origin.X + FMath::Cos(Angle) * R, Origin.Y + FMath::Sin(Angle) * R);
+
+		if (!IsPointInsideWalkablePlinth(FallbackXY))
+		{
+			continue;
+		}
+
+		if (EvaluateSingleGroundSnapCandidate(FallbackXY, ItemHalfExtentCm, DesiredYawDeg, OutSnappedLocation,
 		                                      OutGroundSnapGapCm))
 		{
 			return true;
@@ -1932,18 +2098,23 @@ bool ACornucopiaGenerator::EvaluateSingleGroundSnapCandidate(const FVector2D& Ca
 		return false;
 	}
 
-	const float TerrainBaseZ = SampleTerrainHeightOrZero(CandidateXY.X, CandidateXY.Y);
-	constexpr float MaxReachableSurfaceAboveGroundCm = 175.0f;
-	constexpr float MaxSurfaceSlopeDeg = 30.0f;
-	const float MinNormalZ = FMath::Cos(FMath::DegreesToRadians(MaxSurfaceSlopeDeg));
+	// Strict interior-only polygon gate: never allow any candidate outside the walkable Star Plinth.
+	if (!IsPointInsideWalkablePlinth(CandidateXY))
+	{
+		return false;
+	}
+
+	// Strictly flat walkable deck/pedestal normal requirement (excludes vertical spire walls & steep stair risers).
+	constexpr float MaxPlinthSurfaceSlopeDeg = 12.0f;
+	const float MinNormalZ = FMath::Cos(FMath::DegreesToRadians(MaxPlinthSurfaceSlopeDeg));
 
 	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CornucopiaLootSnap), /*bTraceComplex=*/true);
 	TraceParams.bReturnPhysicalMaterial = false;
 
-	// Phase 1: Downward ECC_WorldStatic line trace from Z + 1000 cm (§1.5 Failure Mode #4).
+	// Phase 1: Downward ECC_WorldStatic line trace from PlinthDeck + 1000 cm (§1.5 Failure Mode #4).
 	FHitResult SurfaceHit;
-	const FVector TraceStart(CandidateXY.X, CandidateXY.Y, TerrainBaseZ + 1000.0f);
-	const FVector TraceEnd(CandidateXY.X, CandidateXY.Y, TerrainBaseZ - 1000.0f);
+	const FVector TraceStart(CandidateXY.X, CandidateXY.Y, ActivePlinthBounds.PlinthDeckWorldZ + 1000.0f);
+	const FVector TraceEnd(CandidateXY.X, CandidateXY.Y, ActivePlinthBounds.PlinthDeckWorldZ - 200.0f);
 
 	if (!World->LineTraceSingleByChannel(SurfaceHit, TraceStart, TraceEnd, ECC_WorldStatic, TraceParams) ||
 	    SurfaceHit.bStartPenetrating)
@@ -1951,11 +2122,12 @@ bool ACornucopiaGenerator::EvaluateSingleGroundSnapCandidate(const FVector2D& Ca
 		return false;
 	}
 
-	// If the Z+1000 cm ray struck an overhead spire/bridge (> 175 cm), re-trace from standing tribute headroom
-	// (TerrainBaseZ + 175 cm) to snap cleanly onto interior plinth/floor surfaces while still rejecting solid walls.
-	if (SurfaceHit.ImpactPoint.Z > TerrainBaseZ + MaxReachableSurfaceAboveGroundCm)
+	// If the Z+1000 cm ray struck an overhead sweeping spire or bridge (> MaxAllowedLootWorldZ), re-trace downward
+	// from interior headroom (MaxAllowedLootWorldZ) to snap cleanly onto the plinth deck or interior pedestal beneath
+	// while still rejecting solid spire bases (which trigger bStartPenetrating).
+	if (SurfaceHit.ImpactPoint.Z > ActivePlinthBounds.MaxAllowedLootWorldZ)
 	{
-		const FVector InteriorStart(CandidateXY.X, CandidateXY.Y, TerrainBaseZ + MaxReachableSurfaceAboveGroundCm);
+		const FVector InteriorStart(CandidateXY.X, CandidateXY.Y, ActivePlinthBounds.MaxAllowedLootWorldZ);
 		if (!World->LineTraceSingleByChannel(SurfaceHit, InteriorStart, TraceEnd, ECC_WorldStatic, TraceParams) ||
 		    SurfaceHit.bStartPenetrating)
 		{
@@ -1963,27 +2135,29 @@ bool ACornucopiaGenerator::EvaluateSingleGroundSnapCandidate(const FVector2D& Ca
 		}
 	}
 
+	// STRICT CORNUCOPIA-ONLY GATE: every loot item must rest on this ACornucopiaGenerator's own plinth/pedestal
+	// geometry—never on bare terrain chunks or outside cover actors.
+	if (SurfaceHit.GetActor() != this)
+	{
+		return false;
+	}
+
+	if (SurfaceHit.ImpactPoint.Z < ActivePlinthBounds.MinAllowedLootWorldZ ||
+	    SurfaceHit.ImpactPoint.Z > ActivePlinthBounds.MaxAllowedLootWorldZ)
+	{
+		return false;
+	}
+
 	if (SurfaceHit.ImpactNormal.Z < MinNormalZ)
 	{
 		return false;
 	}
 
-	// Verify walkability / connectivity against [M1.01] UArenaGeneratorSubsystem when active.
-	if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
-	{
-		if (!ArenaGen->GetTerrainChunks().IsEmpty() &&
-		    !ArenaGen->IsLocationValidForSpawn(SurfaceHit.ImpactPoint, MaxSurfaceSlopeDeg,
-		                                       /*bAllowShallowWater=*/false))
-		{
-			return false;
-		}
-	}
-
 	const float SurfaceZ = SurfaceHit.ImpactPoint.Z;
 	const FQuat YawQuat(FVector::UpVector, FMath::DegreesToRadians(DesiredYawDeg));
 
-	// Verify all 4 rotated bounding-box corners rest within 4.5 cm of the supporting surface (guarantees 0 floating > 5
-	// cm even near pedestal edges or stepped plinth borders).
+	// Verify all 4 rotated bounding-box corners also land strictly on this Cornucopia plinth/pedestal within 4.5 cm
+	// of SurfaceZ (guarantees 0 floating > 5 cm and 0 items overhanging the plinth rim).
 	const FVector2D CornerSigns[4] = {
 	    FVector2D(-1.0f, -1.0f),
 	    FVector2D(+1.0f, -1.0f),
@@ -2001,7 +2175,7 @@ bool ACornucopiaGenerator::EvaluateSingleGroundSnapCandidate(const FVector2D& Ca
 
 		FHitResult CornerHit;
 		if (!World->LineTraceSingleByChannel(CornerHit, CornerStart, CornerEnd, ECC_WorldStatic, TraceParams) ||
-		    CornerHit.bStartPenetrating)
+		    CornerHit.bStartPenetrating || CornerHit.GetActor() != this)
 		{
 			return false;
 		}
@@ -2029,10 +2203,10 @@ bool ACornucopiaGenerator::EvaluateSingleGroundSnapCandidate(const FVector2D& Ca
 		return false;
 	}
 
-	// Secondary capsule clearance check above the pickup so loot is never wedged in an unreachable hollow.
-	const FVector ReachCenter(CandidateXY.X, CandidateXY.Y, SurfaceZ + 62.0f);
+	// Secondary capsule clearance check above the pickup so loot is never wedged inside a spire wall.
+	const FVector ReachCenter(CandidateXY.X, CandidateXY.Y, SurfaceZ + 58.0f);
 	if (World->OverlapBlockingTestByChannel(ReachCenter, FQuat::Identity, ECC_WorldStatic,
-	                                        FCollisionShape::MakeCapsule(32.0f, 48.0f), TraceParams))
+	                                        FCollisionShape::MakeCapsule(30.0f, 46.0f), TraceParams))
 	{
 		return false;
 	}

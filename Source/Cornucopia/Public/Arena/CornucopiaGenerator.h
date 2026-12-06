@@ -70,18 +70,23 @@ class CORNUCOPIA_API ACornucopiaGenerator : public AActor
 	GENERATED_BODY()
 
 public:
-	static constexpr float CenterRingMinCm = 120.0f;
-	static constexpr float CenterRingMaxCm = 1400.0f;
-	static constexpr float MidRingMinCm = 1400.0f;
-	static constexpr float MidRingMaxCm = 3000.0f;
-	static constexpr float OuterRingMinCm = 3000.0f;
-	static constexpr float OuterRingMaxStandardCm = 4300.0f; // Leaves 2 m clearance inside 45 m Standard24 podium ring
-	static constexpr float OuterRingMaxQuellCm = 5000.0f;    // Inside 68 m QuarterQuell48 inner podium arc
+	// Interior-only loot ring fractions relative to the active Star Plinth's walkable radius:
+	//   Center (Gold): deep-plum inner sanctuary beneath the spires
+	//   Mid    (Cyan): inner chamber floor ring & spire alcove bays
+	//   Outer  (Copper): star-plinth perimeter deck, star-point alcoves & top entryway landings
+	static constexpr float CenterRingMinFraction = 0.06f;
+	static constexpr float CenterRingMaxFraction = 0.44f;
+	static constexpr float MidRingMinFraction = 0.44f;
+	static constexpr float MidRingMaxFraction = 0.78f;
+	static constexpr float OuterRingMinFraction = 0.76f;
+	static constexpr float OuterRingMaxFraction = 0.96f;
+	static constexpr float PlinthEdgeSafetyInsetCm = 28.0f;
 	static constexpr float MaxAllowedGroundGapCm = 5.0f;
 	static constexpr float CornerOverhangToleranceCm = 4.5f;
 	static constexpr float LootClearanceMarginCm = 8.0f;
 	static constexpr float SpiralStepCm = 45.0f;
 	static constexpr int32 MaxSpiralOffsets = 8;
+	static constexpr int32 MaxInteriorFallbackAttempts = 12;
 	static constexpr int32 MaxReservationsPerItem = 2;
 
 	ACornucopiaGenerator();
@@ -216,6 +221,16 @@ private:
 		bool bIsPedestal = false;
 	};
 
+	struct FWalkablePlinthBounds
+	{
+		TArray<FVector2D> WalkablePolyWorldXY;
+		float ValleyRadiusCm = 800.0f;
+		float OuterPointRadiusCm = 1150.0f;
+		float PlinthDeckWorldZ = 72.0f;
+		float MinAllowedLootWorldZ = 50.0f;
+		float MaxAllowedLootWorldZ = 182.0f;
+	};
+
 	UFUNCTION()
 	void HandleArenaReady(const FString& ArenaLayoutHash, UArenaWaypointGraph* WaypointGraph);
 
@@ -242,14 +257,16 @@ private:
 	const FNamedItemEntry* RollWeightedItem(const TArray<const FNamedItemEntry*>& Pool, FRandomStream& LootRng) const;
 	int32 RollItemQuantity(const FItemDataRow& ItemRow, FRandomStream& LootRng) const;
 
-	bool TryFindValidGroundSnappedTransform(const FVector2D& InitialCandidateXY, const FVector& ItemHalfExtentCm,
-	                                        float DesiredYawDeg, FVector& OutSnappedLocation,
+	bool TryFindValidGroundSnappedTransform(const FVector2D& InitialCandidateXY, float RingMinRadiusCm,
+	                                        float RingMaxRadiusCm, const FVector& ItemHalfExtentCm, float DesiredYawDeg,
+	                                        FRandomStream& LootRng, FVector& OutSnappedLocation,
 	                                        float& OutGroundSnapGapCm) const;
 
 	bool EvaluateSingleGroundSnapCandidate(const FVector2D& CandidateXY, const FVector& ItemHalfExtentCm,
 	                                       float DesiredYawDeg, FVector& OutSnappedLocation,
 	                                       float& OutGroundSnapGapCm) const;
 
+	bool IsPointInsideWalkablePlinth(const FVector2D& WorldXY) const;
 	bool OverlapsExistingLoot(const FVector& CandidateCenter, const FVector& CandidateHalfExtentCm) const;
 	FString ComputeLootManifestHash() const;
 	void PushManifestToTelemetry() const;
@@ -301,6 +318,7 @@ private:
 
 	TMap<int32, TArray<int32>> LootReservationsBySlot;
 
+	FWalkablePlinthBounds ActivePlinthBounds;
 	FCornucopiaArchetypeRow ActiveArchetypeRow;
 	FString SelectedArchetypeRowName;
 	FString LootManifestHash;
