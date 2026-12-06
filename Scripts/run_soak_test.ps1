@@ -4,7 +4,7 @@
 #>
 [CmdletBinding()]
 param(
-    [int[]]$Seeds = @(),
+    [string[]]$Seeds = @(),
 
     [ValidateSet("Standard24", "QuarterQuell48")]
     [string]$Mode = "Standard24",
@@ -65,10 +65,19 @@ if ($DualModeSoak) {
     }
 }
 else {
-    if ($Seeds.Count -eq 0) {
-        $Seeds = @(1001)
+    $ParsedSeeds = @()
+    foreach ($Entry in $Seeds) {
+        foreach ($Part in ($Entry -split ',')) {
+            $Trimmed = $Part.Trim()
+            if ($Trimmed -ne "") {
+                $ParsedSeeds += [int]$Trimmed
+            }
+        }
     }
-    foreach ($S in $Seeds) {
+    if ($ParsedSeeds.Count -eq 0) {
+        $ParsedSeeds = @(1001)
+    }
+    foreach ($S in $ParsedSeeds) {
         $Runs += @{ Mode = $Mode; Seed = $S; Suffix = "" }
     }
 }
@@ -80,9 +89,13 @@ if ($DeterminismVerifySeed -gt 0) {
 foreach ($Run in $Runs) {
     $RunMode = $Run.Mode
     $RunSeed = $Run.Seed
-    $OutJson = Join-Path $TelemetryDir ("match_{0}_{1}.json" -f $RunMode, $RunSeed)
+    $RunSuffix = $Run.Suffix
+    $ExpectedJson = Join-Path $TelemetryDir ("match_{0}_{1}{2}.json" -f $RunMode, $RunSeed, $RunSuffix)
+    if (Test-Path $ExpectedJson) {
+        Remove-Item -Path $ExpectedJson -Force
+    }
 
-    Write-Host "[Soak] Running Mode=$RunMode Seed=$RunSeed Suffix='$($Run.Suffix)'..." -ForegroundColor Cyan
+    Write-Host "[Soak] Running Mode=$RunMode Seed=$RunSeed Suffix='$RunSuffix'..." -ForegroundColor Cyan
 
     $ArgsList = @()
     if ($Runner.IsEditor) {
@@ -93,6 +106,8 @@ foreach ($Run in $Runs) {
     $ArgsList += @(
         "-NullRHI",
         "-unattended",
+        "-nop4",
+        "-nosplash",
         "-nosound",
         "-nopause",
         "-AutoSoakAllBots",
@@ -102,6 +117,9 @@ foreach ($Run in $Runs) {
         "-TimeScale=8.0",
         "-log"
     )
+    if ($RunSuffix -ne "") {
+        $ArgsList += "-TelemetrySuffix=$RunSuffix"
+    }
 
     $Proc = Start-Process -FilePath $Runner.Binary -ArgumentList $ArgsList -PassThru -NoNewWindow
     $Finished = $Proc.WaitForExit($PerMatchTimeoutSeconds * 1000)
@@ -112,12 +130,8 @@ foreach ($Run in $Runs) {
     if ($Proc.ExitCode -ne 0) {
         throw "Match process exited with non-zero code $($Proc.ExitCode) (Mode=$RunMode Seed=$RunSeed)."
     }
-    if (-not (Test-Path $OutJson)) {
-        throw "Expected telemetry JSON was not emitted: $OutJson"
-    }
-    if ($Run.Suffix -ne "") {
-        $CopyTarget = Join-Path $TelemetryDir ("match_{0}_{1}{2}.json" -f $RunMode, $RunSeed, $Run.Suffix)
-        Copy-Item -Path $OutJson -Destination $CopyTarget -Force
+    if (-not (Test-Path $ExpectedJson)) {
+        throw "Expected telemetry JSON was not emitted: $ExpectedJson"
     }
 }
 

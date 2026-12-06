@@ -85,6 +85,8 @@ public:
 	void RecordCornucopiaManifest(const FString& InCornucopiaArchetype, const FString& InLootManifestHash,
 	                              int32 InSpawnedLootCount, int32 InDroppedLootSlots, float InMaxLootGroundGapCm);
 
+	void RecordArenaMetrics(uint32 InHeightfieldCRC32, int32 InPlacedPodiumCount, float InGenerationTimeSeconds);
+
 	const FString& GetCornucopiaArchetype() const { return CornucopiaArchetype; }
 	const FString& GetLootManifestHash() const { return LootManifestHash; }
 	int32 GetSpawnedLootCount() const { return SpawnedLootCount; }
@@ -96,7 +98,8 @@ public:
 	void RecordStuckAgentFlag(const FStuckAgentTelemetryRecord& Record);
 	void RecordUnnavigableSpawn(int32 TributeId, const FVector& AttemptedLocation);
 
-	bool FinalizeAndExportJson(int32 WinnerTributeId, float TotalDurationSeconds, FString& OutFilePath);
+	bool FinalizeAndExportJson(int32 WinnerTributeId, float TotalDurationSeconds, FString& OutFilePath,
+	                           const FString& FileSuffix = TEXT(""));
 
 private:
 	FMatchConfiguration ActiveConfig;
@@ -107,6 +110,9 @@ private:
 	TArray<FEliminationTelemetryRecord> Eliminations;
 	TArray<FGamemakerTelemetryRecord> GamemakerEvents;
 	TArray<FStuckAgentTelemetryRecord> StuckAgentFlags;
+	uint32 HeightfieldCRC32 = 0;
+	int32 PlacedPodiumCount = 0;
+	float GenerationTimeSeconds = 0.0f;
 	int32 SpawnedLootCount = 0;
 	int32 DroppedLootSlots = 0;
 	float MaxLootGroundGapCm = 0.0f;

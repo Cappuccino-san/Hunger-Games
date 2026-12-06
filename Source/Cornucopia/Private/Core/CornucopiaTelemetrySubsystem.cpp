@@ -48,6 +48,14 @@ void UCornucopiaTelemetrySubsystem::RecordCornucopiaManifest(const FString& InCo
 	       *CornucopiaArchetype, *LootManifestHash, SpawnedLootCount, DroppedLootSlots, MaxLootGroundGapCm);
 }
 
+void UCornucopiaTelemetrySubsystem::RecordArenaMetrics(uint32 InHeightfieldCRC32, int32 InPlacedPodiumCount,
+                                                       float InGenerationTimeSeconds)
+{
+	HeightfieldCRC32 = InHeightfieldCRC32;
+	PlacedPodiumCount = InPlacedPodiumCount;
+	GenerationTimeSeconds = InGenerationTimeSeconds;
+}
+
 void UCornucopiaTelemetrySubsystem::RecordElimination(const FEliminationTelemetryRecord& Record)
 {
 	if (bSessionActive)
@@ -83,7 +91,7 @@ void UCornucopiaTelemetrySubsystem::RecordUnnavigableSpawn(int32 TributeId, cons
 }
 
 bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(int32 WinnerTributeId, float TotalDurationSeconds,
-                                                          FString& OutFilePath)
+                                                          FString& OutFilePath, const FString& FileSuffix)
 {
 	if (!bSessionActive)
 	{
@@ -98,6 +106,9 @@ bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(int32 WinnerTributeId,
 	Root->SetStringField(TEXT("MatchMode"), ModeString);
 	Root->SetNumberField(TEXT("TotalTributes"), ActiveConfig.GetTotalTributeCount());
 	Root->SetStringField(TEXT("ArenaLayoutHash"), ArenaLayoutHash);
+	Root->SetStringField(TEXT("HeightfieldCRC32"), FString::Printf(TEXT("%08x"), HeightfieldCRC32));
+	Root->SetNumberField(TEXT("PlacedPodiumCount"), PlacedPodiumCount);
+	Root->SetNumberField(TEXT("GenerationTimeSeconds"), GenerationTimeSeconds);
 	Root->SetStringField(TEXT("CornucopiaArchetype"), CornucopiaArchetype);
 	Root->SetStringField(TEXT("LootManifestHash"), LootManifestHash);
 	Root->SetNumberField(TEXT("SpawnedLootCount"), SpawnedLootCount);
@@ -169,8 +180,8 @@ bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(int32 WinnerTributeId,
 
 	const FString TelemetryDir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Telemetry"));
 	IFileManager::Get().MakeDirectory(*TelemetryDir, true);
-	OutFilePath =
-	    FPaths::Combine(TelemetryDir, FString::Printf(TEXT("match_%s_%d.json"), *ModeString, ActiveConfig.MatchSeed));
+	OutFilePath = FPaths::Combine(
+	    TelemetryDir, FString::Printf(TEXT("match_%s_%d%s.json"), *ModeString, ActiveConfig.MatchSeed, *FileSuffix));
 
 	const bool bSaved =
 	    FFileHelper::SaveStringToFile(OutputString, *OutFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);

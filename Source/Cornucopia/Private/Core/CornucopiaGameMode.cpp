@@ -13,6 +13,8 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -62,6 +64,10 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 		}
 	}
 
+	bAutoSoakAllBots = FParse::Param(CmdLine, TEXT("AutoSoakAllBots"));
+	TelemetryFileSuffix.Reset();
+	FParse::Value(CmdLine, TEXT("-TelemetrySuffix="), TelemetryFileSuffix);
+
 	if (UGameInstance* GI = GetGameInstance())
 	{
 		if (UCornucopiaRNGSubsystem* RNG = GI->GetSubsystem<UCornucopiaRNGSubsystem>())
@@ -99,6 +105,7 @@ void ACornucopiaGameMode::StartPlay()
 	{
 		if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
 		{
+			ArenaGenerationStartSeconds = FPlatformTime::Seconds();
 			// Bind Stage 2 (Cornucopia + loot) strictly behind [M1.01] 64/64 terrain collision completion.
 			ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
 			ArenaGen->OnArenaReady.AddDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
@@ -191,6 +198,39 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
 		GS->OnPodiumCountdownReleased.AddDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
 		GS->BeginPodiumCountdown(ACornucopiaGameState::DefaultCountdownSeconds);
+	}
+
+	const float GenerationTimeSeconds = (ArenaGenerationStartSeconds > 0.0)
+	                                        ? static_cast<float>(FPlatformTime::Seconds() - ArenaGenerationStartSeconds)
+	                                        : 0.0f;
+	uint32 HeightfieldCRC32 = 0;
+	if (const UWorld* World = GetWorld())
+	{
+		if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+		{
+			HeightfieldCRC32 = ArenaGen->GetHeightfieldCRC32();
+		}
+
+		if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
+		{
+			Telemetry->RecordArenaMetrics(HeightfieldCRC32, SpawnedPodiums.Num(), GenerationTimeSeconds);
+
+			if (bAutoSoakAllBots)
+			{
+				FString ExportedPath;
+				Telemetry->FinalizeAndExportJson(INDEX_NONE, GenerationTimeSeconds, ExportedPath, TelemetryFileSuffix);
+				UE_LOG(LogCornucopia, Log,
+				       TEXT("[Gate1] Seed=%d Mode=%s Archetype=%s ArenaHash=%s CRC32=%08x LootHash=%s Loot=%d "
+				            "Dropped=%d MaxGap=%.2f cm Podiums=%d GenTime=%.3f s -> %s"),
+				       MatchConfig.MatchSeed,
+				       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48")
+				                                                           : TEXT("Standard24"),
+				       *CachedArchetypeRowName, *CachedArenaLayoutHash, HeightfieldCRC32, *CachedLootManifestHash,
+				       SpawnedLootCount, Telemetry->GetDroppedLootSlots(), Telemetry->GetMaxLootGroundGapCm(),
+				       SpawnedPodiums.Num(), GenerationTimeSeconds, *ExportedPath);
+				FPlatformMisc::RequestExit(/*Force=*/false);
+			}
+		}
 	}
 }
 

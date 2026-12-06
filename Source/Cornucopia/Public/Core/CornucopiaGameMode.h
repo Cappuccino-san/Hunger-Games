@@ -80,4 +80,7 @@ private:
 	FString CachedArenaLayoutHash;
 	FString CachedArchetypeRowName;
 	FString CachedLootManifestHash;
+	FString TelemetryFileSuffix;
+	double ArenaGenerationStartSeconds = 0.0;
+	bool bAutoSoakAllBots = false;
 };

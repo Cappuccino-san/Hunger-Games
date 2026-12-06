@@ -223,6 +223,14 @@ def validate_telemetry(
             errors.append(
                 f"Uniqueness gate failed: expected >= 3 distinct CornucopiaArchetype values, got {len(archetypes)}"
             )
+        for m in matches:
+            label = f"{m.get('MatchMode')}_{m.get('MatchSeed')}"
+            if int(m.get("UnnavigableSpawns", 0)) > 0:
+                errors.append(f"Gate 1 {label}: {m['UnnavigableSpawns']} unnavigable spawns detected")
+            if float(m.get("MaxLootGroundGapCm", 0.0)) > 5.0:
+                errors.append(f"Gate 1 {label}: MaxLootGroundGapCm {m['MaxLootGroundGapCm']:.2f} cm > 5.0 cm")
+            if "GenerationTimeSeconds" in m and float(m["GenerationTimeSeconds"]) >= 5.0:
+                errors.append(f"Gate 1 {label}: GenerationTimeSeconds {m['GenerationTimeSeconds']:.3f} s >= 5.0 s")
 
     if determinism_seed is not None:
         base_candidates = list(telemetry_dir.glob(f"match_*_{determinism_seed}.json"))
@@ -232,9 +240,21 @@ def validate_telemetry(
         else:
             a = json.loads(base_candidates[0].read_text(encoding="utf-8"))
             b = json.loads(dup_candidates[0].read_text(encoding="utf-8"))
-            for field in ("ArenaLayoutHash", "CornucopiaArchetype", "LootManifestHash", "Eliminations"):
+            for field in (
+                "ArenaLayoutHash",
+                "HeightfieldCRC32",
+                "CornucopiaArchetype",
+                "LootManifestHash",
+                "SpawnedLootCount",
+                "DroppedLootSlots",
+                "MaxLootGroundGapCm",
+                "PlacedPodiumCount",
+                "Eliminations",
+            ):
                 if a.get(field) != b.get(field):
-                    errors.append(f"Determinism mismatch on seed {determinism_seed} field '{field}'")
+                    errors.append(
+                        f"Determinism mismatch on seed {determinism_seed} field '{field}': {a.get(field)!r} != {b.get(field)!r}"
+                    )
 
     if soak_gate:
         std_count = sum(1 for m in matches if m.get("MatchMode") == "Standard24")
