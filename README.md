@@ -1,1 +1,53 @@
-# Hunger-Games
+# Hunger Games (`Cornucopia`)
+
+Procedural 24- and 48-tribute survival arena prototype built in **Unreal Engine 5.6.1 (C++20)**, structured around a 6-milestone vertical-slice build plan ([ENGINEERING_BUILD_PLAN.md](docs/ENGINEERING_BUILD_PLAN.md)).
+
+## Tech Stack & Prerequisites
+
+* **Engine:** Unreal Engine 5.6.1 (`Core Components`, `Engine Source`, Windows target)
+* **Compiler / SDKs:** Visual Studio 2022 C++ Build Tools (MSVC v143), Windows 10/11 SDK, `.NET Framework 4.8 SDK`
+* **Version Control:** Git (SHA-1) + Git LFS (tracks `.uasset` and binary assets)
+* **Tooling:** Python 3 (schema validation & UE Editor DataTable import), `clang-format 21.1.6`
+
+## Repository Layout
+
+* `Source/Cornucopia/` — C++ gameplay, procedural arena (`DynamicMesh` / `GeometryCore`), RNG, and telemetry modules
+* `Data/Tables/` — Source-of-truth Phase 0 CSV schemas (`DT_ArenaBiomes`, `DT_CornucopiaArchetypes`, `DT_Items`, `DT_CraftRecipes`, `DT_TributeTokens`, `DT_ZonePhases`, `DT_GamemakerEvents`)
+* `Content/Cornucopia/Data/` — Imported Unreal DataTable `.uasset` files (Git LFS)
+* `Scripts/` — Schema validator (`validate_schemas.py`), local packaging/soak scripts, and UE Editor Python helpers (`ue_editor/import_datatables.py`)
+* `docs/ENGINEERING_BUILD_PLAN.md` — Milestone specs, architecture constraints, and exit criteria
+
+## Quick Start
+
+1. **Set `UE5_ROOT`** to your UE 5.6.1 install directory:
+   ```powershell
+   [Environment]::SetEnvironmentVariable("UE5_ROOT", "D:\SN850X\UE_5.6", "User")
+   ```
+2. **Pull Git LFS assets** and verify Phase 0 CSV schemas + external manifest:
+   ```powershell
+   git lfs pull
+   python Scripts/validate_schemas.py --tables-dir Data/Tables --check-manifest Content/External/MANIFEST.json
+   ```
+3. **Compile `CornucopiaEditor` (`Win64 Development`):**
+   ```powershell
+   & "$env:UE5_ROOT\Engine\Build\BatchFiles\Build.bat" CornucopiaEditor Win64 Development -Project="$PWD\Cornucopia.uproject" -WaitMutex -FromMsBuild
+   ```
+4. **Verify C++ style (`clang-format 21.1.6`):**
+   ```powershell
+   clang-format --dry-run --Werror (Get-ChildItem Source/Cornucopia -Recurse -Include *.h,*.cpp | ForEach-Object FullName)
+   ```
+5. **Re-import CSV DataTables (optional headless UE Editor command):**
+   ```powershell
+   & "$env:UE5_ROOT\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Cornucopia.uproject" -run=pythonscript -script="$PWD\Scripts\ue_editor\import_datatables.py" -unattended -nop4 -nosplash
+   ```
+
+## Milestone Progress
+
+| ID | Milestone | Status | Notes |
+| :--- | :--- | :--- | :--- |
+| `M0` | Repository, Git LFS, C++20 Skeleton, Phase 0 CSVs & CI | **Done** | 7 validated DataTables imported; GitHub Actions CI active |
+| `M1.01` | `UArenaGeneratorSubsystem` & 8×8 `UDynamicMeshComponent` Terrain | **Done** | 1024 m² heightfield, Voronoi biomes, rivers/trails, BFS land-bridges, async Chaos collision, `UArenaWaypointGraph`, SHA-256 `ArenaLayoutHash` |
+| `M1.02` | `ACornucopiaGenerator` (5 Archetypes & Mode-Scaled Ground-Snapped Loot) | **In Progress** | Procedural `UDynamicMeshComponent` shelters, `ALootPickupActor`, `1.0x`/`1.8x` mode scaling, ground-snap + clearance validation, `LootManifestHash` |
+| `M1.03` | `APodiumActor` Countdown Lock, Landmine & 24/48 Dual-Arc Placement | Pending | 45 m single ring vs. 68 m / 75 m staggered dual-arc |
+| `M1.04` | `ATributeCharacter` 3P OTS CMC, GASP PoseSearch & `L_ArenaRuntime` | Pending | Requires external GASP hydration (`M0.08`) |
+| `M1.05` | Gate 1: Procedural Uniqueness & Bit-Identical Determinism (Seeds 1001–1010) | Pending | `validate_schemas.py` uniqueness & determinism gate |
