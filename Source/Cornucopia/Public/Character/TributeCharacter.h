@@ -120,6 +120,7 @@ public:
 	static constexpr float CrouchedCapsuleHalfHeightCm = 58.0f;
 
 	static constexpr float WalkSpeedCmPerSec = 220.0f;
+	static constexpr float PodiumShuffleSpeedCmPerSec = 165.0f;
 	static constexpr float JogSpeedCmPerSec = 430.0f;
 	static constexpr float SprintSpeedCmPerSec = 640.0f;
 	static constexpr float CrouchSpeedCmPerSec = 210.0f;
@@ -585,6 +586,7 @@ private:
 	void TickCombat(float DeltaSeconds);
 	void CreateOrUpdateEquippedWeaponVisual();
 	void DestroyEquippedWeaponVisual();
+	void UpdateBowStringAndArrowVisual(float DrawAlpha, bool bShowNockedArrow);
 	void UpdateWeaponVisualPose(float DeltaSeconds);
 	void UpdateMeleeAimAlignment(float DeltaSeconds);
 	void ClearCombatHitStop();
@@ -713,7 +715,18 @@ private:
 	TObjectPtr<UDynamicMeshComponent> EquippedWeaponMesh;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> BowStringMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> DrawnArrowMesh;
+
+	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> EquippedWeaponMaterials;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> DrawnArrowMaterials;
+
+	float LastBowStringDrawAlpha = -1.0f;
 
 	TMap<FName, int32> AmmoCounts;
 	FString LastCombatEventSummary;

@@ -19,18 +19,18 @@
 
 namespace
 {
-// Ultra-dark high-contrast Cornucopia diegetic palette (#000000 / #07080A)
-const FLinearColor HudBgVoid(0.000f, 0.000f, 0.000f, 0.84f);
-const FLinearColor HudBgPanel(0.027f, 0.031f, 0.039f, 0.88f);
-const FLinearColor HudBgTrack(0.055f, 0.062f, 0.075f, 0.92f);
-const FLinearColor HudBorderHairline(0.145f, 0.165f, 0.205f, 0.90f);
-const FLinearColor HudTextBright(0.920f, 0.935f, 0.955f, 1.00f);
-const FLinearColor HudTextDim(0.510f, 0.545f, 0.610f, 1.00f);
-const FLinearColor HudGold(0.790f, 0.640f, 0.286f, 1.00f);
-const FLinearColor HudCrimson(0.850f, 0.220f, 0.230f, 1.00f);
-const FLinearColor HudAmber(0.830f, 0.605f, 0.165f, 1.00f);
-const FLinearColor HudCyan(0.440f, 0.770f, 0.860f, 1.00f);
-const FLinearColor HudToxic(0.680f, 0.780f, 0.220f, 1.00f);
+// Ultra-dark high-contrast Cornucopia diegetic palette (#000000 / #07080A) with crisp high-contrast white text
+const FLinearColor HudBgVoid(0.000f, 0.000f, 0.000f, 0.90f);
+const FLinearColor HudBgPanel(0.027f, 0.031f, 0.039f, 0.92f);
+const FLinearColor HudBgTrack(0.055f, 0.062f, 0.075f, 0.94f);
+const FLinearColor HudBorderHairline(0.220f, 0.250f, 0.305f, 0.92f);
+const FLinearColor HudTextBright(1.000f, 1.000f, 1.000f, 1.00f);
+const FLinearColor HudTextDim(0.840f, 0.875f, 0.930f, 1.00f);
+const FLinearColor HudGold(0.920f, 0.745f, 0.310f, 1.00f);
+const FLinearColor HudCrimson(0.940f, 0.260f, 0.270f, 1.00f);
+const FLinearColor HudAmber(0.940f, 0.680f, 0.200f, 1.00f);
+const FLinearColor HudCyan(0.480f, 0.840f, 0.940f, 1.00f);
+const FLinearColor HudToxic(0.740f, 0.860f, 0.250f, 1.00f);
 
 void DrawHudRect(FSlateWindowElementList& OutDrawElements, int32 LayerId, const FGeometry& Geo, const FVector2D& Pos,
                  const FVector2D& Size, const FLinearColor& Fill, const FLinearColor& Border, float BorderWidth = 1.0f)
@@ -415,14 +415,15 @@ public:
 			// Podium Lock countdown banner directly beneath compass
 			if (bCountdown)
 			{
-				const FVector2D BannerSize(380.0f, 22.0f);
+				const FVector2D BannerSize(460.0f, 24.0f);
 				const FVector2D BannerPos(Center.X - BannerSize.X * 0.5f, CompassPos.Y + CompassH + 22.0f);
 				DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, BannerPos, BannerSize, HudBgVoid, HudGold,
 				            1.0f);
-				DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry,
-				                    FString::Printf(TEXT("PODIUM LANDMINE ARMED  //  RELEASE IN %.1fs"),
-				                                    GS->GetCountdownRemainingSeconds()),
-				                    FontMicro, BannerPos + BannerSize * 0.5f, HudGold);
+				DrawHudTextCentered(
+				    OutDrawElements, LayerId + 3, AllottedGeometry,
+				    FString::Printf(TEXT("PODIUM LANDMINE ARMED  //  STAY ON PEDESTAL — RELEASE IN %.1fs"),
+				                    GS->GetCountdownRemainingSeconds()),
+				    FontMicro, BannerPos + BannerSize * 0.5f, HudGold);
 			}
 		}
 
@@ -624,7 +625,7 @@ public:
 			const float TotalToolbarW =
 			    UInventoryComponent::NumQuickSlots * SlotW + (UInventoryComponent::NumQuickSlots - 1) * SlotGap;
 			const float ToolbarX = Center.X - TotalToolbarW * 0.5f;
-			const float ToolbarY = ViewSize.Y - SlotH - 52.0f;
+			const float ToolbarY = ViewSize.Y - SlotH - 60.0f;
 
 			const FName EquippedWpnId = Tribute->GetEquippedWeaponId();
 
@@ -667,8 +668,7 @@ public:
 					    Brush, ESlateDrawEffect::None, CatColor);
 
 					DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry, FormatShortSlotTitle(SlotData),
-					                    FontMicro, SlotPos + FVector2D(SlotW * 0.5f, 28.0f),
-					                    bIsEquipped ? HudTextBright : FLinearColor(0.82f, 0.85f, 0.89f, 0.95f));
+					                    FontMicro, SlotPos + FVector2D(SlotW * 0.5f, 28.0f), HudTextBright);
 
 					// Quantity / Ammo badge
 					FString CountLabel;
@@ -696,7 +696,7 @@ public:
 				{
 					DrawHudTextCentered(OutDrawElements, LayerId + 2, AllottedGeometry, TEXT("--"), FontMicro,
 					                    SlotPos + FVector2D(SlotW * 0.5f, 28.0f),
-					                    FLinearColor(0.25f, 0.28f, 0.33f, 0.70f));
+					                    FLinearColor(0.62f, 0.67f, 0.75f, 0.90f));
 				}
 			}
 
@@ -705,7 +705,7 @@ public:
 			const float EncH = 18.0f;
 			const float EncRatio = InvComp->GetEncumbranceRatio();
 			const FLinearColor EncCol =
-			    InvComp->IsOverloaded() ? HudCrimson : (InvComp->IsEncumbered() ? HudAmber : HudTextDim);
+			    InvComp->IsOverloaded() ? HudCrimson : (InvComp->IsEncumbered() ? HudAmber : HudTextBright);
 
 			DrawHudRect(OutDrawElements, LayerId, AllottedGeometry, FVector2D(ToolbarX, EncY),
 			            FVector2D(TotalToolbarW, EncH), HudBgVoid, HudBorderHairline, 1.0f);
@@ -734,11 +734,18 @@ public:
 			DrawHudTextRight(OutDrawElements, LayerId + 2, AllottedGeometry, EncStatus, FontMicro,
 			                 FVector2D(ToolbarX + TotalToolbarW - 6.0f, EncY + 1.0f), EncCol);
 
-			// Keybind micro-strip at bottom margin
-			DrawHudTextCentered(
-			    OutDrawElements, LayerId + 2, AllottedGeometry,
-			    TEXT("[E] PICKUP  [1-5] SLOTS  [0] UNARMED  [F] FIELD CRAFT  [Q] PARRY  [G] THROW  [X] DODGE"),
-			    FontMicro, FVector2D(Center.X, ViewSize.Y - 12.0f), FLinearColor(0.38f, 0.42f, 0.48f, 0.85f));
+			// High-contrast keybind bar on a dark backing pill at bottom margin (legible over bright terrain/snow/sky)
+			const FString KeybindLine =
+			    TEXT("[E] PICKUP  [1-5] SLOTS  [0] UNARMED  [F] FIELD CRAFT  [Q] PARRY  [G] THROW  [X] DODGE");
+			const TSharedRef<FSlateFontMeasure> KeyMeasure =
+			    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+			const FVector2D KeyTextSz = KeyMeasure->Measure(KeybindLine, FontMicro);
+			const FVector2D KeyPillSz(KeyTextSz.X + 24.0f, 20.0f);
+			const FVector2D KeyPillPos(Center.X - KeyPillSz.X * 0.5f, ViewSize.Y - KeyPillSz.Y - 6.0f);
+			DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, KeyPillPos, KeyPillSz, HudBgVoid,
+			            HudBorderHairline, 1.0f);
+			DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry, KeybindLine, FontMicro,
+			                    KeyPillPos + KeyPillSz * 0.5f, HudTextBright);
 		}
 
 		// =========================================================================
@@ -875,11 +882,24 @@ public:
 			{
 				const float Alpha =
 				    static_cast<float>(FMath::Clamp(1.0 - FMath::Max(0.0, AgeSec - 3.2) / 1.3, 0.0, 1.0));
+				const FString FeedStr = Tribute->GetLastCombatEventSummary().ToUpper();
+				const TSharedRef<FSlateFontMeasure> FeedMeasure =
+				    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+				const FVector2D FeedTextSz = FeedMeasure->Measure(FeedStr, FontMicro);
+				const FVector2D FeedPillSz(FeedTextSz.X + 20.0f, 20.0f);
+				const FVector2D FeedPillPos(Center.X - FeedPillSz.X * 0.5f, ViewSize.Y - 144.0f);
+
+				FLinearColor FeedBg = HudBgVoid;
+				FeedBg.A *= Alpha;
+				FLinearColor FeedBorder = HudBorderHairline;
+				FeedBorder.A *= Alpha;
 				FLinearColor FeedCol = HudTextBright;
-				FeedCol.A = Alpha * 0.90f;
-				DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry,
-				                    Tribute->GetLastCombatEventSummary().ToUpper(), FontMicro,
-				                    FVector2D(Center.X, ViewSize.Y - 122.0f), FeedCol);
+				FeedCol.A = Alpha;
+
+				DrawHudRect(OutDrawElements, LayerId + 2, AllottedGeometry, FeedPillPos, FeedPillSz, FeedBg, FeedBorder,
+				            1.0f);
+				DrawHudTextCentered(OutDrawElements, LayerId + 4, AllottedGeometry, FeedStr, FontMicro,
+				                    FeedPillPos + FeedPillSz * 0.5f, FeedCol);
 			}
 		}
 

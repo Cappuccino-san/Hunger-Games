@@ -509,7 +509,7 @@ void UGA_MeleeAttack::ApplyHitToTarget(ATributeCharacter* Attacker, AActor* Targ
 	}
 
 	Attacker->TriggerCombatHitStop(HitStopSec);
-	if (VictimTribute)
+	if (VictimTribute && !VictimTribute->IsDead())
 	{
 		VictimTribute->TriggerCombatHitStop(HitStopSec);
 	}

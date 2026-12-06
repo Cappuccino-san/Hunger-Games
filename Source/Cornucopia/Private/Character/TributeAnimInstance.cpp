@@ -125,12 +125,12 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 	IdleBreathClock += ClampedDt;
 	const float SpeedAlpha = FMath::Clamp(CachedGroundSpeed / ATributeCharacter::JogSpeedCmPerSec, 0.0f, 1.5f);
 	const float SwingFreq = FMath::Lerp(4.0f, 11.0f, FMath::Clamp(SpeedAlpha / 1.4f, 0.0f, 1.0f));
-	if (!bCachedIsPodiumLocked && bCachedHasVelocity && !bCachedIsFalling && !bCachedIsSliding)
+	if (bCachedHasVelocity && !bCachedIsFalling && !bCachedIsSliding)
 	{
 		LocomotionSwingClock += ClampedDt * SwingFreq;
 	}
 
-	const float SwingSin = (!bCachedIsPodiumLocked && bCachedHasVelocity && !bCachedIsFalling)
+	const float SwingSin = (bCachedHasVelocity && !bCachedIsFalling)
 	                           ? FMath::Sin(LocomotionSwingClock) * FMath::Clamp(SpeedAlpha, 0.0f, 1.25f)
 	                           : 0.0f;
 	const float BreathSin = FMath::Sin(IdleBreathClock * 2.15f);
@@ -362,11 +362,11 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 			Target.LowerArmLDir = FVector(0.98f * AimFwd, 0.04f, 0.10f + AimUp * 0.85f);
 			Target.HandLThumbUp = FVector(0.0f, 0.0f, 1.0f);
 
-			// Right draw arm starts near bow grip and draws progressively straight back to cheek anchor
-			const FVector StartUpperR(0.78f * AimFwd, 0.24f, 0.16f + AimUp * 0.70f);
-			const FVector FullUpperR(-0.24f, 0.88f, 0.36f + AimUp * 0.45f);
-			const FVector StartLowerR(0.68f * AimFwd, -0.68f, 0.20f + AimUp * 0.70f);
-			const FVector FullLowerR(0.36f * AimFwd, -0.90f, 0.16f + AimUp * 0.55f);
+			// Right draw arm starts at bowstring nock and draws smoothly straight back to cheek anchor
+			const FVector StartUpperR(0.84f * AimFwd, 0.14f, 0.14f + AimUp * 0.72f);
+			const FVector FullUpperR(-0.22f, 0.86f, 0.34f + AimUp * 0.45f);
+			const FVector StartLowerR(0.76f * AimFwd, -0.58f, 0.18f + AimUp * 0.72f);
+			const FVector FullLowerR(0.32f * AimFwd, -0.92f, 0.16f + AimUp * 0.52f);
 
 			Target.UpperArmRDir = FMath::Lerp(StartUpperR, FullUpperR, DrawT);
 			Target.LowerArmRDir = FMath::Lerp(StartLowerR, FullLowerR, DrawT);
@@ -606,10 +606,10 @@ bool FTributeAnimInstanceProxy::Evaluate(FPoseContext& Output)
 		return false;
 	}
 
-	UAnimSequenceBase* ActiveSeq = (!bCachedIsPodiumLocked && bCachedHasVelocity && !bCachedIsSliding &&
-	                                !bCachedIsFalling && FallbackLocomotionSequence)
-	                                   ? FallbackLocomotionSequence.Get()
-	                                   : FallbackIdleSequence.Get();
+	UAnimSequenceBase* ActiveSeq =
+	    (bCachedHasVelocity && !bCachedIsSliding && !bCachedIsFalling && FallbackLocomotionSequence)
+	        ? FallbackLocomotionSequence.Get()
+	        : FallbackIdleSequence.Get();
 	if (!ActiveSeq || !ActiveSeq->GetSkeleton() || !GetSkeleton() || GetSkeleton() != ActiveSeq->GetSkeleton())
 	{
 		return false;
@@ -1076,7 +1076,7 @@ void UTributeAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 	AimPitch = static_cast<float>(FMath::Clamp(DeltaAim.Pitch, -85.0, 85.0));
 
 	// Advance fallback sequence clock scaled proportionally to locomotion speed
-	const float PlayRate = (!bIsPodiumLocked && bHasVelocity) ? FMath::Clamp(GroundSpeed / 220.0f, 0.65f, 2.4f) : 1.0f;
+	const float PlayRate = bHasVelocity ? FMath::Clamp(GroundSpeed / 220.0f, 0.65f, 2.4f) : 1.0f;
 	TributeAnimProxy.FallbackEvalTime += DeltaSeconds * PlayRate;
 	TributeAnimProxy.CachedGroundSpeed = GroundSpeed;
 	TributeAnimProxy.CachedAimPitch = AimPitch;

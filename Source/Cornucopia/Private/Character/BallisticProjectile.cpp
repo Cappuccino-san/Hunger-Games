@@ -349,10 +349,8 @@ void ACornucopiaProjectile::HandleHit(const FHitResult& HitResult, const FVector
 					{
 						ShooterChar->TriggerCombatHitStop(UGA_MeleeAttack::KillHitStopSeconds);
 					}
-					if (ATributeCharacter* VictimChar = Cast<ATributeCharacter>(HitActor))
-					{
-						VictimChar->TriggerCombatHitStop(UGA_MeleeAttack::KillHitStopSeconds);
-					}
+					// Avoid applying 0.08x time dilation onto a newly simulating ragdoll (prevents Chaos physics
+					// velocity spikes on killed tributes/dummies).
 				}
 
 				const FString HitMsg = FString::Printf(

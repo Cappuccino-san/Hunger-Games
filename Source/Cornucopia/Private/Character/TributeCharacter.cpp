@@ -140,6 +140,50 @@ void AppendFallbackBox(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Cente
 	Quad(V[3], V[7], V[6], V[2], FVector3d(0.0, 1.0, 0.0));
 	Quad(V[0], V[1], V[5], V[4], FVector3d(0.0, -1.0, 0.0));
 }
+
+/**
+ * Appends a tapered oriented rectangular beam from Start to End in the local XZ plane (Y = lateral width),
+ * used to sculpt curved recurve bow limbs and dynamic bowstring segments with guaranteed outward normals.
+ */
+void AppendOrientedBeamXZ(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Start, const FVector3d& End,
+                          double HalfWidthYStart, double HalfWidthYEnd, double HalfThickStart, double HalfThickEnd,
+                          const FVector4f& Color, int32 MaterialID)
+{
+	const FVector3d Axis = End - Start;
+	const double Len = Axis.Length();
+	if (Len <= 1e-3)
+	{
+		return;
+	}
+	const FVector3d Dir = Axis / Len;
+	// In-plane perpendicular vector in XZ plane
+	const FVector3d PerpXZ(-Dir.Z, 0.0, Dir.X);
+	const FVector3d LatY(0.0, 1.0, 0.0);
+
+	const int32 V[8] = {
+	    Mesh.AppendVertex(Start - LatY * HalfWidthYStart - PerpXZ * HalfThickStart),
+	    Mesh.AppendVertex(Start + LatY * HalfWidthYStart - PerpXZ * HalfThickStart),
+	    Mesh.AppendVertex(Start + LatY * HalfWidthYStart + PerpXZ * HalfThickStart),
+	    Mesh.AppendVertex(Start - LatY * HalfWidthYStart + PerpXZ * HalfThickStart),
+	    Mesh.AppendVertex(End - LatY * HalfWidthYEnd - PerpXZ * HalfThickEnd),
+	    Mesh.AppendVertex(End + LatY * HalfWidthYEnd - PerpXZ * HalfThickEnd),
+	    Mesh.AppendVertex(End + LatY * HalfWidthYEnd + PerpXZ * HalfThickEnd),
+	    Mesh.AppendVertex(End - LatY * HalfWidthYEnd + PerpXZ * HalfThickEnd),
+	};
+
+	auto Quad = [&](int32 A, int32 B, int32 C, int32 D, const FVector3d& Hint)
+	{
+		AppendFallbackTri(Mesh, A, B, C, Hint, Color, MaterialID);
+		AppendFallbackTri(Mesh, A, C, D, Hint, Color, MaterialID);
+	};
+
+	Quad(V[0], V[1], V[5], V[4], -PerpXZ);
+	Quad(V[2], V[3], V[7], V[6], PerpXZ);
+	Quad(V[1], V[2], V[6], V[5], LatY);
+	Quad(V[3], V[0], V[4], V[7], -LatY);
+	Quad(V[3], V[2], V[1], V[0], -Dir);
+	Quad(V[4], V[5], V[6], V[7], Dir);
+}
 } // namespace
 
 ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
@@ -863,10 +907,45 @@ void ATributeCharacter::UpdateLocomotionAndGait(float DeltaSeconds)
 
 	RefreshMovementRotationPolicy();
 
-	if (IsPodiumLocked() || IsParryStaggered())
+	if (bAwaitingArenaGeneration || IsParryStaggered())
 	{
 		MoveComp->StopMovementImmediately();
 		CurrentGait = ETributeGait::Idle;
+		return;
+	}
+
+	// Pre-match podium countdown (MatchTime < 0): allow cautious walking/shuffling and jumping within the pedestal
+	// while disabling sprint/slide/combat abilities; stepping off (> 110 cm) triggers APodiumActor landmine blast.
+	if (IsPodiumLocked())
+	{
+		bWantsToSprint = false;
+		if (bIsSliding)
+		{
+			StopSlide();
+		}
+		MoveComp->RotationRate = FRotator(0.0f, 580.0f, 0.0f);
+		MoveComp->MaxAcceleration = 1600.0f;
+		MoveComp->BrakingDecelerationWalking = 2200.0f;
+		MoveComp->MaxWalkSpeed = PodiumShuffleSpeedCmPerSec;
+		MoveComp->MaxWalkSpeedCrouched = PodiumShuffleSpeedCmPerSec * 0.75f;
+
+		const float PodiumSpeed2D = static_cast<float>(MoveComp->Velocity.Size2D());
+		if (MoveComp->IsFalling())
+		{
+			CurrentGait = ETributeGait::Falling;
+		}
+		else if (bIsCrouched)
+		{
+			CurrentGait = ETributeGait::Crouch;
+		}
+		else if (PodiumSpeed2D < 12.0f)
+		{
+			CurrentGait = ETributeGait::Idle;
+		}
+		else
+		{
+			CurrentGait = ETributeGait::Walk;
+		}
 		return;
 	}
 
@@ -1279,7 +1358,7 @@ void ATributeCharacter::HandleMoveInput(const FVector2D& MoveAxis)
 	LastMoveInput2D = MoveAxis;
 	MoveInputFreshTimer = 0.08f;
 
-	if (IsPodiumLocked() || bIsDead || bIsMantling || IsParryStaggered() || IsDodging() || !Controller)
+	if (bAwaitingArenaGeneration || bIsDead || bIsMantling || IsParryStaggered() || IsDodging() || !Controller)
 	{
 		return;
 	}
@@ -1348,12 +1427,12 @@ void ATributeCharacter::ExecuteJumpOrCoyote(bool bAllowCoyote)
 
 void ATributeCharacter::HandleJumpPressed()
 {
-	if (IsPodiumLocked() || bIsDead || bIsMantling || IsParryStaggered())
+	if (bAwaitingArenaGeneration || bIsDead || bIsMantling || IsParryStaggered())
 	{
 		return;
 	}
 
-	bJumpHeldForMantle = true;
+	bJumpHeldForMantle = !IsPodiumLocked();
 
 	bool bCancelledSlide = false;
 	if (bIsSliding)
@@ -1364,8 +1443,8 @@ void ATributeCharacter::HandleJumpPressed()
 		bCancelledSlide = true;
 	}
 
-	// Attempt 60-210 cm ledge mantle before standard jump
-	if (TryStartMantle())
+	// Attempt 60-210 cm ledge mantle before standard jump (disabled while armed on countdown podium)
+	if (!IsPodiumLocked() && TryStartMantle())
 	{
 		JumpBufferRemaining = 0.0f;
 		return;
@@ -1439,7 +1518,7 @@ void ATributeCharacter::HandleWalkToggle()
 
 void ATributeCharacter::HandleCrouchOrSlidePressed()
 {
-	if (IsPodiumLocked() || bIsDead || bIsMantling)
+	if (bAwaitingArenaGeneration || bIsDead || bIsMantling)
 	{
 		return;
 	}
@@ -1461,9 +1540,9 @@ void ATributeCharacter::HandleCrouchOrSlidePressed()
 
 	const float Speed2D = MoveComp ? static_cast<float>(MoveComp->Velocity.Size2D()) : 0.0f;
 
-	// Sprinting + Crouch triggers §2.1 Prone-Slide (720 cm/s, 0.65 s, 18 stamina)
-	if (!bIsCrouched && bWantsToSprint && Speed2D >= (JogSpeedCmPerSec * 0.85f) && SlideCooldownRemaining <= 0.0f &&
-	    GetLocomotionStamina() >= SlideStaminaCost)
+	// Sprinting + Crouch triggers §2.1 Prone-Slide (720 cm/s, 0.65 s, 18 stamina) — disabled while podium-locked
+	if (!IsPodiumLocked() && !bIsCrouched && bWantsToSprint && Speed2D >= (JogSpeedCmPerSec * 0.85f) &&
+	    SlideCooldownRemaining <= 0.0f && GetLocomotionStamina() >= SlideStaminaCost)
 	{
 		StartSlide();
 		return;
@@ -1807,10 +1886,25 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 		}
 	}
 
+	ClearCombatHitStop();
+
+	if (DrawnArrowMesh)
+	{
+		DrawnArrowMesh->SetVisibility(false);
+	}
+
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
 		MoveComp->StopMovementImmediately();
 		MoveComp->DisableMovement();
+	}
+
+	// Disable capsule collision BEFORE enabling ragdoll physics so Chaos never resolves a violent
+	// capsule-vs-ragdoll interpenetration explosion that launches corpses across the arena.
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Capsule->SetCollisionResponseToAllChannels(ECR_Ignore);
 	}
 
 	if (USkeletalMeshComponent* CharMesh = GetMesh())
@@ -1818,7 +1912,32 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 		if (CharMesh->GetSkeletalMeshAsset() && CharMesh->GetPhysicsAsset() && CharMesh->IsComponentTickEnabled())
 		{
 			CharMesh->SetCollisionProfileName(TEXT("Ragdoll"));
+			CharMesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+			CharMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+			CharMesh->SetAllBodiesSimulatePhysics(true);
 			CharMesh->SetSimulatePhysics(true);
+
+			// Zero residual velocities and clamp Chaos depenetration + add strong linear/angular damping so
+			// eliminated tributes slump naturally right at their impact point instead of flying away.
+			FVector SlumpVelocity = FVector::ZeroVector;
+			const AActor* ThreatSource = InstigatorActor ? InstigatorActor : CauserActor;
+			if (ThreatSource && ThreatSource != this)
+			{
+				const FVector AwayDir2D = (GetActorLocation() - ThreatSource->GetActorLocation()).GetSafeNormal2D();
+				SlumpVelocity = AwayDir2D * 45.0f; // Gentle <= 0.45 m/s grounded slump, zero vertical launch
+			}
+
+			CharMesh->SetAllPhysicsLinearVelocity(SlumpVelocity, /*bAddToCurrent=*/false);
+			CharMesh->SetAllPhysicsAngularVelocityInDegrees(FVector::ZeroVector, /*bAddToCurrent=*/false);
+			for (FBodyInstance* BI : CharMesh->Bodies)
+			{
+				if (BI)
+				{
+					BI->LinearDamping = 2.8f;
+					BI->AngularDamping = 3.5f;
+					BI->SetMaxDepenetrationVelocity(120.0f);
+				}
+			}
 		}
 	}
 
@@ -2566,11 +2685,44 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 	}
 	else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow)
 	{
-		// Upright bow riser + upper/lower limbs + taut string
-		AppendFallbackBox(WeaponDynMesh, FVector3d(10.0, 0.0, 0.0), FVector3d(3.5, 2.6, 14.0), GoldC, 2);
-		AppendFallbackBox(WeaponDynMesh, FVector3d(6.0, 0.0, 32.0), FVector3d(2.5, 2.0, 22.0), WoodC, 1);
-		AppendFallbackBox(WeaponDynMesh, FVector3d(6.0, 0.0, -32.0), FVector3d(2.5, 2.0, 22.0), WoodC, 1);
-		AppendFallbackBox(WeaponDynMesh, FVector3d(-4.0, 0.0, 0.0), FVector3d(0.8, 0.8, 52.0), SteelC, 0);
+		// Sculpted curved hunting recurve bow: contoured leather-wrapped riser + arrow rest shelf +
+		// 6-segment articulated S-curve upper & lower recurve limbs tapering to brushed-gold horn tip caps.
+		// (+X = forward toward target, ±Z = upper/lower limbs, Y = slender lateral bow width)
+		const FVector3d RiserPts[] = {
+		    FVector3d(9.0, 0.0, -14.0), FVector3d(10.4, 0.0, -7.0), FVector3d(10.6, 0.0, 0.0),
+		    FVector3d(10.4, 0.0, 7.0),  FVector3d(9.0, 0.0, 14.0),
+		};
+		for (int32 i = 0; i < UE_ARRAY_COUNT(RiserPts) - 1; ++i)
+		{
+			const bool bIsGrip = (i == 1 || i == 2);
+			AppendOrientedBeamXZ(WeaponDynMesh, RiserPts[i], RiserPts[i + 1], bIsGrip ? 1.55 : 1.70,
+			                     bIsGrip ? 1.55 : 1.70, bIsGrip ? 1.85 : 1.75, bIsGrip ? 1.85 : 1.75,
+			                     bIsGrip ? GoldC : WoodC, bIsGrip ? 2 : 1);
+		}
+		// Subtle arrow-rest shelf ledge on the sight window (+Y inward side)
+		AppendFallbackBox(WeaponDynMesh, FVector3d(10.0, 1.9, 3.8), FVector3d(1.6, 0.9, 0.6), GoldC, 2);
+
+		// Sweeping articulated S-curve recurve upper & lower limbs (backward belly -> forward recurve hook tips)
+		const FVector3d LimbProfile[] = {
+		    FVector3d(9.0, 0.0, 14.0),  FVector3d(6.4, 0.0, 25.0),  FVector3d(1.6, 0.0, 37.0),
+		    FVector3d(-4.4, 0.0, 48.0), FVector3d(-8.6, 0.0, 56.0), FVector3d(-5.8, 0.0, 62.5),
+		};
+		const double LimbHalfW[] = {1.65, 1.50, 1.32, 1.12, 0.94, 0.78};
+		const double LimbHalfT[] = {1.50, 1.28, 1.08, 0.90, 0.78, 0.68};
+
+		for (int32 Side = -1; Side <= 1; Side += 2)
+		{
+			for (int32 s = 0; s < UE_ARRAY_COUNT(LimbProfile) - 1; ++s)
+			{
+				const FVector3d P0(LimbProfile[s].X, 0.0, LimbProfile[s].Z * Side);
+				const FVector3d P1(LimbProfile[s + 1].X, 0.0, LimbProfile[s + 1].Z * Side);
+				const bool bTipSegment = (s == UE_ARRAY_COUNT(LimbProfile) - 2);
+				AppendOrientedBeamXZ(WeaponDynMesh, P0, P1, LimbHalfW[s], LimbHalfW[s + 1], LimbHalfT[s],
+				                     LimbHalfT[s + 1], bTipSegment ? GoldC : WoodC, bTipSegment ? 2 : 1);
+			}
+			// Crisp brushed-gold horn nock cap at each recurve tip
+			AppendFallbackBox(WeaponDynMesh, FVector3d(-5.8, 0.0, 62.5 * Side), FVector3d(1.1, 0.95, 1.2), GoldC, 2);
+		}
 	}
 	else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling)
 	{
@@ -2611,16 +2763,162 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 			EquippedWeaponMaterials.Add(MID);
 		}
 	}
+	else
+	{
+		for (int32 Slot = 0; Slot < EquippedWeaponMaterials.Num(); ++Slot)
+		{
+			if (EquippedWeaponMaterials[Slot])
+			{
+				EquippedWeaponMesh->SetMaterial(Slot, EquippedWeaponMaterials[Slot]);
+			}
+		}
+	}
+
+	// Create/clean up dynamic bowstring & nocked arrow visual children for RecurveBow
+	if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow)
+	{
+		if (!BowStringMesh)
+		{
+			BowStringMesh = NewObject<UDynamicMeshComponent>(this, TEXT("BowStringMesh_Runtime"));
+			BowStringMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			BowStringMesh->SetCanEverAffectNavigation(false);
+			BowStringMesh->SetCastShadow(false);
+			BowStringMesh->RegisterComponent();
+		}
+		BowStringMesh->AttachToComponent(EquippedWeaponMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		BowStringMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+		BowStringMesh->SetVisibility(true);
+		if (EquippedWeaponMaterials.IsValidIndex(0) && EquippedWeaponMaterials[0])
+		{
+			BowStringMesh->SetMaterial(0, EquippedWeaponMaterials[0]);
+		}
+
+		if (!DrawnArrowMesh)
+		{
+			DrawnArrowMesh = NewObject<UDynamicMeshComponent>(this, TEXT("DrawnArrowMesh_Runtime"));
+			DrawnArrowMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			DrawnArrowMesh->SetCanEverAffectNavigation(false);
+			DrawnArrowMesh->SetCastShadow(true);
+			DrawnArrowMesh->RegisterComponent();
+
+			// Build crisp broadhead arrow (76 cm shaft, crimson cross-fletching, steel broadhead point)
+			// Local origin X = 0 sits at the rear string nock; tip extends forward along +X to X = +76 cm.
+			UE::Geometry::FDynamicMesh3 ArrowDynMesh;
+			ArrowDynMesh.EnableAttributes();
+			ArrowDynMesh.Attributes()->EnablePrimaryColors();
+			ArrowDynMesh.Attributes()->EnableMaterialID();
+
+			const FVector4f FletchC(0.92f, 0.22f, 0.16f, 1.0f);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(34.0, 0.0, 0.0), FVector3d(34.0, 0.65, 0.65), WoodC, 1);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(7.5, 0.0, 0.0), FVector3d(6.5, 3.0, 0.45), FletchC, 2);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(7.5, 0.0, 0.0), FVector3d(6.5, 0.45, 3.0), FletchC, 2);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(72.0, 0.0, 0.0), FVector3d(5.5, 2.2, 0.75), SteelC, 0);
+			DrawnArrowMesh->SetMesh(MoveTemp(ArrowDynMesh));
+
+			DrawnArrowMaterials.Reset();
+			UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(
+			    nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+			const FLinearColor ArrowColors[3] = {
+			    FLinearColor(0.86f, 0.88f, 0.92f, 1.0f), // 0: Steel broadhead
+			    FLinearColor(0.38f, 0.22f, 0.11f, 1.0f), // 1: Hardwood shaft
+			    FLinearColor(0.92f, 0.20f, 0.14f, 1.0f), // 2: Crimson fletching
+			};
+			for (int32 Slot = 0; Slot < 3; ++Slot)
+			{
+				UMaterialInstanceDynamic* MID = BaseMat ? UMaterialInstanceDynamic::Create(BaseMat, this) : nullptr;
+				if (MID)
+				{
+					MID->SetVectorParameterValue(FName(TEXT("Color")), ArrowColors[Slot]);
+					DrawnArrowMesh->SetMaterial(Slot, MID);
+				}
+				DrawnArrowMaterials.Add(MID);
+			}
+		}
+		DrawnArrowMesh->AttachToComponent(EquippedWeaponMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(-5.8f, 2.0f, 4.0f), FRotator::ZeroRotator);
+		DrawnArrowMesh->SetVisibility(false);
+
+		LastBowStringDrawAlpha = -1.0f;
+		UpdateBowStringAndArrowVisual(/*DrawAlpha=*/0.0f, /*bShowNockedArrow=*/false);
+	}
+	else
+	{
+		if (BowStringMesh)
+		{
+			BowStringMesh->DestroyComponent();
+			BowStringMesh = nullptr;
+		}
+		if (DrawnArrowMesh)
+		{
+			DrawnArrowMesh->DestroyComponent();
+			DrawnArrowMesh = nullptr;
+		}
+		DrawnArrowMaterials.Reset();
+		LastBowStringDrawAlpha = -1.0f;
+	}
 }
 
 void ATributeCharacter::DestroyEquippedWeaponVisual()
 {
+	if (BowStringMesh)
+	{
+		BowStringMesh->DestroyComponent();
+		BowStringMesh = nullptr;
+	}
+	if (DrawnArrowMesh)
+	{
+		DrawnArrowMesh->DestroyComponent();
+		DrawnArrowMesh = nullptr;
+	}
 	if (EquippedWeaponMesh)
 	{
 		EquippedWeaponMesh->DestroyComponent();
 		EquippedWeaponMesh = nullptr;
 	}
 	EquippedWeaponMaterials.Reset();
+	DrawnArrowMaterials.Reset();
+	LastBowStringDrawAlpha = -1.0f;
+}
+
+void ATributeCharacter::UpdateBowStringAndArrowVisual(float DrawAlpha, bool bShowNockedArrow)
+{
+	const float ClampedDraw = FMath::Clamp(DrawAlpha, 0.0f, 1.0f);
+	const double RestStringX = -5.8;
+	const double PulledStringX = FMath::Lerp(RestStringX, -44.0, static_cast<double>(ClampedDraw));
+
+	if (BowStringMesh && FMath::Abs(ClampedDraw - LastBowStringDrawAlpha) > 0.008f)
+	{
+		LastBowStringDrawAlpha = ClampedDraw;
+
+		UE::Geometry::FDynamicMesh3 StringMesh;
+		StringMesh.EnableAttributes();
+		StringMesh.Attributes()->EnablePrimaryColors();
+		StringMesh.Attributes()->EnableMaterialID();
+
+		const FVector4f StringC(0.88f, 0.86f, 0.82f, 1.0f);
+		const FVector3d TopNock(RestStringX, 0.0, 62.0);
+		const FVector3d BotNock(RestStringX, 0.0, -62.0);
+		const FVector3d NockCenter(PulledStringX, 0.0, 4.0);
+
+		AppendOrientedBeamXZ(StringMesh, TopNock, NockCenter, 0.32, 0.32, 0.32, 0.32, StringC, 0);
+		AppendOrientedBeamXZ(StringMesh, NockCenter, BotNock, 0.32, 0.32, 0.32, 0.32, StringC, 0);
+		BowStringMesh->SetMesh(MoveTemp(StringMesh));
+		if (EquippedWeaponMaterials.IsValidIndex(0) && EquippedWeaponMaterials[0])
+		{
+			BowStringMesh->SetMaterial(0, EquippedWeaponMaterials[0]);
+		}
+	}
+
+	if (DrawnArrowMesh)
+	{
+		DrawnArrowMesh->SetVisibility(bShowNockedArrow);
+		if (bShowNockedArrow)
+		{
+			// Rear nock (arrow local X=0) rides directly on PulledStringX, resting cleanly on the riser arrow shelf
+			DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(static_cast<float>(PulledStringX), 2.0f, 4.0f),
+			                                               FRotator::ZeroRotator);
+		}
+	}
 }
 
 void ATributeCharacter::UpdateWeaponVisualPose(float DeltaSeconds)
@@ -2628,6 +2926,15 @@ void ATributeCharacter::UpdateWeaponVisualPose(float DeltaSeconds)
 	if (!EquippedWeaponMesh || !EquippedWeaponMesh->IsVisible())
 	{
 		return;
+	}
+
+	// Animate dynamic recurve bowstring flex & nocked arrow pullback even when socket-attached to hand_l
+	if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow)
+	{
+		const bool bDrawing = IsBowDrawing() && !bIsDead;
+		const bool bHasArrow = (GetAmmoCount(FName(TEXT("AMMO_Arrow"))) > 0);
+		const float VisualDrawAlpha = bDrawing ? FMath::Clamp(0.08f + GetBowDrawAlpha() * 0.92f, 0.0f, 1.0f) : 0.0f;
+		UpdateBowStringAndArrowVisual(VisualDrawAlpha, bDrawing && bHasArrow);
 	}
 
 	// Only drive procedural relative swing/guard offsets when attached to fallback/root (no skeletal animation socket)
