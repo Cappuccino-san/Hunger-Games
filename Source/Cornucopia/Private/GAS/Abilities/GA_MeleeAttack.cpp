@@ -1,5 +1,6 @@
 #include "GAS/Abilities/GA_MeleeAttack.h"
 #include "AI/TributeAIController.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "AbilitySystemInterface.h"
 #include "Character/TributeCharacter.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -446,6 +447,15 @@ void UGA_MeleeAttack::ProcessSubSteppedSweep(ATributeCharacter* Tribute, const F
 			if (!HitActor || HitActor == Tribute || HitActorsThisSwing.Contains(HitActor))
 			{
 				continue;
+			}
+
+			// [M3.03] Friendly-fire suppression for allied AI combatants fighting side-by-side
+			if (const UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+			{
+				if (TrustSub->ShouldSuppressFriendlyFire(Tribute, HitActor))
+				{
+					continue;
+				}
 			}
 
 			// Verify victim has GAS or is a tribute

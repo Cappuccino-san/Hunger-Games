@@ -1,6 +1,7 @@
 #include "Character/TributeCharacter.h"
 #include "AI/AISignificanceSubsystem.h"
 #include "AI/TributeAIController.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Arena/LootPickupActor.h"
@@ -386,6 +387,13 @@ void ATributeCharacter::BeginPlay()
 			GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ATributeCharacter::HandleGameStateCountdownReleased);
 			GS->OnPodiumCountdownReleased.AddDynamic(this, &ATributeCharacter::HandleGameStateCountdownReleased);
 		}
+		if (TributeId >= 0 && !bIsTrainingDummy)
+		{
+			if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+			{
+				TrustSub->RegisterTribute(this);
+			}
+		}
 	}
 
 	TryHydrateCharacterMesh();
@@ -410,14 +418,18 @@ void ATributeCharacter::PossessedBy(AController* NewController)
 
 void ATributeCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (bIsAISimulatedTribute)
+	if (UWorld* World = GetWorld())
 	{
-		if (UWorld* World = GetWorld())
+		if (bIsAISimulatedTribute)
 		{
 			if (UAISignificanceSubsystem* AISig = World->GetSubsystem<UAISignificanceSubsystem>())
 			{
 				AISig->UnregisterAITribute(this);
 			}
+		}
+		if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+		{
+			TrustSub->UnregisterTribute(this);
 		}
 	}
 
@@ -1773,6 +1785,14 @@ void ATributeCharacter::AssignToPodium(APodiumActor* InPodium, int32 InTributeId
 
 	ApplyPodiumLockState(true);
 
+	if (UWorld* World = GetWorld())
+	{
+		if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+		{
+			TrustSub->RegisterTribute(this);
+		}
+	}
+
 	UE_LOG(LogCornucopia, Log, TEXT("ATributeCharacter[%d] locked onto Podium[%d] at %s (free camera look enabled)"),
 	       TributeId, InPodium->GetPodiumIndex(), *SpawnXform.GetLocation().ToCompactString());
 }
@@ -2498,6 +2518,21 @@ void ATributeCharacter::HandleQuickSlotPressed(int32 SlotIndex)
 	}
 }
 
+void ATributeCharacter::SetTributeId(int32 InTributeId)
+{
+	TributeId = InTributeId;
+	if (TributeId >= 0 && !bIsTrainingDummy)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+			{
+				TrustSub->RegisterTribute(this);
+			}
+		}
+	}
+}
+
 void ATributeCharacter::HandleDropItemPressed()
 {
 	if (bIsDead || IsPodiumLocked() || !InventoryComponent)
@@ -2505,6 +2540,31 @@ void ATributeCharacter::HandleDropItemPressed()
 		return;
 	}
 	InventoryComponent->DropActiveItem();
+}
+
+void ATributeCharacter::HandleTruceTogglePressed()
+{
+	if (bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
+	if (!TrustSub || !TrustSub->IsMatrixInitialized())
+	{
+		return;
+	}
+
+	const FTruceInteractionInfo TargetInfo = TrustSub->FindFocusedTruceTarget(this);
+	if (!TargetInfo.bValid || !TargetInfo.TargetBot.IsValid())
+	{
+		SetLastCombatEventSummary(TEXT("AIM AT A NEARBY TRIBUTE (<=12M) AND PRESS [T] TO PROPOSE OR BREAK TRUCE"));
+		return;
+	}
+
+	FString Feedback;
+	TrustSub->HandlePlayerTruceAction(this, TargetInfo.TargetBot.Get(), Feedback);
 }
 
 bool ATributeCharacter::TryInteractOrRecoverNearby(float SearchRadiusCm)

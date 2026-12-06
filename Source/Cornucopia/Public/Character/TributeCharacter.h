@@ -236,6 +236,7 @@ public:
 	void HandleCycleWeaponPressed(int32 Delta = 1);
 	void HandleQuickSlotPressed(int32 SlotIndex);
 	void HandleDropItemPressed();
+	void HandleTruceTogglePressed();
 
 	/** Resolves a DT_Items row (by canonical RowName or friendly alias) with CSV / verbatim C++ fallback. */
 	static bool ResolveItemDataRow(FName QueryItemId, FName& OutCanonicalId, FItemDataRow& OutRow);
@@ -488,7 +489,7 @@ public:
 	bool IsDead() const { return bIsDead; }
 
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|State")
-	void SetTributeId(int32 InTributeId) { TributeId = InTributeId; }
+	void SetTributeId(int32 InTributeId);
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|State")
 	int32 GetTributeId() const { return TributeId; }

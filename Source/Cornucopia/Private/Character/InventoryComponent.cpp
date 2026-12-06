@@ -1,4 +1,5 @@
 #include "Character/InventoryComponent.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/LootPickupActor.h"
 #include "Camera/CameraComponent.h"
@@ -566,6 +567,19 @@ bool UInventoryComponent::PickupWorldLoot(ALootPickupActor* LootActor)
 		Tribute->SetLastCombatEventSummary(FString::Printf(TEXT("PICKED UP %s x%d (%.1f/%.1f kg)"),
 		                                                   *LootActor->GetDisplayName(), AddedQty, CurrentWeightKg,
 		                                                   MaxWeightKg));
+
+		// [M3.03] Picking up loot dropped by another living tribute grants organic loot-trade trust
+		const int32 DropperId = LootActor->GetDroppedByTributeId();
+		if (DropperId >= 0 && DropperId != Tribute->GetTributeId())
+		{
+			if (UWorld* World = GetWorld())
+			{
+				if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+				{
+					TrustSub->RecordLootDropOrTrade(DropperId, Tribute->GetTributeId());
+				}
+			}
+		}
 	}
 
 	UE_LOG(LogCornucopia, Log, TEXT("UInventoryComponent[%s] picked up %s x%d | Weight=%.2f/%.1f kg"),
@@ -679,6 +693,10 @@ bool UInventoryComponent::SpawnDroppedLootActor(FName CanonicalId, const FItemDa
 
 	Dropped->FinishSpawning(SpawnXform);
 	Dropped->InitializeFromItemRow(CanonicalId, Row, Quantity, INDEX_NONE, HalfExtent, 0.0f, nullptr);
+	if (const ATributeCharacter* OwnerTribute = GetOwnerTribute())
+	{
+		Dropped->SetDroppedByTributeId(OwnerTribute->GetTributeId());
+	}
 	return true;
 }
 

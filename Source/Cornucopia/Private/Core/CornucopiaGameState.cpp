@@ -81,6 +81,16 @@ void ACornucopiaGameState::RecordTributeEliminated()
 	}
 }
 
+void ACornucopiaGameState::DebugSetAliveTributeCount(int32 NewAliveCount)
+{
+	const int32 Clamped = FMath::Clamp(NewAliveCount, 0, FMath::Max(1, TotalTributeCount));
+	if (AliveTributeCount != Clamped)
+	{
+		AliveTributeCount = Clamped;
+		OnAliveTributeCountChanged.Broadcast(AliveTributeCount, TotalTributeCount);
+	}
+}
+
 void ACornucopiaGameState::MarkMatchEnded(int32 InWinnerTributeId)
 {
 	WinnerTributeId = InWinnerTributeId;

@@ -236,6 +236,15 @@ public:
 	/** Explicitly marks a noise location as investigated and clears the stimulus flag. */
 	void ClearHeardNoiseStimulus();
 
+	/** Clears CurrentThreatActor if it matches Actor (e.g., after forming an alliance truce). */
+	void ClearThreatIfActor(AActor* Actor);
+
+	/** Receives a shared enemy target callout from an active alliance packmate ([M3.03]). */
+	void ReceiveAllyTargetCallout(ATributeCharacter* SharedThreat);
+
+	/** Immediately locks onto a betrayer after ally damage or endgame betrayal dissolution ([M3.03]). */
+	void HandleBetrayedByAlly(ATributeCharacter* Betrayer);
+
 	/** Clears the opening rush flag (e.g., when armed and disengaging or when the plinth is empty). */
 	void CompleteOpeningRush();
 

@@ -1,5 +1,6 @@
 #include "AI/AISignificanceSubsystem.h"
 #include "AI/TributeAIController.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "AIController.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/ArenaWaypointGraph.h"
@@ -945,6 +946,8 @@ void UAISignificanceSubsystem::ResolveTier2OffscreenCombat(float /*StepSeconds*/
 
 	TSet<int32> EngagedThisStep;
 	const float EncounterRadiusSq = Tier2EncounterRadiusCm * Tier2EncounterRadiusCm;
+	const UWorld* World = GetWorld();
+	UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
 
 	for (int32 a = 0; a < EligibleTier2.Num(); ++a)
 	{
@@ -975,6 +978,12 @@ void UAISignificanceSubsystem::ResolveTier2OffscreenCombat(float /*StepSeconds*/
 
 			const ATributeCharacter* BotB = TrackedBots[IdxB].Tribute.Get();
 			if (!IsValid(BotB) || BotB->IsDead())
+			{
+				continue;
+			}
+
+			// [M3.03] Consult UTributeTrustSubsystem: allied Tier-2 bots never engage each other in offscreen combat
+			if (TrustSub && TrustSub->AreTributesAllied(BotA->GetTributeId(), BotB->GetTributeId()))
 			{
 				continue;
 			}
@@ -1034,6 +1043,17 @@ void UAISignificanceSubsystem::ExecuteOffscreenStrike(ATributeCharacter* Attacke
 	if (!IsValid(Attacker) || !IsValid(Defender) || Attacker->IsDead() || Defender->IsDead())
 	{
 		return;
+	}
+
+	if (const UWorld* World = GetWorld())
+	{
+		if (const UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+		{
+			if (TrustSub->AreTributesAllied(Attacker->GetTributeId(), Defender->GetTributeId()))
+			{
+				return;
+			}
+		}
 	}
 
 	UTributeAbilitySystemComponent* DefenderASC = Defender->GetTributeAbilitySystemComponent();

@@ -1,6 +1,7 @@
 #include "Character/TributePlayerController.h"
 #include "AI/AISignificanceSubsystem.h"
 #include "AI/TributeAIController.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "Arena/CornucopiaGenerator.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Blueprint/UserWidget.h"
@@ -251,6 +252,7 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 	MakeAction(EquipSlot6Action, TEXT("IA_EquipSlot6_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(FieldCraftRadialAction, TEXT("IA_FieldCraftRadial_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(DropItemAction, TEXT("IA_DropItem_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(TruceToggleAction, TEXT("IA_TruceToggle_Runtime"), EInputActionValueType::Boolean);
 
 	if (!CombatMappingContext)
 	{
@@ -284,6 +286,8 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 		CombatMappingContext->MapKey(FieldCraftRadialAction, EKeys::B);
 		CombatMappingContext->MapKey(DropItemAction, EKeys::Z);
 		CombatMappingContext->MapKey(DropItemAction, EKeys::BackSpace);
+		CombatMappingContext->MapKey(TruceToggleAction, EKeys::T);
+		CombatMappingContext->MapKey(TruceToggleAction, EKeys::Gamepad_DPad_Up);
 	}
 
 	if (!DefaultMappingContext)
@@ -495,6 +499,11 @@ void ATributePlayerController::SetupInputComponent()
 		{
 			EnhancedInput->BindAction(DropItemAction, ETriggerEvent::Started, this,
 			                          &ATributePlayerController::OnDropItemStarted);
+		}
+		if (TruceToggleAction)
+		{
+			EnhancedInput->BindAction(TruceToggleAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnTruceToggleStarted);
 		}
 	}
 }
@@ -870,6 +879,14 @@ void ATributePlayerController::OnDropItemStarted(const FInputActionValue& /*Valu
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
 		Tribute->HandleDropItemPressed();
+	}
+}
+
+void ATributePlayerController::OnTruceToggleStarted(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleTruceTogglePressed();
 	}
 }
 
@@ -1427,6 +1444,87 @@ void ATributePlayerController::CornucopiaLogAI()
 	if (GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(4122, 10.0f, FColor::Yellow, FString::Printf(TEXT("[AI] %s"), *Header));
+	}
+#endif
+}
+
+void ATributePlayerController::CornucopiaLogAlliances()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>();
+	if (!TrustSub)
+	{
+		return;
+	}
+
+	const FString Summary = TrustSub->FormatAlliancesDebugSummary();
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaLogAlliances: %s"), *Summary);
+
+	// Log top directed trust relationships for the local player tribute if initialized
+	if (TrustSub->IsMatrixInitialized())
+	{
+		const ATributeCharacter* PlayerTribute = GetControlledTribute();
+		const int32 PlayerId = PlayerTribute ? FMath::Max(0, PlayerTribute->GetTributeId()) : 0;
+		const TArray<int32> PlayerAllies = TrustSub->GetAllyTributeIds(PlayerId);
+		FString AllyListStr = PlayerAllies.IsEmpty() ? TEXT("None") : TEXT("");
+		for (int32 i = 0; i < PlayerAllies.Num(); ++i)
+		{
+			if (i > 0)
+			{
+				AllyListStr += TEXT(", ");
+			}
+			AllyListStr +=
+			    FString::Printf(TEXT("#%d(T=%.2f)"), PlayerAllies[i], TrustSub->GetTrust(PlayerAllies[i], PlayerId));
+		}
+		UE_LOG(LogCornucopia, Log, TEXT("  Player[%d] Pack=%d Allies=[%s]"), PlayerId,
+		       TrustSub->GetPackIdForTribute(PlayerId), *AllyListStr);
+	}
+
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(4123, 10.0f, FColor::Green, FString::Printf(TEXT("[TRUST] %s"), *Summary));
+	}
+#endif
+}
+
+void ATributePlayerController::CornucopiaForceAliveCount(int32 NewAliveCount)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>();
+	if (!GS)
+	{
+		return;
+	}
+
+	GS->DebugSetAliveTributeCount(NewAliveCount);
+	FString TrustSummary = TEXT("TrustSubsystem=None");
+	if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+	{
+		if (TrustSub->IsMatrixInitialized())
+		{
+			TrustSub->ForceStepTrustSimulation(UTributeTrustSubsystem::TrustSimStepSeconds);
+		}
+		TrustSummary = TrustSub->FormatAlliancesDebugSummary();
+	}
+
+	const FString Msg =
+	    FString::Printf(TEXT("Forced AliveTributeCount=%d -> %s"), GS->GetAliveTributeCount(), *TrustSummary);
+	UE_LOG(LogCornucopia, Warning, TEXT("CornucopiaForceAliveCount: %s"), *Msg);
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(4124, 10.0f, FColor::Orange, Msg);
 	}
 #endif
 }

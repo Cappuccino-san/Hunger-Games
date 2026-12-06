@@ -52,6 +52,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	void RecordTributeEliminated();
 
+	/** PIE/test debug helper: overrides AliveTributeCount directly to exercise <=6 betrayal & <=2 dissolution. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void DebugSetAliveTributeCount(int32 NewAliveCount);
+
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	void MarkMatchEnded(int32 InWinnerTributeId);
 

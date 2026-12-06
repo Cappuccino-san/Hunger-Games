@@ -1,6 +1,7 @@
 #include "Core/CornucopiaGameMode.h"
 #include "AI/AISignificanceSubsystem.h"
 #include "AI/TributeAIController.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/CornucopiaGenerator.h"
 #include "Arena/PodiumActor.h"
@@ -216,7 +217,7 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 	       *ArchetypeRowName, SpawnedLootCount, *LootManifestHash);
 
 	// Stage 3: Place 24 (Standard24) or 48 (QuarterQuell48) radial podium blocks, seat player & AI tributes,
-	// & start 60 s countdown.
+	// initialize N x N UTributeTrustSubsystem, & start 60 s countdown.
 	PlacePodiums();
 	SeatPlayerTributesOnPodiums();
 	SpawnAITributesOnPodiums();
@@ -227,6 +228,14 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
 		GS->OnPodiumCountdownReleased.AddDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
 		GS->BeginPodiumCountdown(ACornucopiaGameState::DefaultCountdownSeconds);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+		{
+			TrustSub->InitializeMatrix(MatchConfig.GetTotalTributeCount(), MatchConfig.MatchSeed);
+		}
 	}
 
 	const float GenerationTimeSeconds = (ArenaGenerationStartSeconds > 0.0)
@@ -903,6 +912,11 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 	if (ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
 	{
 		GS->RecordTributeEliminated();
+	}
+
+	if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+	{
+		TrustSub->NotifyTributeEliminated(Victim->GetTributeId());
 	}
 
 	UE_LOG(LogCornucopia, Warning, TEXT("ACornucopiaGameMode::NotifyTributeEliminated Victim=%d Attacker=%d Tag=%s"),

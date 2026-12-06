@@ -1,6 +1,7 @@
 #include "AI/Tasks/CornucopiaBTTasks.h"
 #include "AI/EQS/CornucopiaEQS.h"
 #include "AI/TributeAIController.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/CornucopiaGenerator.h"
 #include "Arena/LootPickupActor.h"
@@ -471,6 +472,18 @@ EBTNodeResult::Type UBTTask_CombatEngage::ExecuteTask(UBehaviorTreeComponent& Ow
 		return EBTNodeResult::Failed;
 	}
 
+	if (const UWorld* World = Tribute->GetWorld())
+	{
+		if (const UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+		{
+			if (TrustSub->AreActorsAllied(Tribute, Enemy))
+			{
+				AICon->ClearThreatIfActor(Enemy);
+				return EBTNodeResult::Failed;
+			}
+		}
+	}
+
 	FBTCombatEngageMemory* Mem = reinterpret_cast<FBTCombatEngageMemory*>(NodeMemory);
 	Mem->ActionCooldownRemaining = 0.0f;
 	Mem->DefensiveCooldownRemaining = 0.0f;
@@ -495,8 +508,23 @@ void UBTTask_CombatEngage::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* No
 
 	AActor* Enemy = AICon->GetCurrentThreatActor();
 	const ATributeCharacter* EnemyTribute = Cast<ATributeCharacter>(Enemy);
-	if (!IsValid(Enemy) || (EnemyTribute && EnemyTribute->IsDead()))
+	bool bEnemyIsAlly = false;
+	if (IsValid(Enemy))
 	{
+		if (const UWorld* World = Tribute->GetWorld())
+		{
+			if (const UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+			{
+				bEnemyIsAlly = TrustSub->AreActorsAllied(Tribute, Enemy);
+			}
+		}
+	}
+	if (!IsValid(Enemy) || (EnemyTribute && EnemyTribute->IsDead()) || bEnemyIsAlly)
+	{
+		if (bEnemyIsAlly)
+		{
+			AICon->ClearThreatIfActor(Enemy);
+		}
 		AICon->ClearFocus(EAIFocusPriority::Gameplay);
 		Tribute->ReleaseBowDraw();
 		Tribute->ReleaseBlockParry();

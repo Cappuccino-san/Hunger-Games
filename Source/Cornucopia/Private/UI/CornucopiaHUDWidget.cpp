@@ -1,4 +1,5 @@
 #include "UI/CornucopiaHUDWidget.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "Character/CraftingComponent.h"
 #include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
@@ -30,6 +31,7 @@ const FLinearColor HudGold(0.920f, 0.745f, 0.310f, 1.00f);
 const FLinearColor HudCrimson(0.940f, 0.260f, 0.270f, 1.00f);
 const FLinearColor HudAmber(0.940f, 0.680f, 0.200f, 1.00f);
 const FLinearColor HudCyan(0.480f, 0.840f, 0.940f, 1.00f);
+const FLinearColor HudEmerald(0.280f, 0.860f, 0.560f, 1.00f);
 const FLinearColor HudToxic(0.740f, 0.860f, 0.250f, 1.00f);
 
 void DrawHudRect(FSlateWindowElementList& OutDrawElements, int32 LayerId, const FGeometry& Geo, const FVector2D& Pos,
@@ -266,6 +268,7 @@ public:
 
 		const UWorld* World = Tribute->GetWorld();
 		const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+		const UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
 		const UTributeAttributeSet* Attrs = Tribute->GetTributeAttributeSet();
 		const UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent();
 		const UTributeTokenComponent* TokenComp = Tribute->GetTokenComponent();
@@ -373,6 +376,43 @@ public:
 				}
 			}
 
+			// Subtle diegetic compass ally bearing markers (zero minimap, pure bearing pips)
+			if (TrustSub && TrustSub->IsMatrixInitialized())
+			{
+				TArray<ATributeCharacter*> LivingAllies;
+				TrustSub->GetLivingAllyActorsForTribute(Tribute->GetTributeId(), LivingAllies);
+				const FVector PlayerLoc = Tribute->GetActorLocation();
+				const bool bEndgameTension = TrustSub->IsEndgameBetrayalPhaseActive();
+				const FLinearColor AllyPipColor = bEndgameTension ? HudAmber : HudEmerald;
+
+				for (const ATributeCharacter* Ally : LivingAllies)
+				{
+					if (!IsValid(Ally))
+					{
+						continue;
+					}
+					const FVector ToAlly = Ally->GetActorLocation() - PlayerLoc;
+					const float AllyYaw = FRotator::ClampAxis(ToAlly.Rotation().Yaw);
+					const float DeltaDeg = FMath::FindDeltaAngleDegrees(HeadingDeg, AllyYaw);
+					if (FMath::Abs(DeltaDeg) > HalfFovDeg - 4.0f)
+					{
+						continue;
+					}
+
+					const float PipX = Center.X + DeltaDeg * PixelsPerDeg;
+					const FVector2D PipC(PipX, CompassPos.Y + 8.0f);
+					TArray<FVector2D> AllyDiamond = {
+					    PipC + FVector2D(0.0f, -4.5f), PipC + FVector2D(4.5f, 0.0f),  PipC + FVector2D(0.0f, 4.5f),
+					    PipC + FVector2D(-4.5f, 0.0f), PipC + FVector2D(0.0f, -4.5f),
+					};
+					FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 4, AllottedGeometry.ToPaintGeometry(),
+					                             AllyDiamond, ESlateDrawEffect::None, AllyPipColor, true, 1.5f);
+					DrawHudTextCentered(OutDrawElements, LayerId + 4, AllottedGeometry,
+					                    FString::Printf(TEXT("A%d"), Ally->GetTributeId()), FontMicro,
+					                    FVector2D(PipX, CompassPos.Y + CompassH - 9.0f), AllyPipColor);
+				}
+			}
+
 			// Center heading numeric readout pill
 			const FVector2D HeadingBoxSize(46.0f, 18.0f);
 			const FVector2D HeadingBoxPos(Center.X - HeadingBoxSize.X * 0.5f, CompassPos.Y + CompassH - 2.0f);
@@ -412,7 +452,7 @@ public:
 			DrawHudTextRight(OutDrawElements, LayerId + 2, AllottedGeometry, FormatClockMMSS(ClockSec), FontMed,
 			                 RightWingPos + FVector2D(WingW - 8.0f, 9.0f), bCountdown ? HudGold : HudTextBright);
 
-			// Podium Lock countdown banner directly beneath compass
+			// Podium Lock countdown banner OR Betrayal Warning / Ally Pack Tension strip beneath compass
 			if (bCountdown)
 			{
 				const FVector2D BannerSize(460.0f, 24.0f);
@@ -424,6 +464,57 @@ public:
 				    FString::Printf(TEXT("PODIUM LANDMINE ARMED  //  STAY ON PEDESTAL — RELEASE IN %.1fs"),
 				                    GS->GetCountdownRemainingSeconds()),
 				    FontMicro, BannerPos + BannerSize * 0.5f, HudGold);
+			}
+			else if (TrustSub && TrustSub->IsMatrixInitialized())
+			{
+				// Subtle Ally Pack indicator beneath left Alive wing when player belongs to a temporary pack
+				const TArray<int32> PlayerAllies = TrustSub->GetAllyTributeIds(Tribute->GetTributeId());
+				if (!PlayerAllies.IsEmpty())
+				{
+					const bool bEndgameTension = TrustSub->IsEndgameBetrayalPhaseActive();
+					FString MembersStr;
+					for (int32 a = 0; a < PlayerAllies.Num(); ++a)
+					{
+						if (a > 0)
+						{
+							MembersStr += TEXT(",");
+						}
+						MembersStr += FString::Printf(TEXT("#%d"), PlayerAllies[a]);
+					}
+					const FString PackText =
+					    bEndgameTension
+					        ? FString::Printf(TEXT("PACK (%d/%d): %s  //  ENDGAME TENSION"), PlayerAllies.Num() + 1,
+					                          UTributeTrustSubsystem::MaxAlliancePackSize, *MembersStr)
+					        : FString::Printf(TEXT("ALLIES (%d/%d): %s"), PlayerAllies.Num() + 1,
+					                          UTributeTrustSubsystem::MaxAlliancePackSize, *MembersStr);
+					const TSharedRef<FSlateFontMeasure> PackMeasure =
+					    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+					const FVector2D PackTxtSz = PackMeasure->Measure(PackText, FontMicro);
+					const FVector2D PackPillSz(FMath::Max(WingW, PackTxtSz.X + 16.0f), 20.0f);
+					const FVector2D PackPillPos(LeftWingPos.X, LeftWingPos.Y + CompassH + 6.0f);
+					const FLinearColor PackAccent = bEndgameTension ? HudCrimson : HudEmerald;
+					DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, PackPillPos, PackPillSz, HudBgVoid,
+					            PackAccent, 1.1f);
+					DrawHudText(OutDrawElements, LayerId + 3, AllottedGeometry, PackText, FontMicro,
+					            PackPillPos + FVector2D(8.0f, 4.0f), PackAccent);
+				}
+
+				// Transient Crimson Betrayal Alert beneath compass
+				FString BetrayalText;
+				float BetrayalAlpha = 0.0f;
+				if (TrustSub->GetRecentBetrayalWarning(5.0f, BetrayalText, BetrayalAlpha))
+				{
+					const FVector2D WarnSize(460.0f, 24.0f);
+					const FVector2D WarnPos(Center.X - WarnSize.X * 0.5f, CompassPos.Y + CompassH + 22.0f);
+					FLinearColor WarnBg = HudBgVoid;
+					WarnBg.A *= BetrayalAlpha;
+					FLinearColor WarnCol = HudCrimson;
+					WarnCol.A = BetrayalAlpha;
+					DrawHudRect(OutDrawElements, LayerId + 2, AllottedGeometry, WarnPos, WarnSize, WarnBg, WarnCol,
+					            1.5f);
+					DrawHudTextCentered(OutDrawElements, LayerId + 4, AllottedGeometry, BetrayalText, FontMicro,
+					                    WarnPos + WarnSize * 0.5f, WarnCol);
+				}
 			}
 		}
 
@@ -736,7 +827,7 @@ public:
 
 			// High-contrast keybind bar on a dark backing pill at bottom margin (legible over bright terrain/snow/sky)
 			const FString KeybindLine =
-			    TEXT("[E] PICKUP  [1-5] SLOTS  [0] UNARMED  [F] FIELD CRAFT  [Q] PARRY  [G] THROW  [X] DODGE");
+			    TEXT("[E] PICKUP  [1-5] SLOTS  [0] UNARMED  [F] CRAFT  [T] TRUCE  [Q] PARRY  [G] THROW  [X] DODGE");
 			const TSharedRef<FSlateFontMeasure> KeyMeasure =
 			    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
 			const FVector2D KeyTextSz = KeyMeasure->Measure(KeybindLine, FontMicro);
@@ -773,6 +864,29 @@ public:
 				DrawHudRect(OutDrawElements, LayerId + 2, AllottedGeometry, PillPos, PillSz, HudBgVoid, HudGold, 1.25f);
 				DrawHudTextCentered(OutDrawElements, LayerId + 4, AllottedGeometry, PromptStr, FontSmall,
 				                    PillPos + PillSz * 0.5f, HudTextBright);
+			}
+			else if (TrustSub && TrustSub->IsMatrixInitialized() && !Tribute->IsDead() && !Tribute->IsPodiumLocked())
+			{
+				// Diegetic Truce Proposal / Break cue when aiming at a nearby AI tribute within 12 m
+				const FTruceInteractionInfo TruceInfo = TrustSub->FindFocusedTruceTarget(Tribute);
+				if (TruceInfo.bValid && !TruceInfo.PromptLabel.IsEmpty())
+				{
+					const TSharedRef<FSlateFontMeasure> Measure =
+					    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+					const FVector2D TxtSz = Measure->Measure(TruceInfo.PromptLabel, FontSmall);
+					const FVector2D PillSz(TxtSz.X + 24.0f, 28.0f);
+					const FVector2D PillPos(Center.X - PillSz.X * 0.5f, Center.Y + 96.0f);
+					const FLinearColor BorderCol =
+					    TruceInfo.bIsAllied
+					        ? HudAmber
+					        : (TruceInfo.bCanPropose ? HudEmerald
+					                                 : (TruceInfo.bHostileRefused ? HudCrimson : HudTextDim));
+					DrawHudRect(OutDrawElements, LayerId + 2, AllottedGeometry, PillPos, PillSz, HudBgVoid, BorderCol,
+					            1.25f);
+					DrawHudTextCentered(OutDrawElements, LayerId + 4, AllottedGeometry, TruceInfo.PromptLabel,
+					                    FontSmall, PillPos + PillSz * 0.5f,
+					                    (TruceInfo.bCanPropose || TruceInfo.bIsAllied) ? HudTextBright : BorderCol);
+				}
 			}
 		}
 

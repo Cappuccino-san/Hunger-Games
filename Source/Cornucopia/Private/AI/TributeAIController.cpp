@@ -1,6 +1,7 @@
 #include "AI/TributeAIController.h"
 #include "AI/EQS/CornucopiaEQS.h"
 #include "AI/Tasks/CornucopiaBTTasks.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/ArenaWaypointGraph.h"
 #include "Arena/CornucopiaGenerator.h"
@@ -418,6 +419,19 @@ void ATributeAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimu
 	}
 
 	const UWorld* World = GetWorld();
+	// [M3.03] Consult UTributeTrustSubsystem before selecting targets: never target active allies!
+	UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
+	if (TrustSub && TrustSub->AreActorsAllied(SelfTribute, OtherTribute))
+	{
+		if (CurrentThreatActor.Get() == Actor)
+		{
+			CurrentThreatActor.Reset();
+			bHasPerceivedThreat = false;
+			SyncBlackboardState();
+		}
+		return;
+	}
+
 	const double Now = World ? World->GetTimeSeconds() : 0.0;
 	const FAISenseID SightSenseID = UAISense::GetSenseID<UAISense_Sight>();
 	const FAISenseID HearingSenseID = UAISense::GetSenseID<UAISense_Hearing>();
@@ -440,6 +454,12 @@ void ATributeAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimu
 				LastKnownThreatLocation = Actor->GetActorLocation();
 				LastThreatSeenWorldTime = Now;
 				bHasPerceivedThreat = true;
+
+				// Broadcast shared target callout to active alliance packmates
+				if (TrustSub && TrustSub->GetPackIdForTribute(SelfTribute->GetTributeId()) != INDEX_NONE)
+				{
+					TrustSub->ReportAllyTargetCallout(SelfTribute->GetTributeId(), OtherTribute->GetTributeId());
+				}
 			}
 		}
 		else if (CurrentThreatActor.Get() == Actor)
@@ -477,11 +497,15 @@ void ATributeAIController::TickPerceptionMemory()
 {
 	const UWorld* World = GetWorld();
 	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	const ATributeCharacter* SelfTribute = GetControlledTribute();
+	const UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
 
 	if (bHasPerceivedThreat)
 	{
 		const ATributeCharacter* ThreatTribute = Cast<ATributeCharacter>(CurrentThreatActor.Get());
-		if (!IsValid(ThreatTribute) || ThreatTribute->IsDead() ||
+		const bool bNowAllied = TrustSub && IsValid(SelfTribute) && IsValid(ThreatTribute) &&
+		                        TrustSub->AreActorsAllied(SelfTribute, ThreatTribute);
+		if (!IsValid(ThreatTribute) || ThreatTribute->IsDead() || bNowAllied ||
 		    (Now - LastThreatSeenWorldTime) > SightMemoryMaxAgeSeconds)
 		{
 			CurrentThreatActor.Reset();
@@ -611,6 +635,78 @@ void ATributeAIController::ClearHeardNoiseStimulus()
 	bHasHeardNoise = false;
 	LastHeardNoiseTag = NAME_None;
 	SyncBlackboardState();
+}
+
+void ATributeAIController::ClearThreatIfActor(AActor* Actor)
+{
+	if (Actor && CurrentThreatActor.Get() == Actor)
+	{
+		CurrentThreatActor.Reset();
+		bHasPerceivedThreat = false;
+		ClearFocus(EAIFocusPriority::Gameplay);
+		SyncBlackboardState();
+	}
+}
+
+void ATributeAIController::ReceiveAllyTargetCallout(ATributeCharacter* SharedThreat)
+{
+	ATributeCharacter* SelfTribute = GetControlledTribute();
+	if (!IsValid(SelfTribute) || SelfTribute->IsDead() || SelfTribute->IsPodiumLocked() || !IsValid(SharedThreat) ||
+	    SharedThreat == SelfTribute || SharedThreat->IsDead())
+	{
+		return;
+	}
+
+	const UWorld* World = GetWorld();
+	if (const UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr)
+	{
+		if (TrustSub->AreActorsAllied(SelfTribute, SharedThreat))
+		{
+			return;
+		}
+	}
+
+	// Adopt packmate's shared enemy callout if we have no closer active visual threat
+	const float DistToSharedSq =
+	    static_cast<float>(FVector::DistSquared2D(SelfTribute->GetActorLocation(), SharedThreat->GetActorLocation()));
+	if (DistToSharedSq > (4800.0f * 4800.0f))
+	{
+		return;
+	}
+
+	const AActor* Existing = CurrentThreatActor.Get();
+	const bool bShouldAdopt =
+	    !bHasPerceivedThreat || !IsValid(Existing) ||
+	    (Cast<ATributeCharacter>(Existing) && Cast<ATributeCharacter>(Existing)->IsDead()) ||
+	    DistToSharedSq <
+	        static_cast<float>(FVector::DistSquared2D(SelfTribute->GetActorLocation(), Existing->GetActorLocation()));
+
+	if (bShouldAdopt)
+	{
+		CurrentThreatActor = SharedThreat;
+		LastKnownThreatLocation = SharedThreat->GetActorLocation();
+		LastThreatSeenWorldTime = World ? World->GetTimeSeconds() : 0.0;
+		bHasPerceivedThreat = true;
+		SyncBlackboardState();
+	}
+}
+
+void ATributeAIController::HandleBetrayedByAlly(ATributeCharacter* Betrayer)
+{
+	ATributeCharacter* SelfTribute = GetControlledTribute();
+	if (!IsValid(SelfTribute) || SelfTribute->IsDead() || !IsValid(Betrayer) || Betrayer == SelfTribute ||
+	    Betrayer->IsDead())
+	{
+		return;
+	}
+
+	const UWorld* World = GetWorld();
+	CurrentThreatActor = Betrayer;
+	LastKnownThreatLocation = Betrayer->GetActorLocation();
+	LastThreatSeenWorldTime = World ? World->GetTimeSeconds() : 0.0;
+	bHasPerceivedThreat = true;
+	CompleteOpeningRush();
+	EvaluateAndSyncTacticalState();
 }
 
 bool ATributeAIController::EnsureBestWeaponEquippedForDistance(float DistanceToEnemyCm)
@@ -805,6 +901,17 @@ ETributeAITacticalState ATributeAIController::EvaluateAndSyncTacticalState()
 
 	const UWorld* World = GetWorld();
 	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	const UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
+
+	// Adopt packmate's shared enemy callout when we have no active threat
+	if (!bHasPerceivedThreat && TrustSub)
+	{
+		if (ATributeCharacter* PackTarget = TrustSub->GetPackSharedTargetActor(Tribute->GetTributeId()))
+		{
+			ReceiveAllyTargetCallout(PackTarget);
+		}
+	}
+
 	const UTributeAttributeSet* Attrs = Tribute->GetTributeAttributeSet();
 	const float HealthRatio =
 	    Attrs ? FMath::Clamp(Attrs->GetHealth() / FMath::Max(1.0f, Attrs->GetMaxHealth()), 0.0f, 1.0f) : 1.0f;
@@ -816,6 +923,13 @@ ETributeAITacticalState ATributeAIController::EvaluateAndSyncTacticalState()
 	const bool bOutsideSafeZone = (DistFromCenter > SafeZoneR * 0.90f);
 
 	const AActor* Threat = CurrentThreatActor.Get();
+	const bool bThreatIsAlly = TrustSub && IsValid(Threat) && TrustSub->AreActorsAllied(Tribute, Threat);
+	if (bThreatIsAlly)
+	{
+		CurrentThreatActor.Reset();
+		bHasPerceivedThreat = false;
+		Threat = nullptr;
+	}
 	const bool bHasLivingThreat = bHasPerceivedThreat && IsValid(Threat) &&
 	                              (!Cast<ATributeCharacter>(Threat) || !Cast<ATributeCharacter>(Threat)->IsDead());
 	const float ThreatDistCm =
@@ -1321,9 +1435,18 @@ FString ATributeAIController::FormatAIDebugSummary() const
 {
 	const ATributeCharacter* Tribute = GetControlledTribute();
 	const int32 Id = Tribute ? Tribute->GetTributeId() : ControlledTributeId;
+	int32 PackId = INDEX_NONE;
+	if (const UWorld* World = GetWorld())
+	{
+		if (const UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+		{
+			PackId = TrustSub->GetPackIdForTribute(Id);
+		}
+	}
 	return FString::Printf(
-	    TEXT("Bot[%d] %s (Risk=%.2f) | State=%s | Threat=%s | Noise=%s | ResSlot=%d | Wpn=%s | Unstuck=%d | Flags=%d"),
-	    Id, *GetBotArchetypeLabel(), RiskTolerance, TacticalStateToString(CurrentTacticalState),
+	    TEXT("Bot[%d] %s (Risk=%.2f) | Pack=%d | State=%s | Threat=%s | Noise=%s | ResSlot=%d | Wpn=%s | Unstuck=%d | "
+	         "Flags=%d"),
+	    Id, *GetBotArchetypeLabel(), RiskTolerance, PackId, TacticalStateToString(CurrentTacticalState),
 	    bHasPerceivedThreat ? TEXT("YES") : TEXT("NO"), bHasHeardNoise ? TEXT("YES") : TEXT("NO"),
 	    ReservedLootSlotIndex, Tribute ? *Tribute->GetEquippedWeaponId().ToString() : TEXT("None"),
 	    TotalUnstuckRecoveries, StuckAgentFlagCount);

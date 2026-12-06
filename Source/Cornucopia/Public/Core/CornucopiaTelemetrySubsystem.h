@@ -68,6 +68,36 @@ struct CORNUCOPIA_API FStuckAgentTelemetryRecord
 	FVector WorldLocation = FVector::ZeroVector;
 };
 
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FAllianceTelemetryRecord
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	float MatchTimestampSeconds = 0.0f;
+
+	UPROPERTY()
+	FString EventType;
+
+	UPROPERTY()
+	int32 PackId = INDEX_NONE;
+
+	UPROPERTY()
+	int32 PrimaryTributeId = INDEX_NONE;
+
+	UPROPERTY()
+	int32 SecondaryTributeId = INDEX_NONE;
+
+	UPROPERTY()
+	int32 PackSizeAfter = 0;
+
+	UPROPERTY()
+	int32 AliveTributeCount = 0;
+
+	UPROPERTY()
+	FString Reason;
+};
+
 /**
  * Exports deterministic per-match JSON telemetry to:
  * Saved/Telemetry/match_<mode>_<seed>.json
@@ -100,6 +130,8 @@ public:
 	const TArray<FEliminationTelemetryRecord>& GetEliminations() const { return Eliminations; }
 	void RecordGamemakerTrigger(const FGamemakerTelemetryRecord& Record);
 	void RecordStuckAgentFlag(const FStuckAgentTelemetryRecord& Record);
+	void RecordAllianceEvent(const FAllianceTelemetryRecord& Record);
+	const TArray<FAllianceTelemetryRecord>& GetAllianceEvents() const { return AllianceEvents; }
 	void RecordUnnavigableSpawn(int32 TributeId, const FVector& AttemptedLocation);
 
 	bool FinalizeAndExportJson(int32 WinnerTributeId, float TotalDurationSeconds, FString& OutFilePath,
@@ -114,6 +146,7 @@ private:
 	TArray<FEliminationTelemetryRecord> Eliminations;
 	TArray<FGamemakerTelemetryRecord> GamemakerEvents;
 	TArray<FStuckAgentTelemetryRecord> StuckAgentFlags;
+	TArray<FAllianceTelemetryRecord> AllianceEvents;
 	uint32 HeightfieldCRC32 = 0;
 	int32 PlacedPodiumCount = 0;
 	float GenerationTimeSeconds = 0.0f;

@@ -27,6 +27,7 @@ void UCornucopiaTelemetrySubsystem::BeginMatchSession(const FMatchConfiguration&
 	Eliminations.Reset();
 	GamemakerEvents.Reset();
 	StuckAgentFlags.Reset();
+	AllianceEvents.Reset();
 	UnnavigableSpawnCount = 0;
 	bSessionActive = true;
 }
@@ -91,6 +92,12 @@ void UCornucopiaTelemetrySubsystem::RecordStuckAgentFlag(const FStuckAgentTeleme
 	{
 		StuckAgentFlags.Add(Record);
 	}
+}
+
+void UCornucopiaTelemetrySubsystem::RecordAllianceEvent(const FAllianceTelemetryRecord& Record)
+{
+	// Allow alliance event logging even during standalone unit tests before BeginMatchSession
+	AllianceEvents.Add(Record);
 }
 
 void UCornucopiaTelemetrySubsystem::RecordUnnavigableSpawn(int32 TributeId, const FVector& AttemptedLocation)
@@ -186,6 +193,22 @@ bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(int32 WinnerTributeId,
 		StuckValues.Add(MakeShared<FJsonValueObject>(Obj));
 	}
 	Root->SetArrayField(TEXT("StuckAgentFlags"), StuckValues);
+
+	TArray<TSharedPtr<FJsonValue>> AllianceValues;
+	for (const FAllianceTelemetryRecord& A : AllianceEvents)
+	{
+		const TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+		Obj->SetNumberField(TEXT("Timestamp"), A.MatchTimestampSeconds);
+		Obj->SetStringField(TEXT("EventType"), A.EventType);
+		Obj->SetNumberField(TEXT("PackId"), A.PackId);
+		Obj->SetNumberField(TEXT("PrimaryTributeId"), A.PrimaryTributeId);
+		Obj->SetNumberField(TEXT("SecondaryTributeId"), A.SecondaryTributeId);
+		Obj->SetNumberField(TEXT("PackSizeAfter"), A.PackSizeAfter);
+		Obj->SetNumberField(TEXT("AliveTributeCount"), A.AliveTributeCount);
+		Obj->SetStringField(TEXT("Reason"), A.Reason);
+		AllianceValues.Add(MakeShared<FJsonValueObject>(Obj));
+	}
+	Root->SetArrayField(TEXT("AllianceEvents"), AllianceValues);
 
 	FString OutputString;
 	const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&OutputString);

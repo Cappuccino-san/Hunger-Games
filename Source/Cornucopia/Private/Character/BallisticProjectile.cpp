@@ -1,4 +1,5 @@
 #include "Character/BallisticProjectile.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "AbilitySystemInterface.h"
 #include "Arena/LootPickupActor.h"
 #include "Character/InventoryComponent.h"
@@ -266,6 +267,16 @@ void ACornucopiaProjectile::Tick(float DeltaSeconds)
 
 				if (const ATributeCharacter* VictimTribute = Cast<ATributeCharacter>(HitActor))
 				{
+					// [M3.03] Friendly-fire suppression for AI archers/throwers firing near allies
+					if (const UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+					{
+						if (TrustSub->ShouldSuppressFriendlyFire(ShooterActor.Get(), VictimTribute))
+						{
+							QueryParams.AddIgnoredActor(HitActor);
+							continue;
+						}
+					}
+
 					if (VictimTribute->IsDodging())
 					{
 						QueryParams.AddIgnoredActor(HitActor);

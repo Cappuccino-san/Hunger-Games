@@ -63,6 +63,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
 	int32 GetLootSlotIndex() const { return LootSlotIndex; }
 
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Loot")
+	void SetDroppedByTributeId(int32 InTributeId) { DroppedByTributeId = InTributeId; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
+	int32 GetDroppedByTributeId() const { return DroppedByTributeId; }
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
 	bool IsConsumed() const { return bIsConsumed; }
 
@@ -120,6 +126,9 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot", meta = (AllowPrivateAccess = "true"))
 	int32 LootSlotIndex = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot", meta = (AllowPrivateAccess = "true"))
+	int32 DroppedByTributeId = INDEX_NONE;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot", meta = (AllowPrivateAccess = "true"))
 	FVector ItemHalfExtentCm = FVector(16.0f, 16.0f, 10.0f);

@@ -1,4 +1,5 @@
 #include "GAS/TributeAbilitySystemComponent.h"
+#include "AI/TributeTrustSubsystem.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Character/TributeCharacter.h"
 #include "Core/CornucopiaGameState.h"
@@ -302,6 +303,25 @@ FCombatDamageResult UTributeAbilitySystemComponent::ApplyCombatDamageViaGAS(floa
 			if (ATributeCharacter* VictimChar = Cast<ATributeCharacter>(GetAvatarActor()))
 			{
 				VictimChar->PlayHitReactMontage();
+			}
+		}
+
+		// [M3.03] Immediate betrayal on ally combat damage (severs trust to -1.0 & shatters alliance)
+		if (!Result.bWasDodged && !Result.bWasParried && Result.FinalHealthDamage > 0.0f)
+		{
+			const ATributeCharacter* AttackerChar = Cast<ATributeCharacter>(InstigatorActor);
+			const ATributeCharacter* VictimChar = Cast<ATributeCharacter>(GetAvatarActor());
+			if (IsValid(AttackerChar) && IsValid(VictimChar) && AttackerChar != VictimChar &&
+			    !AttackerChar->IsTrainingDummy() && !VictimChar->IsTrainingDummy())
+			{
+				if (UWorld* World = GetWorld())
+				{
+					if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+					{
+						TrustSub->NotifyCombatDamage(AttackerChar->GetTributeId(), VictimChar->GetTributeId(),
+						                             Result.FinalHealthDamage);
+					}
+				}
 			}
 		}
 	}

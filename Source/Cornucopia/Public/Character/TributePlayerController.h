@@ -136,6 +136,16 @@ public:
 	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|AI")
 	void CornucopiaLogAI();
 
+	/** PIE debug command: logs UTributeTrustSubsystem N x N matrix, active 2-4 packs, betrayals & player trust scores.
+	 */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|AI")
+	void CornucopiaLogAlliances();
+
+	/** PIE debug command: overrides ACornucopiaGameState::AliveTributeCount to verify <=6 betrayal & <=2 dissolution.
+	 */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|AI")
+	void CornucopiaForceAliveCount(int32 NewAliveCount);
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	UCornucopiaHUDWidget* GetCornucopiaHUDWidget() const { return HUDWidget; }
 
@@ -218,6 +228,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
 	TObjectPtr<UInputAction> DropItemAction;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
+	TObjectPtr<UInputAction> TruceToggleAction;
+
 	/** Optional WidgetBlueprint override (defaults to /Game/Cornucopia/UI/WBP_CornucopiaHUD or C++
 	 * UCornucopiaHUDWidget). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|UI")
@@ -273,6 +286,7 @@ private:
 	void OnEquipSlot6Started(const FInputActionValue& Value);
 	void OnFieldCraftRadialStarted(const FInputActionValue& Value);
 	void OnDropItemStarted(const FInputActionValue& Value);
+	void OnTruceToggleStarted(const FInputActionValue& Value);
 
 	ATributeCharacter* FindNearestTrainingDummy() const;
 
