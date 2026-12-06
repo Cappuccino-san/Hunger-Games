@@ -95,6 +95,7 @@ public:
 	static constexpr int32 ClusterThresholdQuarterQuell = 5;
 	static constexpr int32 MuttationPackCount = 3;
 	static constexpr float PacingEvalIntervalSeconds = 1.0f;
+	static constexpr float FirestormMinMatchTimeSeconds = 300.0f; // >= 5:00 gate for autonomous GM_Firestorm
 
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;

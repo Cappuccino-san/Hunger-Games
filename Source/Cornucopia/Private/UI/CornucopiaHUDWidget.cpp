@@ -7,12 +7,16 @@
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
 #include "GAS/TributeTokenComponent.h"
 #include "Gamemaker/GamemakerDirectorSubsystem.h"
+#include "Gamemaker/HazardFirestormActor.h"
+#include "Gamemaker/HazardToxicFogActor.h"
+#include "Gamemaker/SponsorParachuteActor.h"
 #include "GameFramework/PlayerController.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -446,6 +450,41 @@ public:
 				}
 			}
 
+			// Safe-Zone Direction Marker on Compass when Tribute is Outside the Safe Ring
+			if (HazardZone && !(GS && GS->IsPodiumCountdownActive()))
+			{
+				const float SignedOutM =
+				    HazardZone->GetSignedDistanceOutsideSafeZoneMeters(Tribute->GetActorLocation());
+				if (SignedOutM > 0.0f)
+				{
+					const FVector ToSafeCenter = HazardZone->GetCurrentSafeCenter() - Tribute->GetActorLocation();
+					const float SafeYaw = FRotator::ClampAxis(ToSafeCenter.Rotation().Yaw);
+					const float RawDeltaDeg = FMath::FindDeltaAngleDegrees(HeadingDeg, SafeYaw);
+					const float ClampedDelta = FMath::Clamp(RawDeltaDeg, -(HalfFovDeg - 7.0f), HalfFovDeg - 7.0f);
+					const float PipX = Center.X + ClampedDelta * PixelsPerDeg;
+					const FVector2D PipC(PipX, CompassPos.Y + 8.0f);
+
+					const bool bOffLeft = (RawDeltaDeg < -(HalfFovDeg - 7.0f));
+					const bool bOffRight = (RawDeltaDeg > (HalfFovDeg - 7.0f));
+
+					// High-contrast safe-zone chevron pip
+					TArray<FVector2D> SafeChevron = {
+					    PipC + FVector2D(-5.5f, 3.0f),
+					    PipC + FVector2D(0.0f, -4.5f),
+					    PipC + FVector2D(5.5f, 3.0f),
+					};
+					FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 5, AllottedGeometry.ToPaintGeometry(),
+					                             SafeChevron, ESlateDrawEffect::None, HudCyan, true, 2.0f);
+
+					const FString SafeDirLabel = bOffLeft
+					                                 ? FString::Printf(TEXT("<< SAFE %.0fm"), SignedOutM)
+					                                 : (bOffRight ? FString::Printf(TEXT("SAFE %.0fm >>"), SignedOutM)
+					                                              : FString::Printf(TEXT("SAFE %.0fm"), SignedOutM));
+					DrawHudTextCentered(OutDrawElements, LayerId + 5, AllottedGeometry, SafeDirLabel, FontMicro,
+					                    FVector2D(PipX, CompassPos.Y + CompassH - 8.0f), HudCyan);
+				}
+			}
+
 			// Center heading numeric readout pill
 			const FVector2D HeadingBoxSize(46.0f, 18.0f);
 			const FVector2D HeadingBoxPos(Center.X - HeadingBoxSize.X * 0.5f, CompassPos.Y + CompassH - 2.0f);
@@ -485,27 +524,61 @@ public:
 			DrawHudTextRight(OutDrawElements, LayerId + 2, AllottedGeometry, FormatClockMMSS(ClockSec), FontMed,
 			                 RightWingPos + FVector2D(WingW - 8.0f, 9.0f), bCountdown ? HudGold : HudTextBright);
 
-			// Diegetic Safe-Zone / Storm Distance & Collapse Timer pill beneath right wing ([M3.04])
-			if (!bCountdown && HazardZone)
+			// Prominent High-Contrast Safe-Zone / Storm Countdown Card beneath right wing
+			if (HazardZone)
 			{
 				const float SignedOutM =
 				    HazardZone->GetSignedDistanceOutsideSafeZoneMeters(Tribute->GetActorLocation());
-				const bool bOutsideSafe = (SignedOutM > 0.0f);
-				const FString ZoneText =
-				    bOutsideSafe
-				        ? FString::Printf(TEXT("STORM +%.0fm  -%.1f/s"), SignedOutM, HazardZone->GetCurrentEdgeDPS())
-				        : FString::Printf(TEXT("SAFE %.0fm  //  %s"), FMath::Abs(SignedOutM),
-				                          *FormatClockMMSS(HazardZone->GetPhaseTimeRemainingSeconds()));
+				const bool bOutsideSafe = (!bCountdown && SignedOutM > 0.0f);
+				const float CurRadiusM = HazardZone->GetCurrentSafeRadiusMeters();
+				const float EndRadiusM = HazardZone->GetCurrentPhaseEndRadiusMeters();
+				const bool bStormClosed = (!bCountdown && CurRadiusM <= 0.1f);
+				const bool bStormShrinking = (!bCountdown && !bStormClosed && (CurRadiusM > EndRadiusM + 0.25f));
+				const float CountdownDisplaySec = bCountdown ? (GS ? GS->GetCountdownRemainingSeconds() : 0.0f)
+				                                             : HazardZone->GetPhaseTimeRemainingSeconds();
+
+				const FString StormHeader =
+				    bStormClosed
+				        ? TEXT("STORM CLOSED: 00:00")
+				        : (bStormShrinking
+				               ? FString::Printf(TEXT("STORM SHRINKS: %s"), *FormatClockMMSS(CountdownDisplaySec))
+				               : FString::Printf(TEXT("STORM HOLDS: %s"), *FormatClockMMSS(CountdownDisplaySec)));
+
+				FString ZoneDistLine;
+				if (bOutsideSafe)
+				{
+					const FVector ToSafeCenter = HazardZone->GetCurrentSafeCenter() - Tribute->GetActorLocation();
+					const float SafeYaw = FRotator::ClampAxis(ToSafeCenter.Rotation().Yaw);
+					const float DeltaDeg = FMath::FindDeltaAngleDegrees(HeadingDeg, SafeYaw);
+					const TCHAR* DirArrow =
+					    (DeltaDeg < -25.0f) ? TEXT("<-") : ((DeltaDeg > 25.0f) ? TEXT("->") : TEXT("^"));
+					ZoneDistLine = FString::Printf(TEXT("OUTSIDE ZONE: %.0fm %s  (-%.1f/s)"), SignedOutM, DirArrow,
+					                               HazardZone->GetCurrentEdgeDPS());
+				}
+				else
+				{
+					ZoneDistLine =
+					    FString::Printf(TEXT("SAFE: %.0fm  //  RING R:%.0fm"), FMath::Abs(SignedOutM), CurRadiusM);
+				}
+
 				const TSharedRef<FSlateFontMeasure> ZoneMeasure =
 				    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-				const FVector2D ZoneTxtSz = ZoneMeasure->Measure(ZoneText, FontMicro);
-				const FVector2D ZonePillSz(FMath::Max(WingW, ZoneTxtSz.X + 16.0f), 20.0f);
-				const FVector2D ZonePillPos(RightWingPos.X + WingW - ZonePillSz.X, RightWingPos.Y + CompassH + 6.0f);
-				const FLinearColor ZoneAccent = bOutsideSafe ? HudCrimson : HudCyan;
-				DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, ZonePillPos, ZonePillSz, HudBgVoid,
-				            ZoneAccent, bOutsideSafe ? 1.5f : 1.0f);
-				DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry, ZoneText, FontMicro,
-				                    ZonePillPos + ZonePillSz * 0.5f, ZoneAccent);
+				const FVector2D HeaderSz = ZoneMeasure->Measure(StormHeader, FontMed);
+				const FVector2D SubSz = ZoneMeasure->Measure(ZoneDistLine, FontSmall);
+				const float CardW =
+				    FMath::Max3(212.0f, static_cast<float>(HeaderSz.X) + 22.0f, static_cast<float>(SubSz.X) + 22.0f);
+				const float CardH = 44.0f;
+				const FVector2D CardPos(RightWingPos.X, RightWingPos.Y + CompassH + 8.0f);
+				const FLinearColor CardBorder = bOutsideSafe ? HudCrimson : (bStormShrinking ? HudAmber : HudCyan);
+				const FLinearColor HeaderCol = bOutsideSafe ? HudCrimson : (bStormShrinking ? HudAmber : HudTextBright);
+				const FLinearColor SubCol = bOutsideSafe ? HudCrimson : HudCyan;
+
+				DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, CardPos, FVector2D(CardW, CardH), HudBgVoid,
+				            CardBorder, bOutsideSafe ? 2.0f : 1.35f);
+				DrawHudText(OutDrawElements, LayerId + 3, AllottedGeometry, StormHeader, FontMed,
+				            CardPos + FVector2D(10.0f, 5.0f), HeaderCol);
+				DrawHudText(OutDrawElements, LayerId + 3, AllottedGeometry, ZoneDistLine, FontSmall,
+				            CardPos + FVector2D(10.0f, 24.0f), SubCol);
 			}
 
 			// Podium Lock countdown banner OR Betrayal / Gamemaker Alert strip beneath compass
@@ -910,8 +983,8 @@ public:
 			                 FVector2D(ToolbarX + TotalToolbarW - 6.0f, EncY + 1.0f), EncCol);
 
 			// High-contrast keybind bar on a dark backing pill at bottom margin (legible over bright terrain/snow/sky)
-			const FString KeybindLine =
-			    TEXT("[E] PICKUP  [1-5] SLOTS  [0] UNARMED  [F] CRAFT  [T] TRUCE  [Q] PARRY  [G] THROW  [X] DODGE");
+			const FString KeybindLine = TEXT(
+			    "[E] PICKUP  [1-5] SLOTS  [0] UNARMED  [F] CRAFT  [T] TRUCE  [M] MAP  [Q] PARRY  [G] THROW  [X] DODGE");
 			const TSharedRef<FSlateFontMeasure> KeyMeasure =
 			    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
 			const FVector2D KeyTextSz = KeyMeasure->Measure(KeybindLine, FontMicro);
@@ -1099,6 +1172,282 @@ public:
 				DrawHudTextCentered(OutDrawElements, LayerId + 4, AllottedGeometry, FeedStr, FontMicro,
 				                    FeedPillPos + FeedPillSz * 0.5f, FeedCol);
 			}
+		}
+
+		// =========================================================================
+		// 8. TOP-RIGHT TACTICAL ZONE MINIMAP ([M] TOGGLE — NO HOSTILE WALLHACK)
+		// =========================================================================
+		if (HUD->IsMinimapVisible() && World)
+		{
+			const float MapSize = 188.0f;
+			const float HeaderH = 20.0f;
+			const float FooterH = 18.0f;
+			const float Margin = 20.0f;
+			const FVector2D FramePos(ViewSize.X - MapSize - Margin, 18.0f);
+			const FVector2D FrameSize(MapSize, HeaderH + MapSize + FooterH);
+			const FVector2D MapOrigin(FramePos.X, FramePos.Y + HeaderH);
+			const FVector2D MapCenter = MapOrigin + FVector2D(MapSize * 0.5f, MapSize * 0.5f);
+
+			constexpr float ArenaHalfExtentCm = 51200.0f; // 1024 m full arena span
+			const float CmToMapPx = (MapSize * 0.5f) / ArenaHalfExtentCm;
+
+			auto WorldToMap = [&](const FVector& WorldLoc) -> FVector2D
+			{
+				// Compass orientation: +X = North (Up), +Y = East (Right)
+				const float NormRight = FMath::Clamp(static_cast<float>(WorldLoc.Y) / ArenaHalfExtentCm, -1.0f, 1.0f);
+				const float NormUp = FMath::Clamp(static_cast<float>(WorldLoc.X) / ArenaHalfExtentCm, -1.0f, 1.0f);
+				return FVector2D(MapCenter.X + NormRight * (MapSize * 0.5f), MapCenter.Y - NormUp * (MapSize * 0.5f));
+			};
+
+			auto DrawMapCircle = [&](const FVector2D& CircleCenter, float RadiusPx, const FLinearColor& Color,
+			                         float Thickness, int32 Segments = 48)
+			{
+				if (RadiusPx < 1.0f)
+				{
+					return;
+				}
+				TArray<FVector2D> Pts;
+				Pts.Reserve(Segments + 1);
+				for (int32 s = 0; s <= Segments; ++s)
+				{
+					const float Ang = (static_cast<float>(s) / static_cast<float>(Segments)) * UE_TWO_PI;
+					FVector2D P(CircleCenter.X + FMath::Cos(Ang) * RadiusPx,
+					            CircleCenter.Y + FMath::Sin(Ang) * RadiusPx);
+					P.X = FMath::Clamp(P.X, MapOrigin.X + 1.0f, MapOrigin.X + MapSize - 1.0f);
+					P.Y = FMath::Clamp(P.Y, MapOrigin.Y + 1.0f, MapOrigin.Y + MapSize - 1.0f);
+					Pts.Add(P);
+				}
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3, AllottedGeometry.ToPaintGeometry(), Pts,
+				                             ESlateDrawEffect::None, Color, true, Thickness);
+			};
+
+			// Outer ultra-dark container (#000000 / #07080A)
+			DrawHudRect(OutDrawElements, LayerId, AllottedGeometry, FramePos, FrameSize, HudBgPanel, HudBorderHairline,
+			            1.0f);
+			DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, MapOrigin, FVector2D(MapSize, MapSize),
+			            HudBgVoid, HudBorderHairline, 1.0f);
+
+			// Header strip
+			DrawHudText(OutDrawElements, LayerId + 2, AllottedGeometry, TEXT("ARENA ZONE"), FontMicro,
+			            FramePos + FVector2D(7.0f, 4.0f), HudTextBright);
+			DrawHudTextRight(OutDrawElements, LayerId + 2, AllottedGeometry, TEXT("[M] HIDE"), FontMicro,
+			                 FramePos + FVector2D(MapSize - 7.0f, 4.0f), HudTextDim);
+
+			// Subtle tactical 4x4 grid lines inside 1024 m bounds
+			const FLinearColor GridCol(0.14f, 0.17f, 0.21f, 0.45f);
+			for (int32 g = 1; g < 4; ++g)
+			{
+				const float Offset = MapSize * (static_cast<float>(g) / 4.0f);
+				TArray<FVector2D> VLine = {FVector2D(MapOrigin.X + Offset, MapOrigin.Y + 1.0f),
+				                           FVector2D(MapOrigin.X + Offset, MapOrigin.Y + MapSize - 1.0f)};
+				TArray<FVector2D> HLine = {FVector2D(MapOrigin.X + 1.0f, MapOrigin.Y + Offset),
+				                           FVector2D(MapOrigin.X + MapSize - 1.0f, MapOrigin.Y + Offset)};
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(), VLine,
+				                             ESlateDrawEffect::None, GridCol, false, 1.0f);
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(), HLine,
+				                             ESlateDrawEffect::None, GridCol, false, 1.0f);
+			}
+
+			// Shaded red/amber afflicted outer hazard zone + live safe-zone ring
+			const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+			if (HazardZone)
+			{
+				const FVector2D SafeMapCenter = WorldToMap(HazardZone->GetCurrentSafeCenter());
+				const float SafeRadiusPx = HazardZone->GetCurrentSafeRadiusCm() * CmToMapPx;
+				const FLinearColor OuterHazardTint(0.86f, 0.22f, 0.12f, 0.26f);
+
+				constexpr float StripStepPx = 3.0f;
+				for (float LocalY = 0.0f; LocalY < MapSize; LocalY += StripStepPx)
+				{
+					const float StripH = FMath::Min(StripStepPx, MapSize - LocalY);
+					const float SampleY = MapOrigin.Y + LocalY + StripH * 0.5f;
+					const float Dy = SampleY - SafeMapCenter.Y;
+					const float DySq = Dy * Dy;
+					const float RadSq = SafeRadiusPx * SafeRadiusPx;
+
+					if (SafeRadiusPx <= 0.5f || DySq >= RadSq)
+					{
+						FSlateDrawElement::MakeBox(
+						    OutDrawElements, LayerId + 2,
+						    AllottedGeometry.ToPaintGeometry(
+						        FVector2D(MapSize - 2.0f, StripH),
+						        FSlateLayoutTransform(FVector2D(MapOrigin.X + 1.0f, MapOrigin.Y + LocalY))),
+						    WhiteBrush, ESlateDrawEffect::None, OuterHazardTint);
+					}
+					else
+					{
+						const float HalfChord = FMath::Sqrt(RadSq - DySq);
+						const float LeftEdge = MapOrigin.X + 1.0f;
+						const float RightEdge = MapOrigin.X + MapSize - 1.0f;
+						const float CircleLeft = FMath::Clamp(SafeMapCenter.X - HalfChord, LeftEdge, RightEdge);
+						const float CircleRight = FMath::Clamp(SafeMapCenter.X + HalfChord, LeftEdge, RightEdge);
+
+						if (CircleLeft > LeftEdge + 0.5f)
+						{
+							FSlateDrawElement::MakeBox(
+							    OutDrawElements, LayerId + 2,
+							    AllottedGeometry.ToPaintGeometry(
+							        FVector2D(CircleLeft - LeftEdge, StripH),
+							        FSlateLayoutTransform(FVector2D(LeftEdge, MapOrigin.Y + LocalY))),
+							    WhiteBrush, ESlateDrawEffect::None, OuterHazardTint);
+						}
+						if (RightEdge > CircleRight + 0.5f)
+						{
+							FSlateDrawElement::MakeBox(
+							    OutDrawElements, LayerId + 2,
+							    AllottedGeometry.ToPaintGeometry(
+							        FVector2D(RightEdge - CircleRight, StripH),
+							        FSlateLayoutTransform(FVector2D(CircleRight, MapOrigin.Y + LocalY))),
+							    WhiteBrush, ESlateDrawEffect::None, OuterHazardTint);
+						}
+					}
+				}
+
+				const FLinearColor RingCol = (HazardZone->GetCurrentSafeRadiusMeters() <= 60.0f) ? HudCrimson : HudCyan;
+				DrawMapCircle(SafeMapCenter, SafeRadiusPx, RingCol, 1.75f, 56);
+			}
+
+			// Active Gamemaker Hazards: Firestorm / AcidSquall / Toxic Fog circles
+			for (TActorIterator<AHazardFirestormActor> It(const_cast<UWorld*>(World)); It; ++It)
+			{
+				const AHazardFirestormActor* Hazard = *It;
+				if (!IsValid(Hazard))
+				{
+					continue;
+				}
+				const FVector2D HazCenter = WorldToMap(Hazard->GetActorLocation());
+				const float HazRadPx = FMath::Max(4.0f, Hazard->GetEffectRadiusCm() * CmToMapPx);
+				const FLinearColor HazCol = Hazard->IsAcidSquall() ? HudToxic : HudAmber;
+				DrawMapCircle(HazCenter, HazRadPx, HazCol, 1.75f, 32);
+				DrawMapCircle(HazCenter, HazRadPx * 0.55f, FLinearColor(HazCol.R, HazCol.G, HazCol.B, 0.55f), 1.0f, 24);
+			}
+
+			for (TActorIterator<AHazardToxicFogActor> It(const_cast<UWorld*>(World)); It; ++It)
+			{
+				const AHazardToxicFogActor* Fog = *It;
+				if (!IsValid(Fog))
+				{
+					continue;
+				}
+				const FVector2D FogCenter = WorldToMap(Fog->GetActorLocation());
+				const float FogRadPx = FMath::Max(4.0f, Fog->GetCurrentRadiusCm() * CmToMapPx);
+				DrawMapCircle(FogCenter, FogRadPx, HudToxic, 1.6f, 32);
+				DrawMapCircle(FogCenter, FogRadPx * 0.6f, FLinearColor(HudToxic.R, HudToxic.G, HudToxic.B, 0.50f), 1.0f,
+				              24);
+			}
+
+			// Central Cornucopia mark (gold diamond at arena origin)
+			{
+				const FVector2D CornC = WorldToMap(FVector::ZeroVector);
+				TArray<FVector2D> CornDiamond = {
+				    CornC + FVector2D(0.0f, -5.0f), CornC + FVector2D(5.0f, 0.0f),  CornC + FVector2D(0.0f, 5.0f),
+				    CornC + FVector2D(-5.0f, 0.0f), CornC + FVector2D(0.0f, -5.0f),
+				};
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 4, AllottedGeometry.ToPaintGeometry(),
+				                             CornDiamond, ESlateDrawEffect::None, HudGold, true, 1.5f);
+			}
+
+			// Active Silver Parachute Sponsor Drop beacons
+			for (TActorIterator<ASponsorParachuteActor> It(const_cast<UWorld*>(World)); It; ++It)
+			{
+				const ASponsorParachuteActor* Drop = *It;
+				if (!IsValid(Drop))
+				{
+					continue;
+				}
+				const FVector2D DropPos = WorldToMap(Drop->GetTargetGroundLocation());
+				TArray<FVector2D> DropPip = {
+				    DropPos + FVector2D(0.0f, -4.5f), DropPos + FVector2D(4.5f, 0.0f),  DropPos + FVector2D(0.0f, 4.5f),
+				    DropPos + FVector2D(-4.5f, 0.0f), DropPos + FVector2D(0.0f, -4.5f),
+				};
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 5, AllottedGeometry.ToPaintGeometry(), DropPip,
+				                             ESlateDrawEffect::None, HudGold, true, 1.75f);
+				FSlateDrawElement::MakeBox(
+				    OutDrawElements, LayerId + 5,
+				    AllottedGeometry.ToPaintGeometry(FVector2D(3.0f, 3.0f),
+				                                     FSlateLayoutTransform(DropPos - FVector2D(1.5f, 1.5f))),
+				    WhiteBrush, ESlateDrawEffect::None, HudTextBright);
+			}
+
+			// Allied Tribute Dots ONLY (hostile enemy tributes stay strictly hidden to preserve stealth/audio radar)
+			if (TrustSub && TrustSub->IsMatrixInitialized())
+			{
+				TArray<ATributeCharacter*> LivingAllies;
+				TrustSub->GetLivingAllyActorsForTribute(Tribute->GetTributeId(), LivingAllies);
+				const FLinearColor AllyDotCol = TrustSub->IsEndgameBetrayalPhaseActive() ? HudAmber : HudEmerald;
+				for (const ATributeCharacter* Ally : LivingAllies)
+				{
+					if (!IsValid(Ally))
+					{
+						continue;
+					}
+					const FVector2D AllyPos = WorldToMap(Ally->GetActorLocation());
+					FSlateDrawElement::MakeBox(
+					    OutDrawElements, LayerId + 5,
+					    AllottedGeometry.ToPaintGeometry(FVector2D(5.0f, 5.0f),
+					                                     FSlateLayoutTransform(AllyPos - FVector2D(2.5f, 2.5f))),
+					    WhiteBrush, ESlateDrawEffect::None, AllyDotCol);
+				}
+			}
+
+			// Player Position + Facing Cone
+			{
+				const FVector2D PlayerPos = WorldToMap(Tribute->GetActorLocation());
+				float PlayerYawDeg = 0.0f;
+				if (const AController* Ctrl = Tribute->GetController())
+				{
+					PlayerYawDeg = FRotator::ClampAxis(Ctrl->GetControlRotation().Yaw);
+				}
+				else
+				{
+					PlayerYawDeg = FRotator::ClampAxis(Tribute->GetActorRotation().Yaw);
+				}
+
+				// Map direction: Yaw=0 (+X North -> (0,-1)), Yaw=90 (+Y East -> (+1,0))
+				auto YawToMapDir = [](float YawDeg) -> FVector2D
+				{
+					const float Rad = FMath::DegreesToRadians(YawDeg);
+					return FVector2D(FMath::Sin(Rad), -FMath::Cos(Rad));
+				};
+
+				const float ConeLen = 18.0f;
+				const FVector2D LeftRay = PlayerPos + YawToMapDir(PlayerYawDeg - 28.0f) * ConeLen;
+				const FVector2D RightRay = PlayerPos + YawToMapDir(PlayerYawDeg + 28.0f) * ConeLen;
+				const FVector2D CenterRay = PlayerPos + YawToMapDir(PlayerYawDeg) * (ConeLen * 0.85f);
+
+				TArray<FVector2D> ConeLines = {LeftRay, PlayerPos, RightRay};
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 5, AllottedGeometry.ToPaintGeometry(),
+				                             ConeLines, ESlateDrawEffect::None,
+				                             FLinearColor(HudGold.R, HudGold.G, HudGold.B, 0.85f), true, 1.35f);
+				TArray<FVector2D> AimTick = {PlayerPos, CenterRay};
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 5, AllottedGeometry.ToPaintGeometry(), AimTick,
+				                             ESlateDrawEffect::None, HudTextBright, true, 1.0f);
+				FSlateDrawElement::MakeBox(
+				    OutDrawElements, LayerId + 6,
+				    AllottedGeometry.ToPaintGeometry(FVector2D(5.0f, 5.0f),
+				                                     FSlateLayoutTransform(PlayerPos - FVector2D(2.5f, 2.5f))),
+				    WhiteBrush, ESlateDrawEffect::None, HudTextBright);
+			}
+
+			// Cardinal N label + Footer readout
+			DrawHudTextCentered(OutDrawElements, LayerId + 6, AllottedGeometry, TEXT("N"), FontMicro,
+			                    FVector2D(MapCenter.X, MapOrigin.Y + 7.0f), HudGold);
+			const float RingRadM = HazardZone ? HazardZone->GetCurrentSafeRadiusMeters() : 512.0f;
+			DrawHudText(OutDrawElements, LayerId + 2, AllottedGeometry, TEXT("1024m"), FontMicro,
+			            FVector2D(FramePos.X + 7.0f, MapOrigin.Y + MapSize + 3.0f), HudTextDim);
+			DrawHudTextRight(OutDrawElements, LayerId + 2, AllottedGeometry,
+			                 FString::Printf(TEXT("RING R:%.0fm"), RingRadM), FontMicro,
+			                 FVector2D(FramePos.X + MapSize - 7.0f, MapOrigin.Y + MapSize + 3.0f), HudCyan);
+		}
+		else if (World)
+		{
+			// Compact collapsed pill in top-right corner reminding user of [M] toggle
+			const FVector2D PillSz(92.0f, 20.0f);
+			const FVector2D PillPos(ViewSize.X - PillSz.X - 20.0f, 18.0f);
+			DrawHudRect(OutDrawElements, LayerId, AllottedGeometry, PillPos, PillSz, HudBgVoid, HudBorderHairline,
+			            1.0f);
+			DrawHudTextCentered(OutDrawElements, LayerId + 2, AllottedGeometry, TEXT("[M] MAP"), FontMicro,
+			                    PillPos + PillSz * 0.5f, HudTextDim);
 		}
 
 		if (Tribute->IsDead())

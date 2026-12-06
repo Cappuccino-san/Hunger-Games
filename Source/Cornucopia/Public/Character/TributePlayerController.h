@@ -244,6 +244,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
 	TObjectPtr<UInputAction> TruceToggleAction;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|UI")
+	TObjectPtr<UInputAction> ToggleMinimapAction;
+
 	/** Optional WidgetBlueprint override (defaults to /Game/Cornucopia/UI/WBP_CornucopiaHUD or C++
 	 * UCornucopiaHUDWidget). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|UI")
@@ -300,6 +303,7 @@ private:
 	void OnFieldCraftRadialStarted(const FInputActionValue& Value);
 	void OnDropItemStarted(const FInputActionValue& Value);
 	void OnTruceToggleStarted(const FInputActionValue& Value);
+	void OnToggleMinimapStarted(const FInputActionValue& Value);
 
 	ATributeCharacter* FindNearestTrainingDummy() const;
 

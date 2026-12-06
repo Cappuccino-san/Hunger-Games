@@ -293,9 +293,12 @@ def validate_telemetry(
         total_wins = sum(token_wins.values())
         if total_appearances > 0 and total_wins > 0:
             baseline_win_rate = total_wins / total_appearances
+            # Avoid small-sample Pigeonhole false positives (e.g. 10 matches across 8 tokens guarantees >=2 wins
+            # for at least one token even under a perfectly uniform distribution).
+            min_significant_wins = 4 if total_wins < 20 else 3
             for tok, apps in token_appearances.items():
                 rate = token_wins[tok] / max(1, apps)
-                if rate > baseline_win_rate * 1.5 and token_wins[tok] >= 2:
+                if rate > baseline_win_rate * 1.5 and token_wins[tok] >= min_significant_wins:
                     errors.append(
                         f"Token balance gate failed: {tok} win rate {rate:.3f} > 1.5x baseline ({baseline_win_rate:.3f})"
                     )

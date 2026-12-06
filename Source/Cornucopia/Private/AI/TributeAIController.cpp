@@ -1349,6 +1349,79 @@ void ATributeAIController::TriggerUnstuckRecovery()
 		Tribute->TryStartMantle();
 	}
 
+	// Stage-3 geometry-wedge escape (8 s = 2 consecutive failed lateral/mantle nudges):
+	// if physically wedged inside modular Cornucopia cover or a steep terrain crease, relocate cleanly to a
+	// validated walkable UArenaWaypointGraph node >= 3.0 m away (preferring safe-zone direction) and ground-snap
+	// via ECC_WorldStatic well before the 20 s stuck gate.
+	if (ConsecutiveUnstuckRecoveries >= 2)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			const FVector CurrentLoc = Tribute->GetActorLocation();
+			const FVector SafeCenter = GetCurrentSafeZoneCenter();
+			FVector EscapeLoc = CurrentLoc + EscapeDir * 450.0f;
+			bool bFoundWalkableNode = false;
+
+			if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+			{
+				if (const UArenaWaypointGraph* Graph = ArenaGen->GetWaypointGraph())
+				{
+					const TArray<FArenaWaypointNode>& Nodes = Graph->GetNodes();
+					const int32 NearestIdx = Graph->FindNearestReachableNode(CurrentLoc);
+					if (Nodes.IsValidIndex(NearestIdx))
+					{
+						// Prefer a walkable neighbor >= 3.0 m away moving toward SafeCenter so we fully clear the wedge
+						float BestScore = TNumericLimits<float>::Max();
+						for (const int32 NeighborIdx : Nodes[NearestIdx].Neighbors)
+						{
+							if (!Nodes.IsValidIndex(NeighborIdx))
+							{
+								continue;
+							}
+							const FVector& CandLoc = Nodes[NeighborIdx].WorldLocation;
+							if (FVector::Dist2D(CandLoc, CurrentLoc) < 300.0f)
+							{
+								continue;
+							}
+							const float Score = static_cast<float>(FVector::Dist2D(CandLoc, SafeCenter));
+							if (Score < BestScore)
+							{
+								BestScore = Score;
+								EscapeLoc = CandLoc;
+								bFoundWalkableNode = true;
+							}
+						}
+						if (!bFoundWalkableNode &&
+						    FVector::Dist2D(Nodes[NearestIdx].WorldLocation, CurrentLoc) >= 300.0f)
+						{
+							EscapeLoc = Nodes[NearestIdx].WorldLocation;
+							bFoundWalkableNode = true;
+						}
+					}
+				}
+			}
+
+			// Ground-snap onto cooked ECC_WorldStatic terrain
+			FCollisionQueryParams SnapParams(SCENE_QUERY_STAT(CornucopiaAIUnstuckSnap), /*bTraceComplex=*/true);
+			SnapParams.AddIgnoredActor(Tribute);
+			FHitResult GroundHit;
+			if (World->LineTraceSingleByChannel(GroundHit, FVector(EscapeLoc.X, EscapeLoc.Y, EscapeLoc.Z + 3500.0f),
+			                                    FVector(EscapeLoc.X, EscapeLoc.Y, EscapeLoc.Z - 3500.0f),
+			                                    ECC_WorldStatic, SnapParams) &&
+			    !GroundHit.bStartPenetrating)
+			{
+				EscapeLoc.Z = GroundHit.ImpactPoint.Z + ATributeCharacter::DefaultCapsuleHalfHeightCm + 6.0f;
+			}
+			else
+			{
+				EscapeLoc.Z += ATributeCharacter::DefaultCapsuleHalfHeightCm + 12.0f;
+			}
+
+			Tribute->SetActorLocation(EscapeLoc, /*bSweep=*/false, nullptr, ETeleportType::TeleportPhysics);
+			ConsecutiveUnstuckRecoveries = 0;
+		}
+	}
+
 	// Re-query a fresh reachable destination via EQS/WaypointGraph
 	ActiveMoveDestination = FCornucopiaEQSEvaluator::FindSafeZoneConvergenceLocation(
 	    GetWorld(), Tribute->GetActorLocation(), GetCurrentSafeZoneRadiusCm(), BotRng,

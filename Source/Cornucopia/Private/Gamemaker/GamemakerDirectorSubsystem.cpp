@@ -350,7 +350,13 @@ FGamemakerDispatchResult UGamemakerDirectorSubsystem::EvaluatePacing(float Match
 
 	for (const FNamedGamemakerEventEntry& Entry : EventCatalog)
 	{
-		if (MatchTimeSeconds < Entry.Row.MinMatchTimeSeconds)
+		float EffectiveMinMatchTime = Entry.Row.MinMatchTimeSeconds;
+		if (Entry.RowName == FName(TEXT("GM_Firestorm")) || Entry.Row.EventType == FName(TEXT("Firestorm")))
+		{
+			// Prevent early Cornucopia bloodbath clustering from spawning autonomous Firestorms before 5:00 (300 s).
+			EffectiveMinMatchTime = FMath::Max(EffectiveMinMatchTime, FirestormMinMatchTimeSeconds);
+		}
+		if (MatchTimeSeconds < EffectiveMinMatchTime)
 		{
 			continue;
 		}

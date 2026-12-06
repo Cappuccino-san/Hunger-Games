@@ -18,12 +18,14 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GAS/TributeAbilitySystemComponent.h"
+#include "GAS/TributeAttributeSet.h"
 #include "GAS/TributeTokenComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -76,6 +78,17 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 	bAutoSoakAllBots = FParse::Param(CmdLine, TEXT("AutoSoakAllBots"));
 	TelemetryFileSuffix.Reset();
 	FParse::Value(CmdLine, TEXT("-TelemetrySuffix="), TelemetryFileSuffix);
+	bSoakMatchRunning = false;
+	bSoakTelemetryExported = false;
+	LastEliminatedTributeId = INDEX_NONE;
+
+	if (bAutoSoakAllBots)
+	{
+		// Deterministic 20 Hz fixed simulation step in headless -NullRHI soak runs:
+		// eliminates wall-clock frame jitter (bit-identical Seed 1001 runs) while simulating full 18-min matches fast.
+		FApp::SetUseFixedTimeStep(true);
+		FApp::SetFixedDeltaTime(1.0 / 20.0);
+	}
 
 	bExplicitPlayerTokenSpecified = false;
 	FString ParsedPlayerToken;
@@ -219,17 +232,13 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 	       *ArchetypeRowName, SpawnedLootCount, *LootManifestHash);
 
 	// Stage 3: Place 24 (Standard24) or 48 (QuarterQuell48) radial podium blocks, seat player & AI tributes,
-	// initialize N x N UTributeTrustSubsystem, & start 60 s countdown.
+	// initialize N x N UTributeTrustSubsystem, & start countdown.
 	PlacePodiums();
 	SeatPlayerTributesOnPodiums();
 	SpawnAITributesOnPodiums();
-
-	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+	if (bAutoSoakAllBots)
 	{
-		GS->InitializeMatchState(MatchConfig, CachedArenaLayoutHash, CachedArchetypeRowName, CachedLootManifestHash);
-		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
-		GS->OnPodiumCountdownReleased.AddDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
-		GS->BeginPodiumCountdown(ACornucopiaGameState::DefaultCountdownSeconds);
+		ConvertPlayerTributeToAIBotForSoak();
 	}
 
 	if (UWorld* World = GetWorld())
@@ -263,6 +272,15 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 		}
 	}
 
+	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+	{
+		GS->InitializeMatchState(MatchConfig, CachedArenaLayoutHash, CachedArchetypeRowName, CachedLootManifestHash);
+		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
+		GS->OnPodiumCountdownReleased.AddDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
+		// In headless -AutoSoakAllBots runs, release podiums immediately at T=0.0 s to begin full-match AI simulation.
+		GS->BeginPodiumCountdown(bAutoSoakAllBots ? 0.0f : ACornucopiaGameState::DefaultCountdownSeconds);
+	}
+
 	const float GenerationTimeSeconds = (ArenaGenerationStartSeconds > 0.0)
 	                                        ? static_cast<float>(FPlatformTime::Seconds() - ArenaGenerationStartSeconds)
 	                                        : 0.0f;
@@ -280,18 +298,17 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 
 			if (bAutoSoakAllBots)
 			{
-				FString ExportedPath;
-				Telemetry->FinalizeAndExportJson(INDEX_NONE, GenerationTimeSeconds, ExportedPath, TelemetryFileSuffix);
+				bSoakMatchRunning = true;
+				bSoakTelemetryExported = false;
 				UE_LOG(LogCornucopia, Log,
-				       TEXT("[Gate1] Seed=%d Mode=%s Archetype=%s ArenaHash=%s CRC32=%08x LootHash=%s Loot=%d "
-				            "Dropped=%d MaxGap=%.2f cm Podiums=%d GenTime=%.3f s -> %s"),
+				       TEXT("[Soak] Arena ready — starting full AI match | Seed=%d Mode=%s Archetype=%s ArenaHash=%s "
+				            "CRC32=%08x LootHash=%s Loot=%d Dropped=%d MaxGap=%.2f cm Podiums=%d GenTime=%.3f s"),
 				       MatchConfig.MatchSeed,
 				       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48")
 				                                                           : TEXT("Standard24"),
 				       *CachedArchetypeRowName, *CachedArenaLayoutHash, HeightfieldCRC32, *CachedLootManifestHash,
 				       SpawnedLootCount, Telemetry->GetDroppedLootSlots(), Telemetry->GetMaxLootGroundGapCm(),
-				       SpawnedPodiums.Num(), GenerationTimeSeconds, *ExportedPath);
-				FPlatformMisc::RequestExit(/*Force=*/false);
+				       SpawnedPodiums.Num(), GenerationTimeSeconds);
 			}
 		}
 	}
@@ -380,6 +397,175 @@ void ACornucopiaGameMode::SeatPlayerTributesOnPodiums()
 	}
 }
 
+void ACornucopiaGameMode::ConvertPlayerTributeToAIBotForSoak()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	ATributeCharacter* Tribute0 = nullptr;
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* PC = It->Get();
+		if (IsValid(PC))
+		{
+			if (ATributeCharacter* PawnTribute = Cast<ATributeCharacter>(PC->GetPawn()))
+			{
+				Tribute0 = PawnTribute;
+				PC->UnPossess();
+				break;
+			}
+		}
+	}
+
+	if (!IsValid(Tribute0))
+	{
+		if (APodiumActor* Podium0 = GetPodiumForTribute(0))
+		{
+			UClass* BotClass = (DefaultPawnClass && DefaultPawnClass->IsChildOf(ATributeCharacter::StaticClass()))
+			                       ? DefaultPawnClass.Get()
+			                       : ATributeCharacter::StaticClass();
+			FActorSpawnParameters PawnParams;
+			PawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			const FTransform SpawnXform =
+			    Podium0->GetTributeSpawnTransform(ATributeCharacter::DefaultCapsuleHalfHeightCm);
+			Tribute0 = World->SpawnActor<ATributeCharacter>(BotClass, SpawnXform.GetLocation(),
+			                                                SpawnXform.GetRotation().Rotator(), PawnParams);
+			if (IsValid(Tribute0))
+			{
+				Tribute0->AssignToPodium(Podium0, /*InTributeId=*/0);
+				const FName AssignedToken = GetAssignedTokenForTribute(0);
+				if (!AssignedToken.IsNone())
+				{
+					Tribute0->EquipTributeToken(AssignedToken);
+				}
+			}
+		}
+	}
+
+	if (IsValid(Tribute0))
+	{
+		Tribute0->SetTributeId(0);
+		Tribute0->SetIsAISimulatedTribute(true);
+
+		FActorSpawnParameters CtrlParams;
+		CtrlParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ATributeAIController* AIController =
+		    World->SpawnActor<ATributeAIController>(ATributeAIController::StaticClass(), Tribute0->GetActorLocation(),
+		                                            Tribute0->GetActorRotation(), CtrlParams);
+		if (IsValid(AIController))
+		{
+			AIController->InitializeForMatch(MatchConfig.MatchSeed, 0);
+			AIController->Possess(Tribute0);
+		}
+
+		if (UAISignificanceSubsystem* AISig = World->GetSubsystem<UAISignificanceSubsystem>())
+		{
+			AISig->RegisterAITribute(Tribute0);
+			// Pin deterministic spectator focus to arena center so Tier-0/1/2 partitioning is reproducible across runs.
+			AISig->SetViewerLocationOverride(FVector::ZeroVector);
+			AISig->UpdateTiers(FVector::ZeroVector, 0.0f);
+		}
+	}
+}
+
+void ACornucopiaGameMode::EvaluateMatchTermination(float /*DeltaSeconds*/)
+{
+	UWorld* World = GetWorld();
+	ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	if (!World || !GS || GS->GetMatchPhase() != EMatchPhase::ActiveMatch)
+	{
+		return;
+	}
+
+	TArray<ATributeCharacter*> Living;
+	for (TActorIterator<ATributeCharacter> It(World); It; ++It)
+	{
+		ATributeCharacter* T = *It;
+		if (IsValid(T) && !T->IsDead() && !T->IsTrainingDummy())
+		{
+			Living.Add(T);
+		}
+	}
+
+	Living.Sort([](const ATributeCharacter& A, const ATributeCharacter& B)
+	            { return A.GetTributeId() < B.GetTributeId(); });
+
+	const float ZoneTime =
+	    FMath::Max(0.0f, GS->GetMatchClockSeconds() + AArenaHazardZoneActor::PodiumDurationOffsetSeconds);
+
+	// Hard 1080 s (18-minute) sudden-death finale enforcement: if >1 tributes cling to slivers of HP at 1078.5 s,
+	// apply lethal sudden-death zone collapse to all but the healthiest remaining tribute (deterministic ID tiebreak).
+	if (Living.Num() > 1 && ZoneTime >= (AArenaHazardZoneActor::HardMatchCapSeconds - 1.5f))
+	{
+		ATributeCharacter* BestSurvivor = Living[0];
+		float BestHealth =
+		    BestSurvivor->GetTributeAttributeSet() ? BestSurvivor->GetTributeAttributeSet()->GetHealth() : 0.0f;
+		for (int32 i = 1; i < Living.Num(); ++i)
+		{
+			const float Hp =
+			    Living[i]->GetTributeAttributeSet() ? Living[i]->GetTributeAttributeSet()->GetHealth() : 0.0f;
+			if (Hp > BestHealth + KINDA_SMALL_NUMBER)
+			{
+				BestHealth = Hp;
+				BestSurvivor = Living[i];
+			}
+		}
+
+		for (ATributeCharacter* Candidate : Living)
+		{
+			if (Candidate != BestSurvivor && IsValid(Candidate) && !Candidate->IsDead())
+			{
+				if (UTributeAbilitySystemComponent* ASC = Candidate->GetTributeAbilitySystemComponent())
+				{
+					ASC->ApplyDamageViaGAS(500.0f, CornucopiaTags::Damage_Hazard_Zone, nullptr, ArenaHazardZone);
+				}
+			}
+		}
+
+		Living.Reset();
+		if (IsValid(BestSurvivor) && !BestSurvivor->IsDead())
+		{
+			Living.Add(BestSurvivor);
+		}
+	}
+
+	if (Living.Num() <= 1)
+	{
+		const int32 WinnerId = (Living.Num() == 1) ? Living[0]->GetTributeId() : LastEliminatedTributeId;
+		GS->MarkMatchEnded(WinnerId);
+
+		if (bAutoSoakAllBots && !bSoakTelemetryExported)
+		{
+			bSoakTelemetryExported = true;
+			bSoakMatchRunning = false;
+
+			const float TotalDurationSeconds = FMath::Clamp(ZoneTime, 0.0f, AArenaHazardZoneActor::HardMatchCapSeconds);
+			FString ExportedPath;
+			int32 ElimCount = 0;
+			int32 GmCount = 0;
+			FString WinnerToken;
+			if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
+			{
+				ElimCount = Telemetry->GetEliminations().Num();
+				GmCount = Telemetry->GetGamemakerTriggers().Num();
+				WinnerToken = Telemetry->GetEquippedTokenForTribute(WinnerId);
+				Telemetry->FinalizeAndExportJson(WinnerId, TotalDurationSeconds, ExportedPath, TelemetryFileSuffix);
+			}
+
+			UE_LOG(LogCornucopia, Log,
+			       TEXT("[Soak] COMPLETE | Seed=%d Mode=%s Winner=%d (%s) Duration=%.1f s Elims=%d GM=%d -> %s"),
+			       MatchConfig.MatchSeed,
+			       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
+			       WinnerId, *WinnerToken, TotalDurationSeconds, ElimCount, GmCount, *ExportedPath);
+
+			FPlatformMisc::RequestExit(/*Force=*/false);
+		}
+	}
+}
+
 void ACornucopiaGameMode::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -388,6 +574,8 @@ void ACornucopiaGameMode::Tick(float DeltaSeconds)
 	{
 		GS->AdvanceMatchClock(DeltaSeconds);
 	}
+
+	EvaluateMatchTermination(DeltaSeconds);
 }
 
 void ACornucopiaGameMode::HandleCountdownReleased()
@@ -906,6 +1094,8 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 	{
 		return;
 	}
+
+	LastEliminatedTributeId = Victim->GetTributeId();
 
 	const ATributeCharacter* AttackerTribute = Cast<ATributeCharacter>(InstigatorActor);
 	const int32 AttackerId =

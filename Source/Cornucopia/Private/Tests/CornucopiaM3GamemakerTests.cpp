@@ -364,6 +364,7 @@ bool FCornucopiaM3GamemakerStallThresholdsTest::RunTest(const FString& /*Paramet
 	}
 
 	// 3. Clustering heatmap trigger (4 tributes clustered within 65 m in Standard24 triggers with 0 s stall)
+	//    AND autonomous GM_Firestorm 300 s (5-minute) gate verification (< 300 s suppressed, >= 300 s eligible).
 	{
 		FScopedM3GamemakerTestWorld Env(EMatchMode::Standard24, 2002);
 		for (int32 i = 0; i < 4; ++i)
@@ -380,6 +381,37 @@ bool FCornucopiaM3GamemakerStallThresholdsTest::RunTest(const FString& /*Paramet
 		TestTrue(TEXT("Cluster density >= 4 triggers Gamemaker event"), ClusterEval.bTriggered);
 		TestTrue(TEXT("TriggerReason records ClusterDensity"),
 		         ClusterEval.TriggerReason.Contains(TEXT("ClusterDensity")));
+		TestNotEqual(TEXT("Autonomous GM_Firestorm is suppressed before 300 s (t=255 s)"), ClusterEval.EventRowName,
+		             FName(TEXT("GM_Firestorm")));
+
+		// Sweep multiple seeds at t = 295 s (< 300 s) -> GM_Firestorm must NEVER trigger autonomously
+		int32 Pre300FirestormCount = 0;
+		for (int32 Seed = 2100; Seed < 2120; ++Seed)
+		{
+			Env.GMDirector->InitializeForMatch(Seed, EMatchMode::Standard24);
+			Env.GMDirector->SetLastEliminationMatchTimeForTest(290.0f);
+			const FGamemakerDispatchResult PreEval = Env.GMDirector->EvaluatePacing(295.0f);
+			if (PreEval.bTriggered && PreEval.EventRowName == FName(TEXT("GM_Firestorm")))
+			{
+				++Pre300FirestormCount;
+			}
+		}
+		TestEqual(TEXT("Autonomous GM_Firestorm never triggers across 20 seeds at t < 300 s"), Pre300FirestormCount, 0);
+
+		// Sweep multiple seeds at t = 360 s (>= 300 s) -> GM_Firestorm MUST be eligible and trigger autonomously
+		int32 Post300FirestormCount = 0;
+		for (int32 Seed = 2100; Seed < 2120; ++Seed)
+		{
+			Env.GMDirector->InitializeForMatch(Seed, EMatchMode::Standard24);
+			Env.GMDirector->SetLastEliminationMatchTimeForTest(355.0f);
+			const FGamemakerDispatchResult PostEval = Env.GMDirector->EvaluatePacing(360.0f);
+			if (PostEval.bTriggered && PostEval.EventRowName == FName(TEXT("GM_Firestorm")))
+			{
+				++Post300FirestormCount;
+			}
+		}
+		TestTrue(TEXT("Autonomous GM_Firestorm activates cleanly at t >= 300 s across 20 seeds"),
+		         Post300FirestormCount > 0);
 	}
 
 	return true;

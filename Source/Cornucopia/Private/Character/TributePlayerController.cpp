@@ -255,6 +255,7 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 	MakeAction(FieldCraftRadialAction, TEXT("IA_FieldCraftRadial_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(DropItemAction, TEXT("IA_DropItem_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(TruceToggleAction, TEXT("IA_TruceToggle_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(ToggleMinimapAction, TEXT("IA_ToggleMinimap_Runtime"), EInputActionValueType::Boolean);
 
 	if (!CombatMappingContext)
 	{
@@ -290,6 +291,8 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 		CombatMappingContext->MapKey(DropItemAction, EKeys::BackSpace);
 		CombatMappingContext->MapKey(TruceToggleAction, EKeys::T);
 		CombatMappingContext->MapKey(TruceToggleAction, EKeys::Gamepad_DPad_Up);
+		CombatMappingContext->MapKey(ToggleMinimapAction, EKeys::M);
+		CombatMappingContext->MapKey(ToggleMinimapAction, EKeys::Gamepad_Special_Left);
 	}
 
 	if (!DefaultMappingContext)
@@ -506,6 +509,11 @@ void ATributePlayerController::SetupInputComponent()
 		{
 			EnhancedInput->BindAction(TruceToggleAction, ETriggerEvent::Started, this,
 			                          &ATributePlayerController::OnTruceToggleStarted);
+		}
+		if (ToggleMinimapAction)
+		{
+			EnhancedInput->BindAction(ToggleMinimapAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnToggleMinimapStarted);
 		}
 	}
 }
@@ -889,6 +897,15 @@ void ATributePlayerController::OnTruceToggleStarted(const FInputActionValue& /*V
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
 		Tribute->HandleTruceTogglePressed();
+	}
+}
+
+void ATributePlayerController::OnToggleMinimapStarted(const FInputActionValue& /*Value*/)
+{
+	EnsureHUDCreated();
+	if (HUDWidget)
+	{
+		HUDWidget->ToggleMinimap();
 	}
 }
 

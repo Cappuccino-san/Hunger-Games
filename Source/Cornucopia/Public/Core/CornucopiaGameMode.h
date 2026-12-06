@@ -110,6 +110,8 @@ private:
 	void HandleCountdownReleased();
 
 	void SeatPlayerTributesOnPodiums();
+	void ConvertPlayerTributeToAIBotForSoak();
+	void EvaluateMatchTermination(float DeltaSeconds);
 
 	FMatchConfiguration MatchConfig;
 
@@ -131,6 +133,9 @@ private:
 	FString TelemetryFileSuffix;
 	TMap<int32, FString> AssignedTokensByTributeId;
 	double ArenaGenerationStartSeconds = 0.0;
+	int32 LastEliminatedTributeId = INDEX_NONE;
 	bool bAutoSoakAllBots = false;
+	bool bSoakMatchRunning = false;
+	bool bSoakTelemetryExported = false;
 	bool bExplicitPlayerTokenSpecified = false;
 };

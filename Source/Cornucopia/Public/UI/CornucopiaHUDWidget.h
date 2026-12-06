@@ -45,6 +45,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	bool IsCraftRadialOpen() const;
 
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|UI")
+	void SetMinimapVisible(bool bInVisible) { bMinimapVisible = bInVisible; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|UI")
+	void ToggleMinimap() { bMinimapVisible = !bMinimapVisible; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	bool IsMinimapVisible() const { return bMinimapVisible; }
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
@@ -55,4 +64,5 @@ private:
 
 	TWeakObjectPtr<ATributeCharacter> BoundTribute;
 	TSharedPtr<SCornucopiaHUDCanvas> HUDCanvas;
+	bool bMinimapVisible = true;
 };
