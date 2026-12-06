@@ -1,0 +1,299 @@
+#include "GAS/Abilities/GA_RangedBow.h"
+#include "Camera/CameraComponent.h"
+#include "Character/BallisticProjectile.h"
+#include "Character/TributeCharacter.h"
+#include "Core/CornucopiaGameplayTags.h"
+#include "Core/CornucopiaModule.h"
+#include "DrawDebugHelpers.h"
+#include "Engine/World.h"
+#include "GAS/TributeAbilitySystemComponent.h"
+#include "GAS/TributeAttributeSet.h"
+
+UGA_RangedBow::UGA_RangedBow()
+{
+	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+
+	FGameplayTagContainer AssetTags;
+	AssetTags.AddTag(CornucopiaTags::Ability_Combat_RangedBow);
+	SetAssetTags(AssetTags);
+
+	ActivationOwnedTags.AddTag(CornucopiaTags::State_BowDrawing);
+
+	ActivationBlockedTags.AddTag(CornucopiaTags::State_Dead);
+	ActivationBlockedTags.AddTag(CornucopiaTags::State_PodiumLocked);
+	ActivationBlockedTags.AddTag(CornucopiaTags::State_ParryStaggered);
+	ActivationBlockedTags.AddTag(CornucopiaTags::State_Dodging);
+	ActivationBlockedTags.AddTag(CornucopiaTags::State_Attacking);
+	ActivationBlockedTags.AddTag(CornucopiaTags::State_BowDrawing);
+	ActivationBlockedTags.AddTag(CornucopiaTags::State_Exhausted);
+
+	CancelAbilitiesWithTag.AddTag(CornucopiaTags::Ability_Combat_BlockParry);
+}
+
+bool UGA_RangedBow::CanActivateAbility(const FGameplayAbilitySpecHandle Handle,
+                                       const FGameplayAbilityActorInfo* ActorInfo,
+                                       const FGameplayTagContainer* SourceTags, const FGameplayTagContainer* TargetTags,
+                                       FGameplayTagContainer* OptionalRelevantTags) const
+{
+	if (!Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags))
+	{
+		return false;
+	}
+
+	const ATributeCharacter* Tribute = ActorInfo ? Cast<ATributeCharacter>(ActorInfo->AvatarActor.Get()) : nullptr;
+	if (!Tribute || Tribute->IsDead() || Tribute->IsPodiumLocked() || !Tribute->IsRangedWeaponEquipped())
+	{
+		return false;
+	}
+
+	const FName AmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(Tribute->GetEquippedWeaponArchetype());
+	if (!AmmoId.IsNone() && Tribute->GetAmmoCount(AmmoId) <= 0)
+	{
+		return false;
+	}
+
+	const UTributeAttributeSet* Attrs = Tribute->GetTributeAttributeSet();
+	return Attrs && Attrs->GetStamina() > 2.0f;
+}
+
+void UGA_RangedBow::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+                                    const FGameplayAbilityActivationInfo ActivationInfo,
+                                    const FGameplayEventData* /*TriggerEventData*/)
+{
+	ATributeCharacter* Tribute = ActorInfo ? Cast<ATributeCharacter>(ActorInfo->AvatarActor.Get()) : nullptr;
+	const UTributeAttributeSet* Attrs = Tribute ? Tribute->GetTributeAttributeSet() : nullptr;
+	if (!Tribute || !Attrs || !CommitAbility(Handle, ActorInfo, ActivationInfo))
+	{
+		EndAbility(Handle, ActorInfo, ActivationInfo, false, true);
+		return;
+	}
+
+	ActiveWeaponId = Tribute->GetEquippedWeaponId();
+	ActiveWeaponRow = Tribute->GetEquippedWeaponRow();
+	ActiveArchetype = Tribute->GetEquippedWeaponArchetype();
+	RequiredAmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(ActiveArchetype);
+
+	const float BaseFullDraw = (ActiveArchetype == ECornucopiaWeaponArchetype::ImprovisedSling)
+	                               ? SlingFullDrawTimeSeconds
+	                               : BowFullDrawTimeSeconds;
+	// §2.2 Hypothermia penalty (< 35.0 C): -20% bow/sling draw speed
+	EffectiveFullDrawSeconds = Attrs->IsHypothermic() ? (BaseFullDraw / HypothermiaDrawSpeedFactor) : BaseFullDraw;
+
+	DrawElapsedSeconds = 0.0f;
+	CurrentDrawAlpha = 0.0f;
+	PendingStaminaDrainAccumulator = 0.0f;
+	bShotReleased = false;
+	CachedTrajectoryPreview.Reset();
+
+	Tribute->SetActiveBowAbility(this);
+	Tribute->SetCameraMode(ETributeCameraMode::BowADS);
+	Tribute->PlayWeaponDrawMontage(ActiveArchetype, /*bRelease=*/false);
+}
+
+void UGA_RangedBow::TickBowDraw(float DeltaSeconds)
+{
+	if (!IsActive() || bShotReleased)
+	{
+		return;
+	}
+
+	ATributeCharacter* Tribute = Cast<ATributeCharacter>(GetAvatarActorFromActorInfo());
+	UTributeAbilitySystemComponent* ASC = Tribute ? Tribute->GetTributeAbilitySystemComponent() : nullptr;
+	const UTributeAttributeSet* Attrs = Tribute ? Tribute->GetTributeAttributeSet() : nullptr;
+	if (!Tribute || !ASC || !Attrs || Tribute->IsDead())
+	{
+		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, false, true);
+		return;
+	}
+
+	DrawElapsedSeconds += DeltaSeconds;
+	CurrentDrawAlpha = FMath::Clamp((DrawElapsedSeconds - MinDrawTimeSeconds) /
+	                                    FMath::Max(0.05f, EffectiveFullDrawSeconds - MinDrawTimeSeconds),
+	                                0.0f, 1.0f);
+
+	// §2.1 / [M2.02] Bow draw stamina drain scaled by BowDrawStaminaCost [0.85, 1.15] (TOK_MockingjayPin)
+	const float BaseDrainPerSec =
+	    (ActiveWeaponRow.StaminaCost > 0.0f)
+	        ? ActiveWeaponRow.StaminaCost
+	        : ((ActiveArchetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? SlingBaseStaminaDrainPerSec
+	                                                                            : BowBaseStaminaDrainPerSec);
+	const float TokenBowScale = FMath::Clamp(Attrs->GetBowDrawStaminaCost(), UTributeAttributeSet::MinTokenScalar,
+	                                         UTributeAttributeSet::MaxTokenScalar);
+	// Ramp drain from 50% while pulling back to 100% while holding full draw (9.0/s for RecurveBow)
+	const float TensionFactor = (DrawElapsedSeconds >= EffectiveFullDrawSeconds) ? 1.0f : 0.65f;
+	PendingStaminaDrainAccumulator += BaseDrainPerSec * TokenBowScale * TensionFactor * DeltaSeconds;
+
+	if (PendingStaminaDrainAccumulator >= 0.5f)
+	{
+		const float DrainNow = PendingStaminaDrainAccumulator;
+		PendingStaminaDrainAccumulator = 0.0f;
+		ASC->ApplyInstantVitalDelta(0.0f, -DrainNow, 0.0f, 0.0f, 0.0f, 0.0f);
+	}
+
+	// Compute deterministic ballistic trajectory preview
+	FVector LaunchOrigin = FVector::ZeroVector;
+	const FVector LaunchVel = ComputeLaunchOriginAndVelocity(Tribute, CurrentDrawAlpha, LaunchOrigin);
+	CachedTrajectoryPreview =
+	    ACornucopiaProjectile::ComputeTrajectoryPreviewPoints(LaunchOrigin, LaunchVel, 1.0f, 0.06f, 18);
+
+#if !UE_BUILD_SHIPPING
+	if (UWorld* World = GetWorld())
+	{
+		if (Tribute->IsPlayerControlled() && CachedTrajectoryPreview.Num() >= 2)
+		{
+			const FColor ArcColor =
+			    (DrawElapsedSeconds >= EffectiveFullDrawSeconds)
+			        ? FColor(255, 210, 60)
+			        : ((DrawElapsedSeconds >= MinDrawTimeSeconds) ? FColor(120, 220, 255) : FColor(160, 160, 160));
+			for (int32 i = 0; i + 1 < CachedTrajectoryPreview.Num(); ++i)
+			{
+				DrawDebugLine(World, CachedTrajectoryPreview[i], CachedTrajectoryPreview[i + 1], ArcColor, false, 0.0f,
+				              0, 1.4f);
+			}
+		}
+	}
+#endif
+
+	// Auto-release (or cancel) if stamina is exhausted while holding draw
+	if (Attrs->GetStamina() <= KINDA_SMALL_NUMBER || ASC->HasMatchingGameplayTag(CornucopiaTags::State_Exhausted))
+	{
+		ReleaseShot();
+	}
+}
+
+FVector UGA_RangedBow::ComputeLaunchOriginAndVelocity(const ATributeCharacter* Tribute, float DrawAlpha,
+                                                      FVector& OutLaunchOrigin) const
+{
+	const float MinSpeed =
+	    (ActiveArchetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? SlingMinSpeedCmPerSec : BowMinSpeedCmPerSec;
+	const float FullSpeed = (ActiveArchetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? SlingFullSpeedCmPerSec
+	                                                                                         : BowFullSpeedCmPerSec;
+	const float LaunchSpeed = FMath::Lerp(MinSpeed, FullSpeed, FMath::Clamp(DrawAlpha, 0.0f, 1.0f));
+
+	const FRotator AimRot = Tribute->GetBaseAimRotation();
+	const FVector AimForward = AimRot.Vector();
+	const FVector AimRight = FRotationMatrix(AimRot).GetUnitAxis(EAxis::Y);
+
+	OutLaunchOrigin = Tribute->GetActorLocation() + FVector(0.0f, 0.0f, 52.0f) + AimForward * 42.0f + AimRight * 14.0f;
+
+	// Converge projectile cleanly onto the 3P OTS camera center crosshair hit point
+	FVector AimDirection = AimForward;
+	if (const UCameraComponent* Cam = Tribute->GetFollowCamera())
+	{
+		const FVector CamStart = Cam->GetComponentLocation();
+		const FVector CamEnd = CamStart + Cam->GetForwardVector() * 15000.0f;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaBowCrosshair), false, Tribute);
+		FHitResult CamHit;
+		FVector TargetPoint = CamEnd;
+		if (const UWorld* World = GetWorld())
+		{
+			if (World->LineTraceSingleByChannel(CamHit, CamStart, CamEnd, ECC_Visibility, Params) &&
+			    CamHit.Distance > 140.0f)
+			{
+				TargetPoint = CamHit.ImpactPoint;
+			}
+		}
+		AimDirection = (TargetPoint - OutLaunchOrigin).GetSafeNormal();
+	}
+
+	return AimDirection * LaunchSpeed;
+}
+
+void UGA_RangedBow::FireBallisticProjectile(ATributeCharacter* Tribute)
+{
+	UWorld* World = GetWorld();
+	if (!World || !Tribute)
+	{
+		return;
+	}
+
+	if (!RequiredAmmoId.IsNone() && !Tribute->ConsumeAmmo(RequiredAmmoId, 1))
+	{
+		return;
+	}
+
+	FVector LaunchOrigin = FVector::ZeroVector;
+	const FVector LaunchVelocity = ComputeLaunchOriginAndVelocity(Tribute, CurrentDrawAlpha, LaunchOrigin);
+
+	const float DamageScale = FMath::Lerp(MinDrawDamageScale, 1.0f, CurrentDrawAlpha);
+	const bool bIsBow = (ActiveArchetype == ECornucopiaWeaponArchetype::RecurveBow);
+
+	FCornucopiaProjectileLaunchParams Params;
+	Params.SourceItemId = RequiredAmmoId.IsNone() ? ActiveWeaponId : RequiredAmmoId;
+	Params.WeaponArchetype = ActiveArchetype;
+	Params.DamageTag = bIsBow ? CornucopiaTags::Damage_Ballistic_Arrow : CornucopiaTags::Damage_Ballistic_Thrown;
+	Params.LaunchVelocity = LaunchVelocity;
+	Params.GravityScale = 1.0f;
+	Params.BaseDamage = ActiveWeaponRow.BaseDamage * DamageScale;
+	Params.PoiseDamage = ActiveWeaponRow.PoiseDamage * DamageScale;
+	Params.BleedApplyRate = ActiveWeaponRow.BleedApplyRate * DamageScale;
+	Params.bRecoverable = bIsBow; // Arrows 100% recoverable; sling stones non-recoverable per DT_Items.csv
+	Params.InstigatorActor = Tribute;
+	Params.DamageCauserActor = Tribute;
+
+	const FTransform SpawnXform(LaunchVelocity.Rotation(), LaunchOrigin);
+	ACornucopiaProjectile* Proj =
+	    World->SpawnActorDeferred<ACornucopiaProjectile>(ACornucopiaProjectile::StaticClass(), SpawnXform, Tribute,
+	                                                     Tribute, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Proj)
+	{
+		Proj->InitializeProjectile(Params);
+		Proj->FinishSpawning(SpawnXform);
+	}
+
+	Tribute->PlayWeaponDrawMontage(ActiveArchetype, /*bRelease=*/true);
+	if (UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent())
+	{
+		ASC->NotifyCombatEngagement();
+	}
+
+	const FString Summary = FString::Printf(
+	    TEXT("LOOSED %s | Draw=%.0f%% | Speed=%.0f cm/s | BaseDmg=%.1f | AmmoLeft=%d"), *ActiveWeaponId.ToString(),
+	    CurrentDrawAlpha * 100.0f, LaunchVelocity.Size(), Params.BaseDamage, Tribute->GetAmmoCount(RequiredAmmoId));
+	Tribute->SetLastCombatEventSummary(Summary);
+	UE_LOG(LogCornucopia, Log, TEXT("GA_RangedBow: %s"), *Summary);
+}
+
+void UGA_RangedBow::ReleaseShot()
+{
+	if (!IsActive() || bShotReleased)
+	{
+		return;
+	}
+	bShotReleased = true;
+
+	ATributeCharacter* Tribute = Cast<ATributeCharacter>(GetAvatarActorFromActorInfo());
+	if (Tribute && DrawElapsedSeconds >= MinDrawTimeSeconds)
+	{
+		FireBallisticProjectile(Tribute);
+	}
+
+	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, false, false);
+}
+
+void UGA_RangedBow::InputReleased(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+                                  const FGameplayAbilityActivationInfo ActivationInfo)
+{
+	Super::InputReleased(Handle, ActorInfo, ActivationInfo);
+	ReleaseShot();
+}
+
+void UGA_RangedBow::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+                               const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility,
+                               bool bWasCancelled)
+{
+	if (ATributeCharacter* Tribute = ActorInfo ? Cast<ATributeCharacter>(ActorInfo->AvatarActor.Get()) : nullptr)
+	{
+		Tribute->SetActiveBowAbility(nullptr);
+		// Restore Combat/Explore camera mode when draw finishes (unless RMB ADS is still explicitly held)
+		if (Tribute->GetCameraMode() == ETributeCameraMode::BowADS)
+		{
+			Tribute->HandleAimCompleted();
+		}
+	}
+
+	CachedTrajectoryPreview.Reset();
+	CurrentDrawAlpha = 0.0f;
+	DrawElapsedSeconds = 0.0f;
+	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+}

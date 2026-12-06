@@ -21,6 +21,17 @@ UE_DEFINE_GAMEPLAY_TAG(State_Bleeding, "State.Bleeding");
 UE_DEFINE_GAMEPLAY_TAG(State_Intoxicated, "State.Intoxicated");
 UE_DEFINE_GAMEPLAY_TAG(State_InCombat, "State.InCombat");
 UE_DEFINE_GAMEPLAY_TAG(State_AmbushHidden, "State.AmbushHidden");
+UE_DEFINE_GAMEPLAY_TAG(State_Attacking, "State.Attacking");
+UE_DEFINE_GAMEPLAY_TAG(State_BowDrawing, "State.BowDrawing");
+UE_DEFINE_GAMEPLAY_TAG(State_Dodging, "State.Dodging");
+UE_DEFINE_GAMEPLAY_TAG(State_ParryStaggered, "State.ParryStaggered");
+
+UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_MeleeLight, "Ability.Combat.MeleeLight");
+UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_MeleeHeavy, "Ability.Combat.MeleeHeavy");
+UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_BlockParry, "Ability.Combat.BlockParry");
+UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_RangedBow, "Ability.Combat.RangedBow");
+UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_ThrowWeapon, "Ability.Combat.ThrowWeapon");
+UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_Dodge, "Ability.Combat.Dodge");
 
 UE_DEFINE_GAMEPLAY_TAG(Damage_Melee_Light, "Damage.Melee.Light");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Melee_Heavy, "Damage.Melee.Heavy");

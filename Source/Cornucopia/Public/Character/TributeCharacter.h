@@ -2,14 +2,21 @@
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
+#include "Core/CornucopiaTypes.h"
+#include "Data/CornucopiaDataRows.h"
 #include "GameFramework/Character.h"
 #include "GameplayTagContainer.h"
 #include "TributeCharacter.generated.h"
 
 class APodiumActor;
 class UAbilitySystemComponent;
+class UAnimMontage;
 class UCameraComponent;
 class UDynamicMeshComponent;
+class UGA_BlockParry;
+class UGA_Dodge;
+class UGA_MeleeAttack;
+class UGA_RangedBow;
 class UMaterialInstanceDynamic;
 class UNavigationInvokerComponent;
 class USpringArmComponent;
@@ -57,9 +64,32 @@ struct CORNUCOPIA_API FTributeMantleTarget
 	float LedgeHeightCm = 0.0f;
 };
 
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FTributeWeaponMontages
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Combat|Animation")
+	TObjectPtr<UAnimMontage> LightAttackMontage = nullptr;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Combat|Animation")
+	TObjectPtr<UAnimMontage> HeavyAttackMontage = nullptr;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Combat|Animation")
+	TObjectPtr<UAnimMontage> DrawHoldMontage = nullptr;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Combat|Animation")
+	TObjectPtr<UAnimMontage> ReleaseMontage = nullptr;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Combat|Animation")
+	TObjectPtr<UAnimMontage> ThrowMontage = nullptr;
+};
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnTributePodiumLockChanged, bool, bIsLocked);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnTributeCameraModeChanged, ETributeCameraMode, NewCameraMode);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnTributeEliminated, ATributeCharacter*, Tribute);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTributeWeaponChanged, FName, WeaponItemId, ECornucopiaWeaponArchetype,
+                                             WeaponArchetype);
 
 /**
  * Shared player & AI tribute character base (§1.1 / §2.1 / [M1.04]):
@@ -112,6 +142,9 @@ public:
 	// §2.2 Bleed blood-decal spacing (every 1.8 m = 180 cm)
 	static constexpr float BloodDecalSpacingCm = 180.0f;
 
+	// §2.1 Hit-stop local actor time dilation
+	static constexpr float HitStopTimeDilation = 0.08f;
+
 	ATributeCharacter(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
 	virtual void BeginPlay() override;
@@ -162,6 +195,149 @@ public:
 	void HandleAimStarted();
 	void HandleAimCompleted();
 	void HandleCycleCameraStance();
+
+	// --- [M2.03] Combat Input & 5-Archetype GAS Arsenal API ---
+	void HandlePrimaryAttackPressed();
+	void HandlePrimaryAttackReleased();
+	void HandleHeavyAttackPressed();
+	void HandleParryPressed();
+	void HandleThrowWeaponPressed();
+	void HandleDodgePressed();
+	void HandleEquipOrInteractPressed();
+	void HandleCycleWeaponPressed(int32 Delta = 1);
+
+	/** Resolves a DT_Items row (by canonical RowName or friendly alias) with CSV / verbatim C++ fallback. */
+	static bool ResolveItemDataRow(FName QueryItemId, FName& OutCanonicalId, FItemDataRow& OutRow);
+
+	/** Converts a DT_Items WeaponArchetype FName into ECornucopiaWeaponArchetype. */
+	static ECornucopiaWeaponArchetype ResolveArchetypeFromName(FName ArchetypeName);
+
+	/** Returns the required ammo DT_Items ID for ranged archetypes (AMMO_Arrow / AMMO_SlingStone / NAME_None). */
+	static FName GetRequiredAmmoIdForArchetype(ECornucopiaWeaponArchetype Archetype);
+
+	/** Equips a weapon from DT_Items (or Unarmed if NAME_None/"Unarmed") and updates visual mesh & combat state. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	bool EquipWeaponById(FName QueryItemId, bool bGrantStarterAmmo = false);
+
+	/** Unequips the current weapon back to Unarmed. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	void UnequipWeapon();
+
+	/** Cycles through the 5-archetype arsenal for quick PIE verification and weapon swapping. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	bool CycleEquippedWeapon(int32 Delta = 1);
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	FName GetEquippedWeaponId() const { return EquippedWeaponId; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	const FItemDataRow& GetEquippedWeaponRow() const { return EquippedWeaponRow; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	ECornucopiaWeaponArchetype GetEquippedWeaponArchetype() const { return EquippedWeaponArchetype; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsRangedWeaponEquipped() const
+	{
+		return EquippedWeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow ||
+		       EquippedWeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling;
+	}
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	int32 GetAmmoCount(FName AmmoItemId) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	void AddAmmo(FName AmmoItemId, int32 Delta);
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	bool ConsumeAmmo(FName AmmoItemId, int32 Count = 1);
+
+	/** Activates GA_MeleeAttack in Light (bHeavy=false) or Heavy (bHeavy=true) mode. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	bool RequestMeleeAttack(bool bHeavy);
+
+	/** Activates GA_BlockParry (hold-block + 180 ms parry window, or tap-only parry). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	bool RequestBlockParry(bool bTapParryOnly);
+
+	/** Releases an active hold-block cleanly. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	void ReleaseBlockParry();
+
+	/** Activates GA_ThrowWeapon for throwable spears/knives or sling stones. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	bool RequestThrowWeapon();
+
+	/** Activates GA_Dodge directional evade with 240 ms i-frames. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	bool RequestDodge();
+
+	/** Attempts to recover the nearest stuck ACornucopiaProjectile or pick up a nearby ALootPickupActor. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	bool TryInteractOrRecoverNearby(float SearchRadiusCm = 240.0f);
+
+	/** Applies local CustomTimeDilation hit-stop (30/45/65/80 ms at 0.08x) on this tribute only (§2.1). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	void TriggerCombatHitStop(float DurationSeconds, float TimeDilation = 0.08f);
+
+	/** Computes authoritative world-space weapon Base & Tip endpoints for 6-substep melee sweeps. */
+	void GetWeaponWorldSegment(FVector& OutBase, FVector& OutTip) const;
+
+	/** Plays an authored combat montage on GetMesh() if present (safe no-op on procedural fallback mesh). */
+	float PlayCombatMontage(UAnimMontage* Montage, float PlayRate = 1.0f);
+	void PlayWeaponAttackMontage(ECornucopiaWeaponArchetype Archetype, bool bHeavy);
+	void PlayWeaponDrawMontage(ECornucopiaWeaponArchetype Archetype, bool bRelease);
+	void PlayWeaponThrowMontage(ECornucopiaWeaponArchetype Archetype);
+	void PlayBlockMontage();
+	void PlayHitReactMontage();
+	void PlayParryStaggerMontage();
+	void PlayDodgeMontage();
+
+	// Ability coordination hooks (non-replicated runtime pointers)
+	bool ConsumePendingHeavyAttackFlag();
+	bool ConsumePendingTapParryOnlyFlag();
+	int32 AdvanceMeleeComboIndex();
+	void SetActiveMeleeAbility(UGA_MeleeAttack* InAbility);
+	void SetActiveBlockParryAbility(UGA_BlockParry* InAbility);
+	void SetActiveBowAbility(UGA_RangedBow* InAbility);
+	void SetActiveDodgeAbility(UGA_Dodge* InAbility);
+	void SetLastCombatEventSummary(const FString& InSummary);
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	float GetBowDrawAlpha() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsBlocking() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsParryWindowActive() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsAttacking() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsBowDrawing() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsDodging() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsPoiseBroken() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsParryStaggered() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	FString FormatCombatSummary() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	const FString& GetLastCombatEventSummary() const { return LastCombatEventSummary; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	void SetIsTrainingDummy(bool bInDummy) { bIsTrainingDummy = bInDummy; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsTrainingDummy() const { return bIsTrainingDummy; }
 
 	// --- [M1.03] Podium & Match Lifecycle Integration ---
 	/** Holds the tribute suspended while Stage 1-3 arena & podium generation completes on map boot. */
@@ -254,6 +430,9 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Cornucopia|State")
 	FOnTributeEliminated OnTributeEliminated;
 
+	UPROPERTY(BlueprintAssignable, Category = "Cornucopia|Combat")
+	FOnTributeWeaponChanged OnWeaponChanged;
+
 protected:
 	/** Optional GASP Manny/Quinn skeletal mesh soft path hydrated locally via Content/External/MANIFEST.json. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Visuals")
@@ -262,6 +441,22 @@ protected:
 	/** Optional GASP PoseSearch AnimBP class soft path hydrated locally. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Visuals")
 	FSoftClassPath PreferredGASPAnimBlueprintClass;
+
+	/** Optional 5-archetype weapon AnimMontages authored on BP_TributeCharacter ([M2.03]). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Combat|Animation")
+	TMap<ECornucopiaWeaponArchetype, FTributeWeaponMontages> WeaponMontages;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Combat|Animation")
+	TObjectPtr<UAnimMontage> BlockMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Combat|Animation")
+	TObjectPtr<UAnimMontage> HitReactMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Combat|Animation")
+	TObjectPtr<UAnimMontage> ParryStaggerMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Combat|Animation")
+	TObjectPtr<UAnimMontage> DodgeMontage;
 
 	/** OTS spring-arm socket offset in cm (§2.1 default: (0, 48, 62)). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Camera")
@@ -280,6 +475,11 @@ private:
 	void UpdateMantle(float DeltaSeconds);
 	void UpdateBloodTrailDecals(float DeltaSeconds);
 	void SpawnBloodDecalAtGround();
+	void TickCombat(float DeltaSeconds);
+	void CreateOrUpdateEquippedWeaponVisual();
+	void DestroyEquippedWeaponVisual();
+	void UpdateWeaponVisualPose(float DeltaSeconds);
+	void ClearCombatHitStop();
 	void StartSlide();
 	void StopSlide();
 	void RefreshMovementRotationPolicy();
@@ -366,6 +566,40 @@ private:
 	bool bAwaitingArenaGeneration = false;
 	bool bPodiumLocked = false;
 	bool bIsDead = false;
+	bool bIsTrainingDummy = false;
 	FDelegateHandle PodiumLockedTagDelegateHandle;
 	FDelegateHandle OutOfHealthDelegateHandle;
+
+	// [M2.03] Equipped weapon, ammo, visual mesh, hit-stop, and active combat abilities
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat", meta = (AllowPrivateAccess = "true"))
+	FName EquippedWeaponId = NAME_None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat", meta = (AllowPrivateAccess = "true"))
+	ECornucopiaWeaponArchetype EquippedWeaponArchetype = ECornucopiaWeaponArchetype::Unarmed;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat", meta = (AllowPrivateAccess = "true"))
+	FItemDataRow EquippedWeaponRow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> EquippedWeaponMesh;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> EquippedWeaponMaterials;
+
+	TMap<FName, int32> AmmoCounts;
+	FString LastCombatEventSummary;
+
+	TWeakObjectPtr<UGA_MeleeAttack> ActiveMeleeAbility;
+	TWeakObjectPtr<UGA_BlockParry> ActiveBlockParryAbility;
+	TWeakObjectPtr<UGA_RangedBow> ActiveBowAbility;
+	TWeakObjectPtr<UGA_Dodge> ActiveDodgeAbility;
+
+	FTimerHandle HitStopTimerHandle;
+	double HitStopEndWorldTime = -1.0;
+
+	bool bPendingHeavyAttack = false;
+	bool bPendingTapParryOnly = false;
+	bool bRangedAimHoldStarted = false;
+	int32 MeleeComboIndex = 0;
+	int32 WeaponCycleIndex = -1;
 };

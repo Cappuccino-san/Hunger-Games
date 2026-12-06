@@ -58,6 +58,26 @@ enum class EAISignificanceTier : uint8
 	Tier2_AbstractedOffscreen
 };
 
+UENUM(BlueprintType)
+enum class ECornucopiaWeaponArchetype : uint8
+{
+	Unarmed UMETA(DisplayName = "Unarmed"),
+	CombatKnife UMETA(DisplayName = "Combat Knife"),
+	Spear UMETA(DisplayName = "Spear"),
+	Hatchet UMETA(DisplayName = "Hatchet / Machete"),
+	RecurveBow UMETA(DisplayName = "Recurve Bow"),
+	ImprovisedSling UMETA(DisplayName = "Improvised Sling")
+};
+
+UENUM(BlueprintType)
+enum class EMeleeSwingDirection : uint8
+{
+	LeftToRight UMETA(DisplayName = "Left-to-Right Slash"),
+	RightToLeft UMETA(DisplayName = "Right-to-Left Slash"),
+	Overhead UMETA(DisplayName = "Overhead Cleave"),
+	Thrust UMETA(DisplayName = "Forward Thrust")
+};
+
 USTRUCT(BlueprintType)
 struct CORNUCOPIA_API FMatchConfiguration
 {

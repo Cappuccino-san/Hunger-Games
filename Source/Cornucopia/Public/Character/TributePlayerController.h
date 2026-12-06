@@ -71,9 +71,34 @@ public:
 	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
 	void CornucopiaLogToken();
 
+	/** PIE debug command: equips any 5-archetype weapon by ID/alias (e.g. WPN_CombatKnife, WPN_HuntingSpear,
+	 * WPN_Hatchet, WPN_Machete, WPN_RecurveBow, WPN_ImprovisedSling, Unarmed) and stocks starter ammo. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaEquipWeapon(const FString& ItemID);
+
+	/** PIE debug command: spawns a combat-ready ATributeCharacter training dummy in front of the player. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaSpawnDummy(float DistanceCm = 240.0f, const FString& WeaponID = TEXT("WPN_Hatchet"));
+
+	/** PIE debug command: orders nearest training dummy to execute a Light (0) or Heavy (1) melee swing toward player.
+	 */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaDummyAttack(int32 bHeavy = 0);
+
+	/** PIE debug command: orders nearest training dummy to open its 180 ms universal parry window. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaDummyParry();
+
+	/** PIE debug command: logs equipped weapon, ammo, combat tags, last hit summary, and nearest dummy state. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaLogCombat();
+
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input")
+	TObjectPtr<UInputMappingContext> CombatMappingContext;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input")
 	TObjectPtr<UInputAction> MoveAction;
@@ -98,6 +123,42 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input")
 	TObjectPtr<UInputAction> CameraStanceAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> PrimaryAttackAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> HeavyAttackAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> ParryAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> ThrowWeaponAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> DodgeAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> EquipInteractAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> WeaponCycleAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> EquipSlot1Action;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> EquipSlot2Action;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> EquipSlot3Action;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> EquipSlot4Action;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> EquipSlot5Action;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Camera")
 	float LookSensitivityYaw = 1.0f;
@@ -131,6 +192,22 @@ private:
 	void OnAimStarted(const FInputActionValue& Value);
 	void OnAimCompleted(const FInputActionValue& Value);
 	void OnCameraStanceTriggered(const FInputActionValue& Value);
+	void OnPrimaryAttackStarted(const FInputActionValue& Value);
+	void OnPrimaryAttackCompleted(const FInputActionValue& Value);
+	void OnHeavyAttackStarted(const FInputActionValue& Value);
+	void OnParryStarted(const FInputActionValue& Value);
+	void OnThrowWeaponStarted(const FInputActionValue& Value);
+	void OnDodgeStarted(const FInputActionValue& Value);
+	void OnEquipInteractStarted(const FInputActionValue& Value);
+	void OnWeaponCycleStarted(const FInputActionValue& Value);
+	void OnEquipSlot1Started(const FInputActionValue& Value);
+	void OnEquipSlot2Started(const FInputActionValue& Value);
+	void OnEquipSlot3Started(const FInputActionValue& Value);
+	void OnEquipSlot4Started(const FInputActionValue& Value);
+	void OnEquipSlot5Started(const FInputActionValue& Value);
+
+	ATributeCharacter* FindNearestTrainingDummy() const;
 
 	bool bInputAssetsBound = false;
+	int32 NextDummyTributeId = 900;
 };

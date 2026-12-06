@@ -52,6 +52,42 @@ struct CORNUCOPIA_API FWaterConsumptionResult
 	float AppliedToxicityDelta = 0.0f;
 };
 
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FCombatDamageResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bApplied = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bWasDodged = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bWasParried = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bWasBlocked = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bBrokeBlock = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bCausedPoiseBreak = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bWasLethal = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	float FinalHealthDamage = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	float BoneMultiplier = 1.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	FName HitBoneName = NAME_None;
+};
+
 /**
  * Custom GAS AbilitySystemComponent for Project Cornucopia (§1.1 / §1.5 #5 / §2.2 / [M2.01]):
  *  - Owns runtime periodic Vitals/Toxicity decay GameplayEffect (Period = 0.25 s, backed by UMMC_VitalsDecay)
@@ -71,12 +107,19 @@ public:
 	static constexpr float PoiseRegenDelaySeconds = 2.5f;
 	static constexpr float ExhaustedDurationSeconds = 2.0f;
 	static constexpr float PoiseBrokenDurationSeconds = 1.4f;
+	static constexpr float ParryStaggerDurationSeconds = 1.2f;
+	static constexpr float ParryStaminaRestoreAmount = 22.0f;
+	static constexpr float InCombatDurationSeconds = 6.0f;
 	static constexpr float UntreatedWaterHydrationRestore = 30.0f;
 	static constexpr float UntreatedWaterToxicitySpike = 35.0f;
 
 	UTributeAbilitySystemComponent();
 
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** Grants all default [M2.03] combat GAS abilities once (Melee, Block/Parry, Bow/Sling, Throw, Dodge). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	void GrantDefaultCombatAbilities();
 
 	/** Starts the infinite periodic Vitals/Toxicity decay GameplayEffect (0.25 s period). Idempotent. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|GAS")
@@ -88,12 +131,20 @@ public:
 
 	/**
 	 * Applies combat, hazard, or survival damage through UExecCalc_CombatDamage with full bone-zone,
-	 * poise-break vulnerability, block/parry, and token resistance evaluation.
+	 * poise-break vulnerability, block/parry, dodge i-frames, and token resistance evaluation.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|GAS")
 	bool ApplyDamageViaGAS(float BaseDamage, FGameplayTag DamageTag, AActor* InstigatorActor = nullptr,
 	                       AActor* CauserActor = nullptr, float PoiseDamage = 0.0f, float BleedApply = 0.0f,
 	                       float ToxicityApply = 0.0f, FName HitBoneName = NAME_None);
+
+	/** Extended combat damage routing returning parry/block/dodge/poise-break/lethal outcomes for hit-stop & feedback.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
+	FCombatDamageResult ApplyCombatDamageViaGAS(float BaseDamage, FGameplayTag DamageTag,
+	                                            AActor* InstigatorActor = nullptr, AActor* CauserActor = nullptr,
+	                                            float PoiseDamage = 0.0f, float BleedApply = 0.0f,
+	                                            float ToxicityApply = 0.0f, FName HitBoneName = NAME_None);
 
 	/** Instant stamina spend helper (e.g. slide, heavy attack, bow draw) that also resets the 1.2 s regen delay. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|GAS")
@@ -139,6 +190,10 @@ public:
 	void NotifyDamageTaken(float DamageAmount, const FGameplayTag& DamageTag);
 	void TriggerExhaustedState();
 	void TriggerPoiseBrokenState();
+	void TriggerParryStaggerState(float DurationSeconds = ParryStaggerDurationSeconds);
+	void HandleSuccessfulParryAgainst(AActor* ParriedAttacker);
+	void BreakActiveBlock();
+	void NotifyCombatEngagement();
 
 	bool IsStaminaRegenDelayElapsed() const;
 	bool IsPoiseRegenDelayElapsed() const;
@@ -162,6 +217,8 @@ private:
 	void EnsureEffectTemplatesCreated();
 	void ClearExhaustedState();
 	void ClearPoiseBrokenState();
+	void ClearParryStaggerState();
+	void ClearInCombatState();
 	const UTributeAttributeSet* GetTributeAttributes() const;
 
 	UPROPERTY(Transient)
@@ -179,6 +236,10 @@ private:
 
 	FTimerHandle ExhaustedTimerHandle;
 	FTimerHandle PoiseBrokenTimerHandle;
+	FTimerHandle ParryStaggerTimerHandle;
+	FTimerHandle InCombatTimerHandle;
+
+	bool bDefaultCombatAbilitiesGranted = false;
 
 	double LastStaminaSpendWorldTime = -100.0;
 	double LastPoiseHitWorldTime = -100.0;

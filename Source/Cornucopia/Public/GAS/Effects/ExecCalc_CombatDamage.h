@@ -24,6 +24,7 @@ public:
 	static constexpr float LimbBoneMultiplier = 0.70f;
 	static constexpr float PoiseBrokenMeleeMultiplier = 1.5f;
 	static constexpr float LightBlockDamageMultiplier = 0.25f;
+	static constexpr float LightBlockPoiseMultiplier = 0.60f;
 
 	UExecCalc_CombatDamage();
 
@@ -33,4 +34,10 @@ public:
 	/** Resolves a skeletal bone name into §2.1 bone-zone damage multiplier (Head 2.2x / Torso 1.0x / Limbs 0.70x). */
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
 	static float GetBoneZoneMultiplier(FName HitBoneName);
+
+	/**
+	 * Resolves a hit bone name from a trace hit result, falling back to anatomical height zones on the victim
+	 * capsule when hitting procedural fallback geometry without a PhysicsAsset (top 22% = head, bottom 38% = thigh_r).
+	 */
+	static FName ResolveHitBoneName(const FHitResult& HitResult, const AActor* VictimActor);
 };

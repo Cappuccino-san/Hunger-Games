@@ -1,6 +1,10 @@
 #include "Character/TributeCharacter.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Arena/LootPickupActor.h"
 #include "Arena/PodiumActor.h"
 #include "Camera/CameraComponent.h"
+#include "Character/BallisticProjectile.h"
 #include "Character/TributeAnimInstance.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/DecalComponent.h"
@@ -14,9 +18,16 @@
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/DamageEvents.h"
+#include "Engine/DataTable.h"
 #include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GAS/Abilities/GA_BlockParry.h"
+#include "GAS/Abilities/GA_Dodge.h"
+#include "GAS/Abilities/GA_MeleeAttack.h"
+#include "GAS/Abilities/GA_RangedBow.h"
+#include "GAS/Abilities/GA_ThrowWeapon.h"
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
 #include "GAS/TributeTokenComponent.h"
@@ -29,6 +40,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
 #include "NavigationInvokerComponent.h"
+#include "TimerManager.h"
 
 namespace
 {
@@ -273,6 +285,7 @@ void ATributeCharacter::BeginPlay()
 	if (AbilitySystemComponent)
 	{
 		AbilitySystemComponent->InitAbilityActorInfo(this, this);
+		AbilitySystemComponent->GrantDefaultCombatAbilities();
 		PodiumLockedTagDelegateHandle =
 		    AbilitySystemComponent
 		        ->RegisterGameplayTagEvent(CornucopiaTags::State_PodiumLocked, EGameplayTagEventType::NewOrRemoved)
@@ -300,6 +313,9 @@ void ATributeCharacter::BeginPlay()
 
 void ATributeCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ClearCombatHitStop();
+	DestroyEquippedWeaponVisual();
+
 	if (AbilitySystemComponent && PodiumLockedTagDelegateHandle.IsValid())
 	{
 		AbilitySystemComponent
@@ -403,6 +419,10 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 	{
 		TokenComponent->RefreshCharmAttachment();
 	}
+	if (!EquippedWeaponId.IsNone())
+	{
+		CreateOrUpdateEquippedWeaponVisual();
+	}
 }
 
 void ATributeCharacter::BuildFallbackSilhouetteMesh()
@@ -500,6 +520,7 @@ void ATributeCharacter::Tick(float DeltaSeconds)
 	}
 
 	UpdateLocomotionAndGait(DeltaSeconds);
+	TickCombat(DeltaSeconds);
 	UpdateBloodTrailDecals(DeltaSeconds);
 	UpdateFallbackVisualPose(DeltaSeconds);
 
@@ -633,7 +654,7 @@ void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
 		return;
 	}
 
-	if (IsPodiumLocked())
+	if (IsPodiumLocked() || IsParryStaggered())
 	{
 		MoveComp->StopMovementImmediately();
 		CurrentGait = ETributeGait::Idle;
@@ -646,7 +667,7 @@ void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
 		return;
 	}
 
-	if (bIsSliding)
+	if (bIsSliding || IsDodging())
 	{
 		CurrentGait = ETributeGait::Slide;
 		return;
@@ -656,6 +677,7 @@ void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
 	const float CurrentStamina = GetLocomotionStamina();
 	const bool bIsExhausted =
 	    AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_Exhausted);
+	const bool bCombatSlow = IsBlocking() || IsBowDrawing();
 
 	// §2.1 Encumbrance multiplier: -15% at >75% weight, -35% & sprint disabled at 100%
 	float EncumbranceMult = 1.0f;
@@ -668,8 +690,8 @@ void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
 		EncumbranceMult = 0.85f;
 	}
 
-	const bool bCanSprintNow = bWantsToSprint && !bIsCrouched && !bIsAiming && !bIsExhausted && EncRatio < 1.0f &&
-	                           CurrentStamina >= UTributeAttributeSet::MinSprintStaminaThreshold;
+	const bool bCanSprintNow = bWantsToSprint && !bIsCrouched && !bIsAiming && !bCombatSlow && !bIsExhausted &&
+	                           EncRatio < 1.0f && CurrentStamina >= UTributeAttributeSet::MinSprintStaminaThreshold;
 
 	if (bWantsToSprint && !bCanSprintNow &&
 	    (bIsExhausted || CurrentStamina < UTributeAttributeSet::MinSprintStaminaThreshold))
@@ -686,7 +708,7 @@ void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
 	{
 		TargetWalkSpeed = SprintSpeedCmPerSec;
 	}
-	else if (bWalkModeToggled || bIsAiming)
+	else if (bWalkModeToggled || bIsAiming || bCombatSlow)
 	{
 		TargetWalkSpeed = WalkSpeedCmPerSec;
 	}
@@ -945,7 +967,7 @@ void ATributeCharacter::UpdateFallbackVisualPose(float DeltaSeconds)
 
 void ATributeCharacter::HandleMoveInput(const FVector2D& MoveAxis)
 {
-	if (IsPodiumLocked() || bIsDead || bIsMantling || !Controller)
+	if (IsPodiumLocked() || bIsDead || bIsMantling || IsParryStaggered() || IsDodging() || !Controller)
 	{
 		return;
 	}
@@ -1094,20 +1116,44 @@ void ATributeCharacter::HandleCrouchOrSlidePressed()
 
 void ATributeCharacter::HandleAimStarted()
 {
-	if (bIsDead)
+	if (bIsDead || IsPodiumLocked())
 	{
 		return;
 	}
 
-	bIsAiming = true;
+	if (IsRangedWeaponEquipped())
+	{
+		bIsAiming = true;
+		bWantsToSprint = false;
+		SetCameraMode(ETributeCameraMode::BowADS);
+		bRangedAimHoldStarted =
+		    AbilitySystemComponent && AbilitySystemComponent->TryActivateAbilityByClass(UGA_RangedBow::StaticClass());
+		return;
+	}
+
+	// Melee / Unarmed RMB: Block stance + universal 180 ms Parry Window
 	bWantsToSprint = false;
-	SetCameraMode(ETributeCameraMode::BowADS);
+	RequestBlockParry(/*bTapParryOnly=*/false);
 }
 
 void ATributeCharacter::HandleAimCompleted()
 {
-	bIsAiming = false;
-	SetCameraMode(NonADSCameraMode);
+	if (bRangedAimHoldStarted)
+	{
+		bRangedAimHoldStarted = false;
+		if (UGA_RangedBow* BowAbility = ActiveBowAbility.Get())
+		{
+			BowAbility->ReleaseShot();
+		}
+	}
+
+	if (bIsAiming)
+	{
+		bIsAiming = false;
+		SetCameraMode(NonADSCameraMode);
+	}
+
+	ReleaseBlockParry();
 }
 
 void ATributeCharacter::HandleCycleCameraStance()
@@ -1422,4 +1468,1001 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 #endif
 
 	OnTributeEliminated.Broadcast(this);
+}
+
+// =========================================================================
+// [M2.03] 5-Archetype GAS Combat, Weapon Visuals, Hit-Stop & Recovery
+// =========================================================================
+
+namespace
+{
+struct FFallbackItemDef
+{
+	const TCHAR* Id;
+	const TCHAR* DisplayName;
+	const TCHAR* Category;
+	const TCHAR* Archetype;
+	const TCHAR* Tier;
+	float WeightKg;
+	float BaseDamage;
+	float PoiseDamage;
+	float BleedApplyRate;
+	float StaminaCost;
+	float RangeMeters;
+	bool bThrowable;
+	bool bRecoverable;
+	int32 MaxStack;
+};
+
+const FFallbackItemDef GFallbackCombatItems[] = {
+    {TEXT("WPN_CombatKnife"), TEXT("Combat Knife"), TEXT("Weapon"), TEXT("CombatKnife"), TEXT("Mid"), 0.45f, 22.0f,
+     18.0f, 2.5f, 11.0f, 1.7f, true, true, 1},
+    {TEXT("WPN_HuntingSpear"), TEXT("Hunting Spear"), TEXT("Weapon"), TEXT("Spear"), TEXT("Center"), 2.10f, 36.0f,
+     34.0f, 3.2f, 18.0f, 2.7f, true, true, 1},
+    {TEXT("WPN_ImprovisedSpear"), TEXT("Improvised Wooden Spear"), TEXT("Weapon"), TEXT("Spear"), TEXT("Outer"), 1.60f,
+     26.0f, 24.0f, 1.8f, 16.0f, 2.5f, true, true, 1},
+    {TEXT("WPN_Hatchet"), TEXT("Camp Hatchet"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 1.45f, 32.0f, 42.0f,
+     2.8f, 17.0f, 1.9f, false, false, 1},
+    {TEXT("WPN_Machete"), TEXT("Heavy Machete"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 1.70f, 38.0f, 40.0f,
+     3.8f, 19.0f, 2.1f, false, false, 1},
+    {TEXT("WPN_RecurveBow"), TEXT("Recurve Hunting Bow"), TEXT("Weapon"), TEXT("RecurveBow"), TEXT("Center"), 1.30f,
+     44.0f, 22.0f, 2.2f, 9.0f, 75.0f, false, false, 1},
+    {TEXT("WPN_ImprovisedSling"), TEXT("Leather Sling"), TEXT("Weapon"), TEXT("ImprovisedSling"), TEXT("Outer"), 0.30f,
+     18.0f, 28.0f, 0.0f, 10.0f, 40.0f, false, false, 1},
+    {TEXT("AMMO_Arrow"), TEXT("Broadhead Arrow"), TEXT("Ammo"), TEXT("RecurveBow"), TEXT("Mid"), 0.06f, 0.0f, 0.0f,
+     0.0f, 0.0f, 0.0f, false, true, 12},
+    {TEXT("AMMO_SlingStone"), TEXT("River Sling Stone"), TEXT("Ammo"), TEXT("ImprovisedSling"), TEXT("Outer"), 0.12f,
+     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, false, 16},
+};
+
+FName NormalizeWeaponAlias(FName QueryId)
+{
+	const FString Lower = QueryId.ToString().TrimStartAndEnd().ToLower();
+	if (Lower == TEXT("knife") || Lower == TEXT("combatknife"))
+	{
+		return FName(TEXT("WPN_CombatKnife"));
+	}
+	if (Lower == TEXT("spear") || Lower == TEXT("huntingspear"))
+	{
+		return FName(TEXT("WPN_HuntingSpear"));
+	}
+	if (Lower == TEXT("impspear") || Lower == TEXT("improvisedspear") || Lower == TEXT("woodenspear"))
+	{
+		return FName(TEXT("WPN_ImprovisedSpear"));
+	}
+	if (Lower == TEXT("hatchet") || Lower == TEXT("axe"))
+	{
+		return FName(TEXT("WPN_Hatchet"));
+	}
+	if (Lower == TEXT("machete"))
+	{
+		return FName(TEXT("WPN_Machete"));
+	}
+	if (Lower == TEXT("bow") || Lower == TEXT("recurvebow"))
+	{
+		return FName(TEXT("WPN_RecurveBow"));
+	}
+	if (Lower == TEXT("sling") || Lower == TEXT("improvisedsling"))
+	{
+		return FName(TEXT("WPN_ImprovisedSling"));
+	}
+	return QueryId;
+}
+
+const TCHAR* WeaponArchetypeToString(ECornucopiaWeaponArchetype Archetype)
+{
+	switch (Archetype)
+	{
+	case ECornucopiaWeaponArchetype::CombatKnife:
+		return TEXT("CombatKnife");
+	case ECornucopiaWeaponArchetype::Spear:
+		return TEXT("Spear");
+	case ECornucopiaWeaponArchetype::Hatchet:
+		return TEXT("Hatchet");
+	case ECornucopiaWeaponArchetype::RecurveBow:
+		return TEXT("RecurveBow");
+	case ECornucopiaWeaponArchetype::ImprovisedSling:
+		return TEXT("ImprovisedSling");
+	case ECornucopiaWeaponArchetype::Unarmed:
+	default:
+		return TEXT("Unarmed");
+	}
+}
+} // namespace
+
+ECornucopiaWeaponArchetype ATributeCharacter::ResolveArchetypeFromName(FName ArchetypeName)
+{
+	if (ArchetypeName == FName(TEXT("CombatKnife")))
+	{
+		return ECornucopiaWeaponArchetype::CombatKnife;
+	}
+	if (ArchetypeName == FName(TEXT("Spear")))
+	{
+		return ECornucopiaWeaponArchetype::Spear;
+	}
+	if (ArchetypeName == FName(TEXT("Hatchet")) || ArchetypeName == FName(TEXT("Machete")))
+	{
+		return ECornucopiaWeaponArchetype::Hatchet;
+	}
+	if (ArchetypeName == FName(TEXT("RecurveBow")))
+	{
+		return ECornucopiaWeaponArchetype::RecurveBow;
+	}
+	if (ArchetypeName == FName(TEXT("ImprovisedSling")))
+	{
+		return ECornucopiaWeaponArchetype::ImprovisedSling;
+	}
+	return ECornucopiaWeaponArchetype::Unarmed;
+}
+
+FName ATributeCharacter::GetRequiredAmmoIdForArchetype(ECornucopiaWeaponArchetype Archetype)
+{
+	if (Archetype == ECornucopiaWeaponArchetype::RecurveBow)
+	{
+		return FName(TEXT("AMMO_Arrow"));
+	}
+	if (Archetype == ECornucopiaWeaponArchetype::ImprovisedSling)
+	{
+		return FName(TEXT("AMMO_SlingStone"));
+	}
+	return NAME_None;
+}
+
+bool ATributeCharacter::ResolveItemDataRow(FName QueryItemId, FName& OutCanonicalId, FItemDataRow& OutRow)
+{
+	OutCanonicalId = NAME_None;
+	OutRow = FItemDataRow{};
+
+	if (QueryItemId.IsNone())
+	{
+		return false;
+	}
+
+	const FName NormalizedId = NormalizeWeaponAlias(QueryItemId);
+
+	// 1. Authoritative UDataTable asset (/Game/Cornucopia/Data/DT_Items)
+	static const FSoftObjectPath ItemsTablePath(TEXT("/Game/Cornucopia/Data/DT_Items.DT_Items"));
+	if (FPackageName::DoesPackageExist(ItemsTablePath.GetLongPackageName()))
+	{
+		if (const UDataTable* ItemsTable = Cast<UDataTable>(ItemsTablePath.TryLoad()))
+		{
+			if (const FItemDataRow* Found = ItemsTable->FindRow<FItemDataRow>(NormalizedId, TEXT("ResolveItemDataRow")))
+			{
+				OutCanonicalId = NormalizedId;
+				OutRow = *Found;
+				return true;
+			}
+
+			// Case-insensitive match fallback across table row names
+			const FString TargetLower = NormalizedId.ToString().ToLower();
+			for (const FName& RowName : ItemsTable->GetRowNames())
+			{
+				if (RowName.ToString().ToLower() == TargetLower)
+				{
+					if (const FItemDataRow* Found =
+					        ItemsTable->FindRow<FItemDataRow>(RowName, TEXT("ResolveItemDataRow")))
+					{
+						OutCanonicalId = RowName;
+						OutRow = *Found;
+						return true;
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Deterministic verbatim C++ fallback matching Data/Tables/DT_Items.csv
+	const FString TargetLower = NormalizedId.ToString().ToLower();
+	for (const FFallbackItemDef& Def : GFallbackCombatItems)
+	{
+		if (FString(Def.Id).ToLower() == TargetLower)
+		{
+			OutCanonicalId = FName(Def.Id);
+			OutRow.DisplayName = Def.DisplayName;
+			OutRow.Category = FName(Def.Category);
+			OutRow.WeaponArchetype = FName(Def.Archetype);
+			OutRow.LootTier = FName(Def.Tier);
+			OutRow.WeightKg = Def.WeightKg;
+			OutRow.BaseDamage = Def.BaseDamage;
+			OutRow.PoiseDamage = Def.PoiseDamage;
+			OutRow.BleedApplyRate = Def.BleedApplyRate;
+			OutRow.StaminaCost = Def.StaminaCost;
+			OutRow.RangeMeters = Def.RangeMeters;
+			OutRow.bThrowable = Def.bThrowable;
+			OutRow.bRecoverable = Def.bRecoverable;
+			OutRow.MaxStack = Def.MaxStack;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool ATributeCharacter::EquipWeaponById(FName QueryItemId, bool bGrantStarterAmmo)
+{
+	const FString Lower = QueryItemId.ToString().TrimStartAndEnd().ToLower();
+	if (QueryItemId.IsNone() || Lower == TEXT("unarmed") || Lower == TEXT("none"))
+	{
+		UnequipWeapon();
+		return true;
+	}
+
+	FName CanonicalId;
+	FItemDataRow ResolvedRow;
+	if (!ResolveItemDataRow(QueryItemId, CanonicalId, ResolvedRow))
+	{
+		return false;
+	}
+
+	if (ResolvedRow.Category != FName(TEXT("Weapon")))
+	{
+		return false;
+	}
+
+	// Cancel active draw/block before swapping weapons
+	if (UGA_RangedBow* BowAbility = ActiveBowAbility.Get())
+	{
+		BowAbility->ReleaseShot();
+	}
+	ReleaseBlockParry();
+
+	EquippedWeaponId = CanonicalId;
+	EquippedWeaponRow = ResolvedRow;
+	EquippedWeaponArchetype = ResolveArchetypeFromName(ResolvedRow.WeaponArchetype);
+
+	if (bGrantStarterAmmo)
+	{
+		const FName ReqAmmo = GetRequiredAmmoIdForArchetype(EquippedWeaponArchetype);
+		if (ReqAmmo == FName(TEXT("AMMO_Arrow")) && GetAmmoCount(ReqAmmo) < 12)
+		{
+			AddAmmo(ReqAmmo, 12 - GetAmmoCount(ReqAmmo));
+		}
+		else if (ReqAmmo == FName(TEXT("AMMO_SlingStone")) && GetAmmoCount(ReqAmmo) < 16)
+		{
+			AddAmmo(ReqAmmo, 16 - GetAmmoCount(ReqAmmo));
+		}
+	}
+
+	CreateOrUpdateEquippedWeaponVisual();
+	if (CameraMode == ETributeCameraMode::Explore)
+	{
+		SetCameraMode(ETributeCameraMode::Combat);
+	}
+
+	SetLastCombatEventSummary(FString::Printf(
+	    TEXT("EQUIPPED %s (%s | Dmg=%.0f Poise=%.0f Bleed=%.1f Reach=%.1fm)"), *EquippedWeaponId.ToString(),
+	    WeaponArchetypeToString(EquippedWeaponArchetype), EquippedWeaponRow.BaseDamage, EquippedWeaponRow.PoiseDamage,
+	    EquippedWeaponRow.BleedApplyRate, EquippedWeaponRow.RangeMeters));
+	OnWeaponChanged.Broadcast(EquippedWeaponId, EquippedWeaponArchetype);
+	return true;
+}
+
+void ATributeCharacter::UnequipWeapon()
+{
+	if (UGA_RangedBow* BowAbility = ActiveBowAbility.Get())
+	{
+		BowAbility->ReleaseShot();
+	}
+	ReleaseBlockParry();
+
+	EquippedWeaponId = NAME_None;
+	EquippedWeaponRow = FItemDataRow{};
+	EquippedWeaponArchetype = ECornucopiaWeaponArchetype::Unarmed;
+	DestroyEquippedWeaponVisual();
+	OnWeaponChanged.Broadcast(EquippedWeaponId, EquippedWeaponArchetype);
+}
+
+bool ATributeCharacter::CycleEquippedWeapon(int32 Delta)
+{
+	static const FName CycleOrder[] = {
+	    FName(TEXT("WPN_CombatKnife")), FName(TEXT("WPN_HuntingSpear")), FName(TEXT("WPN_Hatchet")),
+	    FName(TEXT("WPN_Machete")),     FName(TEXT("WPN_RecurveBow")),   FName(TEXT("WPN_ImprovisedSling")),
+	};
+	constexpr int32 NumWeapons = UE_ARRAY_COUNT(CycleOrder);
+
+	WeaponCycleIndex = (WeaponCycleIndex + Delta) % NumWeapons;
+	if (WeaponCycleIndex < 0)
+	{
+		WeaponCycleIndex += NumWeapons;
+	}
+	return EquipWeaponById(CycleOrder[WeaponCycleIndex], /*bGrantStarterAmmo=*/true);
+}
+
+int32 ATributeCharacter::GetAmmoCount(FName AmmoItemId) const
+{
+	if (const int32* Found = AmmoCounts.Find(AmmoItemId))
+	{
+		return *Found;
+	}
+	return 0;
+}
+
+void ATributeCharacter::AddAmmo(FName AmmoItemId, int32 Delta)
+{
+	if (AmmoItemId.IsNone() || Delta == 0)
+	{
+		return;
+	}
+
+	int32& Count = AmmoCounts.FindOrAdd(AmmoItemId);
+	Count = FMath::Max(0, Count + Delta);
+}
+
+bool ATributeCharacter::ConsumeAmmo(FName AmmoItemId, int32 Count)
+{
+	if (AmmoItemId.IsNone() || Count <= 0)
+	{
+		return true;
+	}
+
+	int32* Found = AmmoCounts.Find(AmmoItemId);
+	if (!Found || *Found < Count)
+	{
+		return false;
+	}
+	*Found -= Count;
+	return true;
+}
+
+bool ATributeCharacter::RequestMeleeAttack(bool bHeavy)
+{
+	if (!AbilitySystemComponent || bIsDead || IsPodiumLocked())
+	{
+		return false;
+	}
+
+	bPendingHeavyAttack = bHeavy;
+	const bool bActivated = AbilitySystemComponent->TryActivateAbilityByClass(UGA_MeleeAttack::StaticClass());
+	if (!bActivated)
+	{
+		bPendingHeavyAttack = false;
+	}
+	return bActivated;
+}
+
+bool ATributeCharacter::RequestBlockParry(bool bTapParryOnly)
+{
+	if (!AbilitySystemComponent || bIsDead || IsPodiumLocked())
+	{
+		return false;
+	}
+
+	bPendingTapParryOnly = bTapParryOnly;
+	const bool bActivated = AbilitySystemComponent->TryActivateAbilityByClass(UGA_BlockParry::StaticClass());
+	if (!bActivated)
+	{
+		bPendingTapParryOnly = false;
+	}
+	return bActivated;
+}
+
+void ATributeCharacter::ReleaseBlockParry()
+{
+	if (UGA_BlockParry* BlockAbility = ActiveBlockParryAbility.Get())
+	{
+		BlockAbility->ReleaseBlockInput();
+	}
+}
+
+bool ATributeCharacter::RequestThrowWeapon()
+{
+	if (!AbilitySystemComponent || bIsDead || IsPodiumLocked())
+	{
+		return false;
+	}
+	return AbilitySystemComponent->TryActivateAbilityByClass(UGA_ThrowWeapon::StaticClass());
+}
+
+bool ATributeCharacter::RequestDodge()
+{
+	if (!AbilitySystemComponent || bIsDead || IsPodiumLocked())
+	{
+		return false;
+	}
+	return AbilitySystemComponent->TryActivateAbilityByClass(UGA_Dodge::StaticClass());
+}
+
+void ATributeCharacter::HandlePrimaryAttackPressed()
+{
+	if (bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+
+	if (IsRangedWeaponEquipped())
+	{
+		// If already drawing via RMB ADS, clicking LMB fires immediately! Otherwise LMB starts draw.
+		if (UGA_RangedBow* ActiveBow = ActiveBowAbility.Get())
+		{
+			ActiveBow->ReleaseShot();
+			bRangedAimHoldStarted = false;
+		}
+		else if (AbilitySystemComponent)
+		{
+			AbilitySystemComponent->TryActivateAbilityByClass(UGA_RangedBow::StaticClass());
+		}
+		return;
+	}
+
+	RequestMeleeAttack(/*bHeavy=*/false);
+}
+
+void ATributeCharacter::HandlePrimaryAttackReleased()
+{
+	if (IsRangedWeaponEquipped() && !bRangedAimHoldStarted)
+	{
+		if (UGA_RangedBow* ActiveBow = ActiveBowAbility.Get())
+		{
+			ActiveBow->ReleaseShot();
+		}
+	}
+}
+
+void ATributeCharacter::HandleHeavyAttackPressed()
+{
+	if (bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+	RequestMeleeAttack(/*bHeavy=*/true);
+}
+
+void ATributeCharacter::HandleParryPressed()
+{
+	if (bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+	RequestBlockParry(/*bTapParryOnly=*/true);
+}
+
+void ATributeCharacter::HandleThrowWeaponPressed()
+{
+	if (bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+	RequestThrowWeapon();
+}
+
+void ATributeCharacter::HandleDodgePressed()
+{
+	if (bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+	RequestDodge();
+}
+
+void ATributeCharacter::HandleEquipOrInteractPressed()
+{
+	if (bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+
+	if (!TryInteractOrRecoverNearby())
+	{
+		CycleEquippedWeapon(1);
+	}
+}
+
+void ATributeCharacter::HandleCycleWeaponPressed(int32 Delta)
+{
+	if (bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+	CycleEquippedWeapon(Delta);
+}
+
+bool ATributeCharacter::TryInteractOrRecoverNearby(float SearchRadiusCm)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+
+	const FVector MyLoc = GetActorLocation();
+	const float MaxDistSq = SearchRadiusCm * SearchRadiusCm;
+
+	// 1. Prioritize recovering nearest stuck ballistic projectile (100% recoverable arrows/spears/knives)
+	ACornucopiaProjectile* NearestProj = nullptr;
+	float BestProjDistSq = MaxDistSq;
+	for (TActorIterator<ACornucopiaProjectile> It(World); It; ++It)
+	{
+		ACornucopiaProjectile* Proj = *It;
+		if (IsValid(Proj) && Proj->IsRecoverable())
+		{
+			const float DistSq = static_cast<float>(FVector::DistSquared(MyLoc, Proj->GetActorLocation()));
+			if (DistSq < BestProjDistSq)
+			{
+				BestProjDistSq = DistSq;
+				NearestProj = Proj;
+			}
+		}
+	}
+	if (NearestProj && NearestProj->TryRecoverByTribute(this))
+	{
+		return true;
+	}
+
+	// 2. Otherwise pick up nearest ALootPickupActor (weapons equip directly; ammo adds to quiver/pouch)
+	ALootPickupActor* NearestLoot = nullptr;
+	float BestLootDistSq = MaxDistSq;
+	for (TActorIterator<ALootPickupActor> It(World); It; ++It)
+	{
+		ALootPickupActor* Loot = *It;
+		if (IsValid(Loot) && !Loot->IsConsumed())
+		{
+			const float DistSq = static_cast<float>(FVector::DistSquared(MyLoc, Loot->GetActorLocation()));
+			if (DistSq < BestLootDistSq)
+			{
+				BestLootDistSq = DistSq;
+				NearestLoot = Loot;
+			}
+		}
+	}
+
+	if (NearestLoot)
+	{
+		const FName LootId = NearestLoot->GetItemID();
+		const FName LootCat = NearestLoot->GetCategory();
+		const int32 LootQty = NearestLoot->GetQuantity();
+
+		if (LootCat == FName(TEXT("Weapon")) && NearestLoot->ConsumePickup(this))
+		{
+			EquipWeaponById(LootId, /*bGrantStarterAmmo=*/false);
+			return true;
+		}
+		if (LootCat == FName(TEXT("Ammo")) && NearestLoot->ConsumePickup(this))
+		{
+			AddAmmo(LootId, LootQty);
+			SetLastCombatEventSummary(FString::Printf(TEXT("PICKED UP %s x%d (Total=%d)"), *LootId.ToString(), LootQty,
+			                                          GetAmmoCount(LootId)));
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void ATributeCharacter::TriggerCombatHitStop(float DurationSeconds, float TimeDilation)
+{
+	UWorld* World = GetWorld();
+	if (!World || DurationSeconds <= KINDA_SMALL_NUMBER)
+	{
+		return;
+	}
+
+	const double TargetEnd = World->GetTimeSeconds() + static_cast<double>(DurationSeconds);
+	if (TargetEnd > HitStopEndWorldTime)
+	{
+		HitStopEndWorldTime = TargetEnd;
+		CustomTimeDilation = FMath::Clamp(TimeDilation, 0.02f, 1.0f);
+		World->GetTimerManager().ClearTimer(HitStopTimerHandle);
+		World->GetTimerManager().SetTimer(HitStopTimerHandle, this, &ATributeCharacter::ClearCombatHitStop,
+		                                  DurationSeconds, false);
+	}
+}
+
+void ATributeCharacter::ClearCombatHitStop()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(HitStopTimerHandle);
+	}
+	HitStopEndWorldTime = -1.0;
+	CustomTimeDilation = 1.0f;
+}
+
+void ATributeCharacter::GetWeaponWorldSegment(FVector& OutBase, FVector& OutTip) const
+{
+	if (const USkeletalMeshComponent* SkelMesh = GetMesh())
+	{
+		if (SkelMesh->DoesSocketExist(FName(TEXT("weapon_base"))) &&
+		    SkelMesh->DoesSocketExist(FName(TEXT("weapon_tip"))))
+		{
+			OutBase = SkelMesh->GetSocketLocation(FName(TEXT("weapon_base")));
+			OutTip = SkelMesh->GetSocketLocation(FName(TEXT("weapon_tip")));
+			return;
+		}
+	}
+
+	const float ReachCm = FMath::Clamp(EquippedWeaponRow.RangeMeters * 100.0f, 130.0f, 300.0f);
+	if (EquippedWeaponMesh && EquippedWeaponMesh->IsVisible())
+	{
+		OutBase = EquippedWeaponMesh->GetComponentLocation();
+		OutTip = OutBase + EquippedWeaponMesh->GetForwardVector() * ReachCm;
+		return;
+	}
+
+	OutBase = GetActorLocation() + FVector(0.0f, 0.0f, 32.0f) + GetActorRightVector() * 18.0f;
+	OutTip = OutBase + GetActorForwardVector() * ReachCm;
+}
+
+void ATributeCharacter::TickCombat(float DeltaSeconds)
+{
+	if (UGA_MeleeAttack* Melee = ActiveMeleeAbility.Get())
+	{
+		Melee->TickActiveSwing(DeltaSeconds);
+	}
+	if (UGA_RangedBow* Bow = ActiveBowAbility.Get())
+	{
+		Bow->TickBowDraw(DeltaSeconds);
+	}
+	if (UGA_Dodge* Dodge = ActiveDodgeAbility.Get())
+	{
+		Dodge->TickDodge(DeltaSeconds);
+	}
+
+	UpdateWeaponVisualPose(DeltaSeconds);
+}
+
+void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
+{
+	if (EquippedWeaponId.IsNone() || EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Unarmed)
+	{
+		DestroyEquippedWeaponVisual();
+		return;
+	}
+
+	if (!EquippedWeaponMesh)
+	{
+		EquippedWeaponMesh = NewObject<UDynamicMeshComponent>(this, TEXT("EquippedWeaponMesh_Runtime"));
+		EquippedWeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		EquippedWeaponMesh->SetCanEverAffectNavigation(false);
+		EquippedWeaponMesh->SetCastShadow(true);
+		EquippedWeaponMesh->RegisterComponent();
+	}
+
+	// Attach to SkeletalMesh weapon_r / hand_r socket if hydrated, else FallbackBodyMesh / RootComponent
+	USceneComponent* AttachParent = RootComponent;
+	FName AttachSocket = NAME_None;
+	FVector BaseRelLoc(32.0f, 24.0f, 24.0f);
+	FRotator BaseRelRot(0.0f, 0.0f, 0.0f);
+
+	if (USkeletalMeshComponent* SkelMesh = GetMesh())
+	{
+		if (SkelMesh->GetSkeletalMeshAsset() != nullptr)
+		{
+			if (SkelMesh->DoesSocketExist(FName(TEXT("weapon_r"))))
+			{
+				AttachParent = SkelMesh;
+				AttachSocket = FName(TEXT("weapon_r"));
+				BaseRelLoc = FVector::ZeroVector;
+			}
+			else if (SkelMesh->GetBoneIndex(FName(TEXT("hand_r"))) != INDEX_NONE)
+			{
+				AttachParent = SkelMesh;
+				AttachSocket = FName(TEXT("hand_r"));
+				BaseRelLoc = FVector(6.0f, 2.0f, 0.0f);
+			}
+		}
+	}
+
+	EquippedWeaponMesh->AttachToComponent(AttachParent, FAttachmentTransformRules::SnapToTargetNotIncludingScale,
+	                                      AttachSocket);
+	EquippedWeaponMesh->SetRelativeLocationAndRotation(BaseRelLoc, BaseRelRot);
+
+	// Build crisp procedural weapon silhouette oriented along +X
+	UE::Geometry::FDynamicMesh3 WeaponDynMesh;
+	WeaponDynMesh.EnableAttributes();
+	WeaponDynMesh.Attributes()->EnablePrimaryColors();
+	WeaponDynMesh.Attributes()->EnableMaterialID();
+
+	const FVector4f SteelC(0.84f, 0.86f, 0.90f, 1.0f);
+	const FVector4f WoodC(0.36f, 0.21f, 0.10f, 1.0f);
+	const FVector4f GoldC(0.90f, 0.70f, 0.18f, 1.0f);
+
+	if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
+	{
+		AppendFallbackBox(WeaponDynMesh, FVector3d(42.0, 0.0, 0.0), FVector3d(78.0, 2.0, 2.0), WoodC, 1);
+		AppendFallbackBox(WeaponDynMesh, FVector3d(122.0, 0.0, 0.0), FVector3d(4.0, 3.0, 3.0), GoldC, 2);
+		AppendFallbackBox(WeaponDynMesh, FVector3d(140.0, 0.0, 0.0), FVector3d(16.0, 4.8, 1.8), SteelC, 0);
+	}
+	else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Hatchet)
+	{
+		const bool bIsMachete = (EquippedWeaponId == FName(TEXT("WPN_Machete")));
+		if (bIsMachete)
+		{
+			AppendFallbackBox(WeaponDynMesh, FVector3d(6.0, 0.0, 0.0), FVector3d(9.0, 2.0, 2.4), WoodC, 1);
+			AppendFallbackBox(WeaponDynMesh, FVector3d(16.0, 0.0, 0.0), FVector3d(2.0, 4.2, 3.0), GoldC, 2);
+			AppendFallbackBox(WeaponDynMesh, FVector3d(46.0, 0.0, 2.0), FVector3d(29.0, 1.4, 4.8), SteelC, 0);
+		}
+		else
+		{
+			AppendFallbackBox(WeaponDynMesh, FVector3d(20.0, 0.0, 0.0), FVector3d(22.0, 2.0, 2.5), WoodC, 1);
+			AppendFallbackBox(WeaponDynMesh, FVector3d(38.0, 0.0, 0.0), FVector3d(3.0, 3.0, 3.2), GoldC, 2);
+			AppendFallbackBox(WeaponDynMesh, FVector3d(46.0, 0.0, 8.0), FVector3d(10.0, 2.2, 11.0), SteelC, 0);
+		}
+	}
+	else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow)
+	{
+		// Upright bow riser + upper/lower limbs + taut string
+		AppendFallbackBox(WeaponDynMesh, FVector3d(10.0, 0.0, 0.0), FVector3d(3.5, 2.6, 14.0), GoldC, 2);
+		AppendFallbackBox(WeaponDynMesh, FVector3d(6.0, 0.0, 32.0), FVector3d(2.5, 2.0, 22.0), WoodC, 1);
+		AppendFallbackBox(WeaponDynMesh, FVector3d(6.0, 0.0, -32.0), FVector3d(2.5, 2.0, 22.0), WoodC, 1);
+		AppendFallbackBox(WeaponDynMesh, FVector3d(-4.0, 0.0, 0.0), FVector3d(0.8, 0.8, 52.0), SteelC, 0);
+	}
+	else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling)
+	{
+		// Leather pouch + twin retention cords
+		AppendFallbackBox(WeaponDynMesh, FVector3d(12.0, 0.0, -14.0), FVector3d(4.5, 6.0, 3.5), WoodC, 1);
+		AppendFallbackBox(WeaponDynMesh, FVector3d(6.0, -3.5, -7.0), FVector3d(1.0, 0.8, 10.0), GoldC, 2);
+		AppendFallbackBox(WeaponDynMesh, FVector3d(6.0, +3.5, -7.0), FVector3d(1.0, 0.8, 10.0), GoldC, 2);
+	}
+	else
+	{
+		// Combat Knife
+		AppendFallbackBox(WeaponDynMesh, FVector3d(4.0, 0.0, 0.0), FVector3d(7.5, 1.8, 2.2), WoodC, 1);
+		AppendFallbackBox(WeaponDynMesh, FVector3d(12.0, 0.0, 0.0), FVector3d(1.5, 4.5, 2.6), GoldC, 2);
+		AppendFallbackBox(WeaponDynMesh, FVector3d(26.0, 0.0, 0.0), FVector3d(13.0, 1.4, 2.2), SteelC, 0);
+	}
+
+	EquippedWeaponMesh->SetMesh(MoveTemp(WeaponDynMesh));
+	EquippedWeaponMesh->SetVisibility(true);
+
+	if (EquippedWeaponMaterials.Num() < 3)
+	{
+		EquippedWeaponMaterials.Reset();
+		UMaterialInterface* BaseMat =
+		    LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+		const FLinearColor Colors[3] = {
+		    FLinearColor(0.84f, 0.86f, 0.90f, 1.0f),
+		    FLinearColor(0.36f, 0.21f, 0.10f, 1.0f),
+		    FLinearColor(0.90f, 0.70f, 0.18f, 1.0f),
+		};
+		for (int32 Slot = 0; Slot < 3; ++Slot)
+		{
+			UMaterialInstanceDynamic* MID = BaseMat ? UMaterialInstanceDynamic::Create(BaseMat, this) : nullptr;
+			if (MID)
+			{
+				MID->SetVectorParameterValue(FName(TEXT("Color")), Colors[Slot]);
+				EquippedWeaponMesh->SetMaterial(Slot, MID);
+			}
+			EquippedWeaponMaterials.Add(MID);
+		}
+	}
+}
+
+void ATributeCharacter::DestroyEquippedWeaponVisual()
+{
+	if (EquippedWeaponMesh)
+	{
+		EquippedWeaponMesh->DestroyComponent();
+		EquippedWeaponMesh = nullptr;
+	}
+	EquippedWeaponMaterials.Reset();
+}
+
+void ATributeCharacter::UpdateWeaponVisualPose(float DeltaSeconds)
+{
+	if (!EquippedWeaponMesh || !EquippedWeaponMesh->IsVisible())
+	{
+		return;
+	}
+
+	// Only drive procedural relative swing/guard offsets when attached to fallback/root (no skeletal animation socket)
+	if (EquippedWeaponMesh->GetAttachSocketName() != NAME_None)
+	{
+		return;
+	}
+
+	FVector TargetLoc(32.0f, 24.0f, 24.0f);
+	FRotator TargetRot(0.0f, 0.0f, 0.0f);
+
+	if (const UGA_MeleeAttack* Melee = ActiveMeleeAbility.Get())
+	{
+		const float P = Melee->GetNormalizedSwingProgress();
+		if (Melee->GetCurrentSwingDirection() == EMeleeSwingDirection::Thrust)
+		{
+			const float Thrust = FMath::Sin(P * PI);
+			TargetLoc = FVector(28.0f + 56.0f * Thrust, 18.0f, 26.0f);
+		}
+		else if (Melee->GetCurrentSwingDirection() == EMeleeSwingDirection::Overhead)
+		{
+			const float Pitch = FMath::Lerp(68.0f, -48.0f, FMath::Clamp((P - 0.15f) / 0.55f, 0.0f, 1.0f));
+			TargetLoc = FVector(34.0f, 16.0f, 34.0f);
+			TargetRot = FRotator(Pitch, 0.0f, 0.0f);
+		}
+		else
+		{
+			const float Sign = (Melee->GetCurrentSwingDirection() == EMeleeSwingDirection::LeftToRight) ? 1.0f : -1.0f;
+			const float Yaw = FMath::Lerp(-65.0f * Sign, 65.0f * Sign, FMath::Clamp((P - 0.15f) / 0.50f, 0.0f, 1.0f));
+			TargetLoc = FVector(36.0f, 10.0f, 26.0f);
+			TargetRot = FRotator(0.0f, Yaw, -20.0f * Sign);
+		}
+	}
+	else if (IsParryWindowActive())
+	{
+		TargetLoc = FVector(38.0f, 2.0f, 34.0f);
+		TargetRot = FRotator(20.0f, -65.0f, 35.0f);
+	}
+	else if (IsBlocking())
+	{
+		TargetLoc = FVector(34.0f, 6.0f, 28.0f);
+		TargetRot = FRotator(10.0f, -52.0f, 25.0f);
+	}
+	else if (IsBowDrawing())
+	{
+		TargetLoc = FVector(42.0f, -6.0f, 36.0f);
+		TargetRot = FRotator(0.0f, -8.0f, 0.0f);
+	}
+	else if (IsParryStaggered())
+	{
+		TargetLoc = FVector(16.0f, 36.0f, 8.0f);
+		TargetRot = FRotator(-35.0f, 45.0f, 0.0f);
+	}
+
+	EquippedWeaponMesh->SetRelativeLocation(
+	    FMath::VInterpTo(EquippedWeaponMesh->GetRelativeLocation(), TargetLoc, DeltaSeconds, 24.0f));
+	EquippedWeaponMesh->SetRelativeRotation(
+	    FMath::RInterpTo(EquippedWeaponMesh->GetRelativeRotation(), TargetRot, DeltaSeconds, 24.0f));
+}
+
+float ATributeCharacter::PlayCombatMontage(UAnimMontage* Montage, float PlayRate)
+{
+	if (!Montage)
+	{
+		return 0.0f;
+	}
+	if (USkeletalMeshComponent* CharMesh = GetMesh())
+	{
+		if (UAnimInstance* AnimInst = CharMesh->GetAnimInstance())
+		{
+			return AnimInst->Montage_Play(Montage, PlayRate);
+		}
+	}
+	return 0.0f;
+}
+
+void ATributeCharacter::PlayWeaponAttackMontage(ECornucopiaWeaponArchetype Archetype, bool bHeavy)
+{
+	if (const FTributeWeaponMontages* Set = WeaponMontages.Find(Archetype))
+	{
+		PlayCombatMontage(bHeavy ? Set->HeavyAttackMontage : Set->LightAttackMontage);
+	}
+}
+
+void ATributeCharacter::PlayWeaponDrawMontage(ECornucopiaWeaponArchetype Archetype, bool bRelease)
+{
+	if (const FTributeWeaponMontages* Set = WeaponMontages.Find(Archetype))
+	{
+		PlayCombatMontage(bRelease ? Set->ReleaseMontage : Set->DrawHoldMontage);
+	}
+}
+
+void ATributeCharacter::PlayWeaponThrowMontage(ECornucopiaWeaponArchetype Archetype)
+{
+	if (const FTributeWeaponMontages* Set = WeaponMontages.Find(Archetype))
+	{
+		PlayCombatMontage(Set->ThrowMontage);
+	}
+}
+
+void ATributeCharacter::PlayBlockMontage()
+{
+	PlayCombatMontage(BlockMontage);
+}
+
+void ATributeCharacter::PlayHitReactMontage()
+{
+	PlayCombatMontage(HitReactMontage);
+}
+
+void ATributeCharacter::PlayParryStaggerMontage()
+{
+	PlayCombatMontage(ParryStaggerMontage);
+}
+
+void ATributeCharacter::PlayDodgeMontage()
+{
+	PlayCombatMontage(DodgeMontage);
+}
+
+bool ATributeCharacter::ConsumePendingHeavyAttackFlag()
+{
+	const bool bVal = bPendingHeavyAttack;
+	bPendingHeavyAttack = false;
+	return bVal;
+}
+
+bool ATributeCharacter::ConsumePendingTapParryOnlyFlag()
+{
+	const bool bVal = bPendingTapParryOnly;
+	bPendingTapParryOnly = false;
+	return bVal;
+}
+
+int32 ATributeCharacter::AdvanceMeleeComboIndex()
+{
+	return MeleeComboIndex++;
+}
+
+void ATributeCharacter::SetActiveMeleeAbility(UGA_MeleeAttack* InAbility)
+{
+	ActiveMeleeAbility = InAbility;
+}
+
+void ATributeCharacter::SetActiveBlockParryAbility(UGA_BlockParry* InAbility)
+{
+	ActiveBlockParryAbility = InAbility;
+}
+
+void ATributeCharacter::SetActiveBowAbility(UGA_RangedBow* InAbility)
+{
+	ActiveBowAbility = InAbility;
+}
+
+void ATributeCharacter::SetActiveDodgeAbility(UGA_Dodge* InAbility)
+{
+	ActiveDodgeAbility = InAbility;
+}
+
+void ATributeCharacter::SetLastCombatEventSummary(const FString& InSummary)
+{
+	LastCombatEventSummary = InSummary;
+}
+
+float ATributeCharacter::GetBowDrawAlpha() const
+{
+	return ActiveBowAbility.IsValid() ? ActiveBowAbility->GetCurrentDrawAlpha() : 0.0f;
+}
+
+bool ATributeCharacter::IsBlocking() const
+{
+	return AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_Blocking);
+}
+
+bool ATributeCharacter::IsParryWindowActive() const
+{
+	return AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_ParryWindow);
+}
+
+bool ATributeCharacter::IsAttacking() const
+{
+	return AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_Attacking);
+}
+
+bool ATributeCharacter::IsBowDrawing() const
+{
+	return AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_BowDrawing);
+}
+
+bool ATributeCharacter::IsDodging() const
+{
+	return AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_Dodging);
+}
+
+bool ATributeCharacter::IsPoiseBroken() const
+{
+	return AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_PoiseBroken);
+}
+
+bool ATributeCharacter::IsParryStaggered() const
+{
+	return AbilitySystemComponent &&
+	       AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_ParryStaggered);
+}
+
+FString ATributeCharacter::FormatCombatSummary() const
+{
+	const FString WpnLabel = EquippedWeaponId.IsNone() ? TEXT("Unarmed") : EquippedWeaponId.ToString();
+	const FName ReqAmmo = GetRequiredAmmoIdForArchetype(EquippedWeaponArchetype);
+	const FString AmmoLabel = ReqAmmo.IsNone() ? TEXT("") : FString::Printf(TEXT(" | Ammo=%d"), GetAmmoCount(ReqAmmo));
+	const FString DrawLabel =
+	    IsBowDrawing() ? FString::Printf(TEXT(" | Draw=%.0f%%"), GetBowDrawAlpha() * 100.0f) : TEXT("");
+	const FString StateLabel =
+	    IsParryWindowActive()
+	        ? TEXT(" | PARRY_WINDOW(180ms)")
+	        : (IsBlocking() ? TEXT(" | BLOCKING")
+	                        : (IsDodging() ? TEXT(" | DODGE_IFRAMES")
+	                                       : (IsParryStaggered() ? TEXT(" | PARRY_STAGGERED") : TEXT(""))));
+	const FString LastEvt =
+	    LastCombatEventSummary.IsEmpty() ? TEXT("") : FString::Printf(TEXT(" | Last: %s"), *LastCombatEventSummary);
+
+	return FString::Printf(TEXT("Wpn=%s (%s)%s%s%s%s"), *WpnLabel, WeaponArchetypeToString(EquippedWeaponArchetype),
+	                       *AmmoLabel, *DrawLabel, *StateLabel, *LastEvt);
 }

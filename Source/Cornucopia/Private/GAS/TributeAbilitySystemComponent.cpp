@@ -1,5 +1,6 @@
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
+#include "Character/TributeCharacter.h"
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
@@ -8,6 +9,11 @@
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "GAS/Abilities/GA_BlockParry.h"
+#include "GAS/Abilities/GA_Dodge.h"
+#include "GAS/Abilities/GA_MeleeAttack.h"
+#include "GAS/Abilities/GA_RangedBow.h"
+#include "GAS/Abilities/GA_ThrowWeapon.h"
 #include "GAS/Effects/ExecCalc_CombatDamage.h"
 #include "GAS/Effects/MMC_VitalsDecay.h"
 #include "GAS/TributeAttributeSet.h"
@@ -83,10 +89,34 @@ void UTributeAbilitySystemComponent::EndPlay(const EEndPlayReason::Type EndPlayR
 	{
 		World->GetTimerManager().ClearTimer(ExhaustedTimerHandle);
 		World->GetTimerManager().ClearTimer(PoiseBrokenTimerHandle);
+		World->GetTimerManager().ClearTimer(ParryStaggerTimerHandle);
+		World->GetTimerManager().ClearTimer(InCombatTimerHandle);
 	}
 	StopVitalsDecayEffect();
 	ClearActiveTokenEffect();
 	Super::EndPlay(EndPlayReason);
+}
+
+void UTributeAbilitySystemComponent::GrantDefaultCombatAbilities()
+{
+	if (bDefaultCombatAbilitiesGranted)
+	{
+		return;
+	}
+	bDefaultCombatAbilitiesGranted = true;
+
+	const TSubclassOf<UGameplayAbility> CombatAbilities[] = {
+	    UGA_MeleeAttack::StaticClass(), UGA_BlockParry::StaticClass(), UGA_RangedBow::StaticClass(),
+	    UGA_ThrowWeapon::StaticClass(), UGA_Dodge::StaticClass(),
+	};
+
+	for (const TSubclassOf<UGameplayAbility>& AbilityClass : CombatAbilities)
+	{
+		if (AbilityClass)
+		{
+			GiveAbility(FGameplayAbilitySpec(AbilityClass, /*Level=*/1, INDEX_NONE, GetOwner()));
+		}
+	}
 }
 
 void UTributeAbilitySystemComponent::EnsureEffectTemplatesCreated()
@@ -170,16 +200,44 @@ bool UTributeAbilitySystemComponent::ApplyDamageViaGAS(float BaseDamage, FGamepl
                                                        AActor* InstigatorActor, AActor* CauserActor, float PoiseDamage,
                                                        float BleedApply, float ToxicityApply, FName HitBoneName)
 {
+	const FCombatDamageResult Res = ApplyCombatDamageViaGAS(BaseDamage, DamageTag, InstigatorActor, CauserActor,
+	                                                        PoiseDamage, BleedApply, ToxicityApply, HitBoneName);
+	return Res.bApplied;
+}
+
+FCombatDamageResult UTributeAbilitySystemComponent::ApplyCombatDamageViaGAS(float BaseDamage, FGameplayTag DamageTag,
+                                                                            AActor* InstigatorActor,
+                                                                            AActor* CauserActor, float PoiseDamage,
+                                                                            float BleedApply, float ToxicityApply,
+                                                                            FName HitBoneName)
+{
+	FCombatDamageResult Result;
+	Result.HitBoneName = HitBoneName;
+	Result.BoneMultiplier = UExecCalc_CombatDamage::GetBoneZoneMultiplier(HitBoneName);
+
 	if (HasMatchingGameplayTag(CornucopiaTags::State_Dead))
 	{
-		return false;
+		return Result;
 	}
 
 	EnsureEffectTemplatesCreated();
 	if (!CombatDamageEffectTemplate)
 	{
-		return false;
+		return Result;
 	}
+
+	const bool bIsMeleeLight = (DamageTag == CornucopiaTags::Damage_Melee_Light);
+	const bool bIsMeleeHeavy = (DamageTag == CornucopiaTags::Damage_Melee_Heavy);
+	const bool bIsMelee = bIsMeleeLight || bIsMeleeHeavy;
+	const bool bIsBallistic =
+	    (DamageTag == CornucopiaTags::Damage_Ballistic_Arrow) || (DamageTag == CornucopiaTags::Damage_Ballistic_Thrown);
+
+	const UTributeAttributeSet* Attrs = GetTributeAttributes();
+	const float HealthBefore = Attrs ? Attrs->GetHealth() : 0.0f;
+	const bool bWasPoiseBrokenBefore = HasMatchingGameplayTag(CornucopiaTags::State_PoiseBroken);
+	const bool bWasDodging = HasMatchingGameplayTag(CornucopiaTags::State_Dodging);
+	const bool bWasParryWindow = HasMatchingGameplayTag(CornucopiaTags::State_ParryWindow);
+	const bool bWasBlocking = HasMatchingGameplayTag(CornucopiaTags::State_Blocking);
 
 	FGameplayEffectContextHandle ContextHandle = MakeEffectContext();
 	ContextHandle.AddInstigator(InstigatorActor ? InstigatorActor : GetOwner(),
@@ -191,15 +249,61 @@ bool UTributeAbilitySystemComponent::ApplyDamageViaGAS(float BaseDamage, FGamepl
 		Spec.AddDynamicAssetTag(DamageTag);
 	}
 
-	const float BoneMult = UExecCalc_CombatDamage::GetBoneZoneMultiplier(HitBoneName);
 	Spec.SetSetByCallerMagnitude(CornucopiaTags::Data_Damage_Base, BaseDamage);
 	Spec.SetSetByCallerMagnitude(CornucopiaTags::Data_Damage_Poise, PoiseDamage);
 	Spec.SetSetByCallerMagnitude(CornucopiaTags::Data_Damage_Bleed, BleedApply);
 	Spec.SetSetByCallerMagnitude(CornucopiaTags::Data_Damage_Toxicity, ToxicityApply);
-	Spec.SetSetByCallerMagnitude(CornucopiaTags::Data_Damage_BoneMultiplier, BoneMult);
+	Spec.SetSetByCallerMagnitude(CornucopiaTags::Data_Damage_BoneMultiplier, Result.BoneMultiplier);
 
 	ApplyGameplayEffectSpecToSelf(Spec);
-	return true;
+	Result.bApplied = true;
+
+	const float HealthAfter = Attrs ? Attrs->GetHealth() : 0.0f;
+	Result.FinalHealthDamage = FMath::Max(0.0f, HealthBefore - HealthAfter);
+	Result.bWasLethal = HasMatchingGameplayTag(CornucopiaTags::State_Dead);
+	Result.bCausedPoiseBreak = !bWasPoiseBrokenBefore && HasMatchingGameplayTag(CornucopiaTags::State_PoiseBroken);
+
+	if ((bIsMelee || bIsBallistic) && bWasDodging)
+	{
+		Result.bWasDodged = true;
+	}
+	else if (bIsMelee && bWasParryWindow)
+	{
+		Result.bWasParried = true;
+		HandleSuccessfulParryAgainst(InstigatorActor);
+	}
+	else if (bIsMeleeHeavy && bWasBlocking)
+	{
+		Result.bBrokeBlock = true;
+		BreakActiveBlock();
+	}
+	else if (bIsMeleeLight && bWasBlocking)
+	{
+		Result.bWasBlocked = true;
+	}
+
+	if (bIsMelee || bIsBallistic)
+	{
+		NotifyCombatEngagement();
+		if (ATributeCharacter* AttackerChar = Cast<ATributeCharacter>(InstigatorActor))
+		{
+			if (UTributeAbilitySystemComponent* AttackerASC = AttackerChar->GetTributeAbilitySystemComponent())
+			{
+				AttackerASC->NotifyCombatEngagement();
+			}
+		}
+
+		if (!Result.bWasDodged && !Result.bWasParried && !Result.bWasBlocked && !Result.bWasLethal &&
+		    Result.FinalHealthDamage > 0.0f)
+		{
+			if (ATributeCharacter* VictimChar = Cast<ATributeCharacter>(GetAvatarActor()))
+			{
+				VictimChar->PlayHitReactMontage();
+			}
+		}
+	}
+
+	return Result;
 }
 
 bool UTributeAbilitySystemComponent::ConsumeStamina(float Amount)
@@ -509,6 +613,142 @@ void UTributeAbilitySystemComponent::ClearPoiseBrokenState()
 	if (HasMatchingGameplayTag(CornucopiaTags::State_PoiseBroken))
 	{
 		RemoveLooseGameplayTag(CornucopiaTags::State_PoiseBroken);
+	}
+}
+
+void UTributeAbilitySystemComponent::TriggerParryStaggerState(float DurationSeconds)
+{
+	const float ClampedDuration = FMath::Max(0.1f, DurationSeconds);
+
+	// §2.1 Successful parry: -100% attacker Poise + 1.2 s stagger + cancel active offense
+	if (UTributeAttributeSet* MutableAttrs = const_cast<UTributeAttributeSet*>(GetTributeAttributes()))
+	{
+		MutableAttrs->SetPoise(0.0f);
+	}
+	NotifyPoiseHit();
+	TriggerPoiseBrokenState();
+
+	FGameplayTagContainer CancelTags;
+	CancelTags.AddTag(CornucopiaTags::Ability_Combat_MeleeLight);
+	CancelTags.AddTag(CornucopiaTags::Ability_Combat_MeleeHeavy);
+	CancelTags.AddTag(CornucopiaTags::Ability_Combat_RangedBow);
+	CancelTags.AddTag(CornucopiaTags::Ability_Combat_ThrowWeapon);
+	CancelAbilities(&CancelTags);
+
+	if (!HasMatchingGameplayTag(CornucopiaTags::State_ParryStaggered))
+	{
+		AddLooseGameplayTag(CornucopiaTags::State_ParryStaggered);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(ParryStaggerTimerHandle);
+		World->GetTimerManager().SetTimer(ParryStaggerTimerHandle, this,
+		                                  &UTributeAbilitySystemComponent::ClearParryStaggerState, ClampedDuration,
+		                                  false);
+	}
+
+	if (ATributeCharacter* StaggeredChar = Cast<ATributeCharacter>(GetAvatarActor()))
+	{
+		StaggeredChar->PlayParryStaggerMontage();
+		StaggeredChar->SetLastCombatEventSummary(
+		    FString::Printf(TEXT("PARRY STAGGERED (%.2f s, Poise -> 0)"), ClampedDuration));
+	}
+}
+
+void UTributeAbilitySystemComponent::ClearParryStaggerState()
+{
+	if (HasMatchingGameplayTag(CornucopiaTags::State_ParryStaggered))
+	{
+		RemoveLooseGameplayTag(CornucopiaTags::State_ParryStaggered);
+	}
+}
+
+void UTributeAbilitySystemComponent::HandleSuccessfulParryAgainst(AActor* ParriedAttacker)
+{
+	// 1. Defender stamina restore (+22 Stamina & clear Exhausted)
+	if (HasMatchingGameplayTag(CornucopiaTags::State_Exhausted))
+	{
+		ClearExhaustedState();
+	}
+	ApplyInstantVitalDelta(0.0f, ParryStaminaRestoreAmount, 0.0f, 0.0f, 0.0f, 0.0f);
+
+	ATributeCharacter* DefenderChar = Cast<ATributeCharacter>(GetAvatarActor());
+	ATributeCharacter* AttackerChar = Cast<ATributeCharacter>(ParriedAttacker);
+
+	// 2. Attacker poise break (-100% Poise) + 1.2 s stagger
+	if (AttackerChar)
+	{
+		if (UTributeAbilitySystemComponent* AttackerASC = AttackerChar->GetTributeAbilitySystemComponent())
+		{
+			AttackerASC->TriggerParryStaggerState(ParryStaggerDurationSeconds);
+		}
+		AttackerChar->TriggerCombatHitStop(UGA_MeleeAttack::ParryHitStopSeconds);
+	}
+
+	// 3. §2.1 65 ms Parry hit-stop (0.08 local time dilation) on defender too
+	if (DefenderChar)
+	{
+		DefenderChar->TriggerCombatHitStop(UGA_MeleeAttack::ParryHitStopSeconds);
+		const FString Msg =
+		    FString::Printf(TEXT("PARRIED %s! (0 dmg, +%.0f STA, %.1f s stagger, 65 ms hit-stop)"),
+		                    *GetNameSafe(ParriedAttacker), ParryStaminaRestoreAmount, ParryStaggerDurationSeconds);
+		DefenderChar->SetLastCombatEventSummary(Msg);
+	}
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("PARRY SUCCESS | Defender=%s | Attacker=%s | +%.0f STA | Attacker Poise->0 & %.1f s Stagger"),
+	       *GetNameSafe(GetAvatarActor()), *GetNameSafe(ParriedAttacker), ParryStaminaRestoreAmount,
+	       ParryStaggerDurationSeconds);
+}
+
+void UTributeAbilitySystemComponent::BreakActiveBlock()
+{
+	FGameplayTagContainer BlockTags;
+	BlockTags.AddTag(CornucopiaTags::Ability_Combat_BlockParry);
+	CancelAbilities(&BlockTags);
+
+	if (HasMatchingGameplayTag(CornucopiaTags::State_Blocking))
+	{
+		RemoveLooseGameplayTag(CornucopiaTags::State_Blocking);
+	}
+	if (HasMatchingGameplayTag(CornucopiaTags::State_ParryWindow))
+	{
+		RemoveLooseGameplayTag(CornucopiaTags::State_ParryWindow);
+	}
+
+	if (ATributeCharacter* VictimChar = Cast<ATributeCharacter>(GetAvatarActor()))
+	{
+		VictimChar->SetLastCombatEventSummary(TEXT("GUARD BROKEN by Heavy Attack!"));
+	}
+}
+
+void UTributeAbilitySystemComponent::NotifyCombatEngagement()
+{
+	if (HasMatchingGameplayTag(CornucopiaTags::State_Dead))
+	{
+		return;
+	}
+
+	if (!HasMatchingGameplayTag(CornucopiaTags::State_InCombat))
+	{
+		AddLooseGameplayTag(CornucopiaTags::State_InCombat);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(InCombatTimerHandle);
+		World->GetTimerManager().SetTimer(InCombatTimerHandle, this,
+		                                  &UTributeAbilitySystemComponent::ClearInCombatState, InCombatDurationSeconds,
+		                                  false);
+	}
+}
+
+void UTributeAbilitySystemComponent::ClearInCombatState()
+{
+	if (HasMatchingGameplayTag(CornucopiaTags::State_InCombat))
+	{
+		RemoveLooseGameplayTag(CornucopiaTags::State_InCombat);
 	}
 }
 

@@ -129,6 +129,15 @@ void UTributeAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	bIsMantling = Tribute->IsMantling();
 	bIsPodiumLocked = Tribute->IsPodiumLocked();
 	bIsDead = Tribute->IsDead();
+	EquippedWeaponArchetype = Tribute->GetEquippedWeaponArchetype();
+	bIsBlocking = Tribute->IsBlocking();
+	bIsParryWindowActive = Tribute->IsParryWindowActive();
+	bIsAttacking = Tribute->IsAttacking();
+	bIsBowDrawing = Tribute->IsBowDrawing();
+	BowDrawAlpha = Tribute->GetBowDrawAlpha();
+	bIsDodging = Tribute->IsDodging();
+	bIsPoiseBroken = Tribute->IsPoiseBroken();
+	bIsParryStaggered = Tribute->IsParryStaggered();
 	CurrentGait = Tribute->GetCurrentGait();
 	CurrentCameraMode = Tribute->GetCameraMode();
 	bHasPoseSearchDatabase = (ActivePoseSearchDatabase != nullptr);

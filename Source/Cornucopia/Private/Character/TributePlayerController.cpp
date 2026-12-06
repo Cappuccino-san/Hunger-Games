@@ -1,6 +1,8 @@
 #include "Character/TributePlayerController.h"
+#include "Arena/ArenaGeneratorSubsystem.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Character/TributeCharacter.h"
+#include "Components/CapsuleComponent.h"
 #include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
@@ -8,6 +10,7 @@
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "GAS/TributeAbilitySystemComponent.h"
@@ -178,6 +181,48 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 	MakeAction(AimAction, TEXT("IA_Aim_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(CameraStanceAction, TEXT("IA_CameraStance_Runtime"), EInputActionValueType::Boolean);
 
+	// [M2.03] Combat Enhanced Input Actions
+	MakeAction(PrimaryAttackAction, TEXT("IA_PrimaryAttack_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(HeavyAttackAction, TEXT("IA_HeavyAttack_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(ParryAction, TEXT("IA_Parry_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(ThrowWeaponAction, TEXT("IA_ThrowWeapon_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(DodgeAction, TEXT("IA_Dodge_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipInteractAction, TEXT("IA_EquipInteract_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(WeaponCycleAction, TEXT("IA_WeaponCycle_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipSlot1Action, TEXT("IA_EquipSlot1_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipSlot2Action, TEXT("IA_EquipSlot2_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipSlot3Action, TEXT("IA_EquipSlot3_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipSlot4Action, TEXT("IA_EquipSlot4_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipSlot5Action, TEXT("IA_EquipSlot5_Runtime"), EInputActionValueType::Boolean);
+
+	if (!CombatMappingContext)
+	{
+		CombatMappingContext = TryLoadInputAssetIfPresent<UInputMappingContext>(
+		    TEXT("/Game/Cornucopia/Input/IMC_TributeCombat.IMC_TributeCombat"));
+	}
+	if (!CombatMappingContext)
+	{
+		CombatMappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_TributeCombat_Runtime"));
+		CombatMappingContext->MapKey(PrimaryAttackAction, EKeys::LeftMouseButton);
+		CombatMappingContext->MapKey(PrimaryAttackAction, EKeys::Gamepad_RightTrigger);
+		CombatMappingContext->MapKey(HeavyAttackAction, EKeys::MiddleMouseButton);
+		CombatMappingContext->MapKey(HeavyAttackAction, EKeys::R);
+		CombatMappingContext->MapKey(HeavyAttackAction, EKeys::Gamepad_RightShoulder);
+		CombatMappingContext->MapKey(ParryAction, EKeys::Q);
+		CombatMappingContext->MapKey(ParryAction, EKeys::Gamepad_LeftShoulder);
+		CombatMappingContext->MapKey(ThrowWeaponAction, EKeys::G);
+		CombatMappingContext->MapKey(DodgeAction, EKeys::X);
+		CombatMappingContext->MapKey(DodgeAction, EKeys::ThumbMouseButton);
+		CombatMappingContext->MapKey(EquipInteractAction, EKeys::E);
+		CombatMappingContext->MapKey(EquipInteractAction, EKeys::Gamepad_FaceButton_Left);
+		CombatMappingContext->MapKey(WeaponCycleAction, EKeys::Tab);
+		CombatMappingContext->MapKey(EquipSlot1Action, EKeys::One);
+		CombatMappingContext->MapKey(EquipSlot2Action, EKeys::Two);
+		CombatMappingContext->MapKey(EquipSlot3Action, EKeys::Three);
+		CombatMappingContext->MapKey(EquipSlot4Action, EKeys::Four);
+		CombatMappingContext->MapKey(EquipSlot5Action, EKeys::Five);
+	}
+
 	if (!DefaultMappingContext)
 	{
 		DefaultMappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_TributeDefault_Runtime"));
@@ -230,19 +275,18 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 
 void ATributePlayerController::RegisterMappingContext()
 {
-	if (!DefaultMappingContext)
-	{
-		return;
-	}
-
 	if (const ULocalPlayer* LocalPlayer = GetLocalPlayer())
 	{
 		if (UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
 		        ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LocalPlayer))
 		{
-			if (!InputSubsystem->HasMappingContext(DefaultMappingContext))
+			if (DefaultMappingContext && !InputSubsystem->HasMappingContext(DefaultMappingContext))
 			{
 				InputSubsystem->AddMappingContext(DefaultMappingContext, /*Priority=*/0);
+			}
+			if (CombatMappingContext && !InputSubsystem->HasMappingContext(CombatMappingContext))
+			{
+				InputSubsystem->AddMappingContext(CombatMappingContext, /*Priority=*/1);
 			}
 		}
 	}
@@ -307,6 +351,68 @@ void ATributePlayerController::SetupInputComponent()
 			EnhancedInput->BindAction(CameraStanceAction, ETriggerEvent::Started, this,
 			                          &ATributePlayerController::OnCameraStanceTriggered);
 		}
+		if (PrimaryAttackAction)
+		{
+			EnhancedInput->BindAction(PrimaryAttackAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnPrimaryAttackStarted);
+			EnhancedInput->BindAction(PrimaryAttackAction, ETriggerEvent::Completed, this,
+			                          &ATributePlayerController::OnPrimaryAttackCompleted);
+		}
+		if (HeavyAttackAction)
+		{
+			EnhancedInput->BindAction(HeavyAttackAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnHeavyAttackStarted);
+		}
+		if (ParryAction)
+		{
+			EnhancedInput->BindAction(ParryAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnParryStarted);
+		}
+		if (ThrowWeaponAction)
+		{
+			EnhancedInput->BindAction(ThrowWeaponAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnThrowWeaponStarted);
+		}
+		if (DodgeAction)
+		{
+			EnhancedInput->BindAction(DodgeAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnDodgeStarted);
+		}
+		if (EquipInteractAction)
+		{
+			EnhancedInput->BindAction(EquipInteractAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipInteractStarted);
+		}
+		if (WeaponCycleAction)
+		{
+			EnhancedInput->BindAction(WeaponCycleAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnWeaponCycleStarted);
+		}
+		if (EquipSlot1Action)
+		{
+			EnhancedInput->BindAction(EquipSlot1Action, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipSlot1Started);
+		}
+		if (EquipSlot2Action)
+		{
+			EnhancedInput->BindAction(EquipSlot2Action, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipSlot2Started);
+		}
+		if (EquipSlot3Action)
+		{
+			EnhancedInput->BindAction(EquipSlot3Action, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipSlot3Started);
+		}
+		if (EquipSlot4Action)
+		{
+			EnhancedInput->BindAction(EquipSlot4Action, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipSlot4Started);
+		}
+		if (EquipSlot5Action)
+		{
+			EnhancedInput->BindAction(EquipSlot5Action, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipSlot5Started);
+		}
 	}
 }
 
@@ -365,6 +471,10 @@ void ATributePlayerController::Tick(float DeltaSeconds)
 				GEngine->AddOnScreenDebugMessage(4102, 0.0f, FColor::Yellow,
 				                                 FString::Printf(TEXT("[TOKEN] %s"), *TokenComp->FormatTokenSummary()));
 			}
+			GEngine->AddOnScreenDebugMessage(
+			    4103, 0.0f, FColor::Cyan,
+			    FString::Printf(TEXT("[COMBAT] %s | Keys: LMB/RMB/R(Heavy)/Q(Parry)/G(Throw)/X(Dodge)/E(Equip)/1-5"),
+			                    *Tribute->FormatCombatSummary()));
 		}
 	}
 #endif
@@ -463,6 +573,110 @@ void ATributePlayerController::OnCameraStanceTriggered(const FInputActionValue& 
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
 		Tribute->HandleCycleCameraStance();
+	}
+}
+
+void ATributePlayerController::OnPrimaryAttackStarted(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandlePrimaryAttackPressed();
+	}
+}
+
+void ATributePlayerController::OnPrimaryAttackCompleted(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandlePrimaryAttackReleased();
+	}
+}
+
+void ATributePlayerController::OnHeavyAttackStarted(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleHeavyAttackPressed();
+	}
+}
+
+void ATributePlayerController::OnParryStarted(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleParryPressed();
+	}
+}
+
+void ATributePlayerController::OnThrowWeaponStarted(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleThrowWeaponPressed();
+	}
+}
+
+void ATributePlayerController::OnDodgeStarted(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleDodgePressed();
+	}
+}
+
+void ATributePlayerController::OnEquipInteractStarted(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleEquipOrInteractPressed();
+	}
+}
+
+void ATributePlayerController::OnWeaponCycleStarted(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleCycleWeaponPressed(1);
+	}
+}
+
+void ATributePlayerController::OnEquipSlot1Started(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->EquipWeaponById(FName(TEXT("WPN_CombatKnife")), /*bGrantStarterAmmo=*/true);
+	}
+}
+
+void ATributePlayerController::OnEquipSlot2Started(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->EquipWeaponById(FName(TEXT("WPN_HuntingSpear")), /*bGrantStarterAmmo=*/true);
+	}
+}
+
+void ATributePlayerController::OnEquipSlot3Started(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->EquipWeaponById(FName(TEXT("WPN_Hatchet")), /*bGrantStarterAmmo=*/true);
+	}
+}
+
+void ATributePlayerController::OnEquipSlot4Started(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->EquipWeaponById(FName(TEXT("WPN_RecurveBow")), /*bGrantStarterAmmo=*/true);
+	}
+}
+
+void ATributePlayerController::OnEquipSlot5Started(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->EquipWeaponById(FName(TEXT("WPN_ImprovisedSling")), /*bGrantStarterAmmo=*/true);
 	}
 }
 
@@ -632,4 +846,190 @@ void ATributePlayerController::CornucopiaLogToken()
 		}
 #endif
 	}
+}
+
+ATributeCharacter* ATributePlayerController::FindNearestTrainingDummy() const
+{
+	const UWorld* World = GetWorld();
+	const ATributeCharacter* PlayerTribute = GetControlledTribute();
+	if (!World || !PlayerTribute)
+	{
+		return nullptr;
+	}
+
+	ATributeCharacter* BestDummy = nullptr;
+	double BestDistSq = TNumericLimits<double>::Max();
+	const FVector PlayerLoc = PlayerTribute->GetActorLocation();
+
+	for (TActorIterator<ATributeCharacter> It(World); It; ++It)
+	{
+		ATributeCharacter* Candidate = *It;
+		if (IsValid(Candidate) && Candidate != PlayerTribute && Candidate->IsTrainingDummy() && !Candidate->IsDead())
+		{
+			const double DistSq = FVector::DistSquared(PlayerLoc, Candidate->GetActorLocation());
+			if (DistSq < BestDistSq)
+			{
+				BestDistSq = DistSq;
+				BestDummy = Candidate;
+			}
+		}
+	}
+
+	return BestDummy;
+}
+
+void ATributePlayerController::CornucopiaEquipWeapon(const FString& ItemID)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		const bool bOk = Tribute->EquipWeaponById(FName(*ItemID), /*bGrantStarterAmmo=*/true);
+		const FString Summary = Tribute->FormatCombatSummary();
+		UE_LOG(LogCornucopia, Log, TEXT("CornucopiaEquipWeapon(%s) [%s] -> %s"), *ItemID,
+		       bOk ? TEXT("OK") : TEXT("INVALID_ITEM"), *Summary);
+#if !UE_BUILD_SHIPPING
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(4109, 6.0f, bOk ? FColor::Green : FColor::Red,
+			                                 FString::Printf(TEXT("CornucopiaEquipWeapon(%s): %s"), *ItemID, *Summary));
+		}
+#endif
+	}
+}
+
+void ATributePlayerController::CornucopiaSpawnDummy(float DistanceCm, const FString& WeaponID)
+{
+	UWorld* World = GetWorld();
+	ATributeCharacter* PlayerTribute = GetControlledTribute();
+	if (!World || !PlayerTribute)
+	{
+		return;
+	}
+
+	const float ClampedDist = FMath::Clamp(DistanceCm, 140.0f, 3500.0f);
+	const FVector Forward2D = PlayerTribute->GetActorForwardVector().GetSafeNormal2D();
+	const FVector RawXY = PlayerTribute->GetActorLocation() + Forward2D * ClampedDist;
+
+	float GroundZ =
+	    static_cast<float>(PlayerTribute->GetActorLocation().Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
+	FHitResult GroundHit;
+	FCollisionQueryParams GroundParams(SCENE_QUERY_STAT(CornucopiaDummySpawn), false, PlayerTribute);
+	if (World->LineTraceSingleByChannel(GroundHit, FVector(RawXY.X, RawXY.Y, RawXY.Z + 1200.0f),
+	                                    FVector(RawXY.X, RawXY.Y, RawXY.Z - 2000.0f), ECC_WorldStatic, GroundParams))
+	{
+		GroundZ = static_cast<float>(GroundHit.ImpactPoint.Z);
+	}
+	else if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		GroundZ = ArenaGen->SampleHeightAtWorldXY(static_cast<float>(RawXY.X), static_cast<float>(RawXY.Y));
+	}
+
+	const FVector SpawnLoc(RawXY.X, RawXY.Y, GroundZ + ATributeCharacter::DefaultCapsuleHalfHeightCm + 2.0f);
+	const FRotator FacingPlayer = (PlayerTribute->GetActorLocation() - SpawnLoc).GetSafeNormal2D().Rotation();
+	const FTransform SpawnXform(FacingPlayer, SpawnLoc);
+
+	UClass* SpawnClass = PlayerTribute->GetClass();
+	ATributeCharacter* Dummy = World->SpawnActorDeferred<ATributeCharacter>(
+	    SpawnClass, SpawnXform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+	if (!Dummy)
+	{
+		return;
+	}
+
+	Dummy->SetIsTrainingDummy(true);
+	Dummy->FinishSpawning(SpawnXform);
+	Dummy->ReleaseFromPodium();
+	if (!WeaponID.IsEmpty())
+	{
+		Dummy->EquipWeaponById(FName(*WeaponID), /*bGrantStarterAmmo=*/true);
+	}
+
+	const int32 AssignedDummyId = NextDummyTributeId++;
+	const FString Msg = FString::Printf(
+	    TEXT("Spawned Training Dummy #%d at %.0f cm (%s) | HP=100 Poise=100 | Console: CornucopiaDummyAttack 0|1, "
+	         "CornucopiaDummyParry"),
+	    AssignedDummyId, ClampedDist, *Dummy->GetEquippedWeaponId().ToString());
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaSpawnDummy: %s"), *Msg);
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(4110, 7.0f, FColor::Green, Msg);
+	}
+#endif
+}
+
+void ATributePlayerController::CornucopiaDummyAttack(int32 bHeavy)
+{
+	ATributeCharacter* PlayerTribute = GetControlledTribute();
+	ATributeCharacter* Dummy = FindNearestTrainingDummy();
+	if (!PlayerTribute || !Dummy)
+	{
+		UE_LOG(LogCornucopia, Warning,
+		       TEXT("CornucopiaDummyAttack: no alive training dummy found (run CornucopiaSpawnDummy)."));
+		return;
+	}
+
+	const FRotator LookAtPlayer =
+	    (PlayerTribute->GetActorLocation() - Dummy->GetActorLocation()).GetSafeNormal2D().Rotation();
+	Dummy->SetActorRotation(LookAtPlayer);
+	const bool bStarted = Dummy->RequestMeleeAttack(bHeavy != 0);
+	const FString Msg = FString::Printf(
+	    TEXT("Dummy %s executing %s melee attack (%s) — press Q or RMB to test 180 ms Parry!"), *Dummy->GetName(),
+	    (bHeavy != 0) ? TEXT("HEAVY") : TEXT("LIGHT"), bStarted ? TEXT("STARTED") : TEXT("BLOCKED"));
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaDummyAttack: %s"), *Msg);
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(4111, 4.0f, FColor::Orange, Msg);
+	}
+#endif
+}
+
+void ATributePlayerController::CornucopiaDummyParry()
+{
+	ATributeCharacter* Dummy = FindNearestTrainingDummy();
+	if (!Dummy)
+	{
+		UE_LOG(LogCornucopia, Warning,
+		       TEXT("CornucopiaDummyParry: no alive training dummy found (run CornucopiaSpawnDummy)."));
+		return;
+	}
+
+	const bool bStarted = Dummy->RequestBlockParry(/*bTapParryOnly=*/true);
+	const FString Msg = FString::Printf(TEXT("Dummy %s opened 180 ms State.ParryWindow (%s)"), *Dummy->GetName(),
+	                                    bStarted ? TEXT("ACTIVE") : TEXT("COOLDOWN/BLOCKED"));
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaDummyParry: %s"), *Msg);
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(4112, 4.0f, FColor::Yellow, Msg);
+	}
+#endif
+}
+
+void ATributePlayerController::CornucopiaLogCombat()
+{
+	const ATributeCharacter* Tribute = GetControlledTribute();
+	if (!Tribute)
+	{
+		return;
+	}
+
+	FString DummyInfo = TEXT("NearestDummy=None");
+	if (const ATributeCharacter* Dummy = FindNearestTrainingDummy())
+	{
+		const UTributeAbilitySystemComponent* DummyASC = Dummy->GetTributeAbilitySystemComponent();
+		DummyInfo =
+		    FString::Printf(TEXT("NearestDummy=%s (%.0f cm) | %s | %s"), *Dummy->GetName(),
+		                    FVector::Dist(Tribute->GetActorLocation(), Dummy->GetActorLocation()),
+		                    *Dummy->FormatCombatSummary(), DummyASC ? *DummyASC->FormatVitalsSummary() : TEXT("NoASC"));
+	}
+
+	const FString FullMsg = FString::Printf(TEXT("Player: %s || %s"), *Tribute->FormatCombatSummary(), *DummyInfo);
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaLogCombat: %s"), *FullMsg);
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(4113, 8.0f, FColor::Cyan, FullMsg);
+	}
+#endif
 }
