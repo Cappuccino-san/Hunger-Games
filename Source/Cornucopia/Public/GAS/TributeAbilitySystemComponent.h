@@ -205,6 +205,7 @@ public:
 	float GetClothingThermalModC() const { return ClothingThermalModC; }
 	float GetFireProximityThermalModC() const { return FireProximityThermalModC; }
 	float GetLastDamageWorldTime() const { return LastDamageWorldTime; }
+	float GetLastInterruptingDamageWorldTime() const { return LastInterruptingDamageWorldTime; }
 
 	// --- PIE Debug Helpers ---
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Debug")
@@ -244,6 +245,7 @@ private:
 	double LastStaminaSpendWorldTime = -100.0;
 	double LastPoiseHitWorldTime = -100.0;
 	double LastDamageWorldTime = -100.0;
+	double LastInterruptingDamageWorldTime = -100.0;
 
 	float ClothingThermalModC = 0.0f;
 	float FireProximityThermalModC = 0.0f;

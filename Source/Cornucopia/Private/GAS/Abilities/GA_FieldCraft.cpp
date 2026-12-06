@@ -116,8 +116,8 @@ void UGA_FieldCraft::TickFieldCraft(float DeltaSeconds)
 		return;
 	}
 
-	// Cancel cleanly if tribute sprints, dodges, attacks, blocks, draws bow, or takes damage
-	const bool bTookDamage = (ASC->GetLastDamageWorldTime() > static_cast<float>(StartWorldTime) + 0.01f);
+	// Cancel cleanly if tribute sprints, dodges, attacks, blocks, draws bow, or takes combat/hazard damage
+	const bool bTookDamage = (ASC->GetLastInterruptingDamageWorldTime() > static_cast<float>(StartWorldTime) + 0.01f);
 	if (bTookDamage)
 	{
 		CancelFieldCraft(TEXT("Took damage"));

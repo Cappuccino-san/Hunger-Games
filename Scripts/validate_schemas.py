@@ -249,6 +249,7 @@ def validate_telemetry(
                 "DroppedLootSlots",
                 "MaxLootGroundGapCm",
                 "PlacedPodiumCount",
+                "EquippedTokens",
                 "Eliminations",
             ):
                 if a.get(field) != b.get(field):

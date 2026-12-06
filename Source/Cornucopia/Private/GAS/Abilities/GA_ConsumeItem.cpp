@@ -121,8 +121,9 @@ void UGA_ConsumeItem::TickConsume(float DeltaSeconds)
 		return;
 	}
 
-	// Cancel cleanly on sprint, dodge, or taking damage
-	const bool bTookDamage = (ASC->GetLastDamageWorldTime() > static_cast<float>(StartWorldTime) + 0.01f);
+	// Cancel cleanly on sprint, dodge, or taking combat/hazard damage (passive bleed/toxicity DOTs do not block
+	// healing)
+	const bool bTookDamage = (ASC->GetLastInterruptingDamageWorldTime() > static_cast<float>(StartWorldTime) + 0.01f);
 	if (Tribute->IsSprinting() || Tribute->IsDodging() || bTookDamage)
 	{
 		Tribute->SetLastCombatEventSummary(FString::Printf(

@@ -551,11 +551,22 @@ void UTributeAbilitySystemComponent::NotifyPoiseHit()
 	}
 }
 
-void UTributeAbilitySystemComponent::NotifyDamageTaken(float /*DamageAmount*/, const FGameplayTag& /*DamageTag*/)
+void UTributeAbilitySystemComponent::NotifyDamageTaken(float /*DamageAmount*/, const FGameplayTag& DamageTag)
 {
 	if (const UWorld* World = GetWorld())
 	{
-		LastDamageWorldTime = World->GetTimeSeconds();
+		const double Now = World->GetTimeSeconds();
+		LastDamageWorldTime = Now;
+
+		// Passive survival DOTs (bleed, toxicity, dehydration, starvation) must not cancel bandaging/antidote/crafting.
+		const bool bIsPassiveSurvivalDot = (DamageTag == CornucopiaTags::Damage_Survival_Bleed) ||
+		                                   (DamageTag == CornucopiaTags::Damage_Survival_Dehydration) ||
+		                                   (DamageTag == CornucopiaTags::Damage_Survival_Starvation) ||
+		                                   (DamageTag == CornucopiaTags::Damage_Survival_Toxicity);
+		if (!bIsPassiveSurvivalDot)
+		{
+			LastInterruptingDamageWorldTime = Now;
+		}
 	}
 }
 
