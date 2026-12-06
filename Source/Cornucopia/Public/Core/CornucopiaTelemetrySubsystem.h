@@ -97,6 +97,7 @@ public:
 	float GetMaxLootGroundGapCm() const { return MaxLootGroundGapCm; }
 
 	void RecordElimination(const FEliminationTelemetryRecord& Record);
+	const TArray<FEliminationTelemetryRecord>& GetEliminations() const { return Eliminations; }
 	void RecordGamemakerTrigger(const FGamemakerTelemetryRecord& Record);
 	void RecordStuckAgentFlag(const FStuckAgentTelemetryRecord& Record);
 	void RecordUnnavigableSpawn(int32 TributeId, const FVector& AttemptedLocation);

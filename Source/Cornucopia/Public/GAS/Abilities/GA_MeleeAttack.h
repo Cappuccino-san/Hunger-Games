@@ -87,7 +87,7 @@ private:
 	FItemDataRow ActiveWeaponRow;
 	FName ActiveWeaponId = NAME_None;
 	ECornucopiaWeaponArchetype ActiveArchetype = ECornucopiaWeaponArchetype::Unarmed;
-	EMeleeSwingDirection ActiveSwingDirection = EMeleeSwingDirection::LeftToRight;
+	EMeleeSwingDirection ActiveSwingDirection = EMeleeSwingDirection::RightToLeft;
 	EMeleeAttackPhase CurrentAttackPhase = EMeleeAttackPhase::None;
 
 	bool bIsHeavySwing = false;

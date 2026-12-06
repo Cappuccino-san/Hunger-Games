@@ -88,7 +88,8 @@ EMeleeSwingDirection UGA_MeleeAttack::ChooseSwingDirection(const ATributeCharact
 
 	ATributeCharacter* MutableTribute = const_cast<ATributeCharacter*>(Tribute);
 	const int32 ComboIdx = MutableTribute ? MutableTribute->AdvanceMeleeComboIndex() : 0;
-	return (ComboIdx % 2 == 0) ? EMeleeSwingDirection::LeftToRight : EMeleeSwingDirection::RightToLeft;
+	// Natural right-handed forehand RightToLeft on first combo hit (ComboIdx == 0), alternating to LeftToRight.
+	return (ComboIdx % 2 == 0) ? EMeleeSwingDirection::RightToLeft : EMeleeSwingDirection::LeftToRight;
 }
 
 void UGA_MeleeAttack::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
@@ -170,6 +171,7 @@ void UGA_MeleeAttack::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	HitActorsThisSwing.Reset();
 
 	Tribute->SetActiveMeleeAbility(this);
+	Tribute->BeginMeleeAimAlignment(WindupDuration + ActiveDuration * 0.65f);
 	Tribute->PlayWeaponAttackMontage(ActiveArchetype, bIsHeavySwing);
 	ASC->NotifyCombatEngagement();
 
@@ -197,6 +199,7 @@ void UGA_MeleeAttack::EnterActiveSweepWindow()
 	CurrentAttackPhase = EMeleeAttackPhase::Active;
 	PhaseElapsedSeconds = 0.0f;
 	ActiveElapsedSeconds = 0.0f;
+	Tribute->FinalizeMeleeAimAlignment();
 	ComputeCurrentWeaponSegment(Tribute, 0.0f, PrevWeaponBase, PrevWeaponTip);
 	bHasPreviousSweepSample = true;
 

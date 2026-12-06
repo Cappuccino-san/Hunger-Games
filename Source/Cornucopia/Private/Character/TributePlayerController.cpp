@@ -1,4 +1,5 @@
 #include "Character/TributePlayerController.h"
+#include "AI/AISignificanceSubsystem.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Blueprint/UserWidget.h"
 #include "Camera/PlayerCameraManager.h"
@@ -1329,4 +1330,43 @@ void ATributePlayerController::CornucopiaToggleDebugHUD()
 	bShowLegacyDebugText = !bShowLegacyDebugText;
 	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaToggleDebugHUD -> LegacyDebugText=%s"),
 	       bShowLegacyDebugText ? TEXT("ON") : TEXT("OFF"));
+}
+
+void ATributePlayerController::CornucopiaLogAITiers()
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UAISignificanceSubsystem* AISig = World->GetSubsystem<UAISignificanceSubsystem>())
+		{
+			const FString Summary = AISig->FormatTierSummary();
+			UE_LOG(LogCornucopia, Log, TEXT("CornucopiaLogAITiers: %s"), *Summary);
+#if !UE_BUILD_SHIPPING
+			if (GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage(4120, 10.0f, FColor::Green,
+				                                 FString::Printf(TEXT("[AI TIERS] %s"), *Summary));
+			}
+#endif
+		}
+	}
+}
+
+void ATributePlayerController::CornucopiaSpawnBots(int32 Count)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UAISignificanceSubsystem* AISig = World->GetSubsystem<UAISignificanceSubsystem>())
+		{
+			const int32 Spawned = AISig->SpawnBotTributes(Count, /*bDistributeAcrossArena=*/true);
+			const FString Summary = AISig->FormatTierSummary();
+			UE_LOG(LogCornucopia, Log, TEXT("CornucopiaSpawnBots(%d) spawned=%d -> %s"), Count, Spawned, *Summary);
+#if !UE_BUILD_SHIPPING
+			if (GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage(4121, 10.0f, FColor::Cyan,
+				                                 FString::Printf(TEXT("[SPAWNED %d BOTS] %s"), Spawned, *Summary));
+			}
+#endif
+		}
+	}
 }

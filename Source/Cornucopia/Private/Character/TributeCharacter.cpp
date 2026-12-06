@@ -1,4 +1,5 @@
 #include "Character/TributeCharacter.h"
+#include "AI/AISignificanceSubsystem.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Arena/LootPickupActor.h"
@@ -344,8 +345,35 @@ void ATributeCharacter::BeginPlay()
 	RefreshMovementRotationPolicy();
 }
 
+void ATributeCharacter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+
+	if (IsValid(NewController) && !NewController->IsPlayerController() && !bIsTrainingDummy)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			if (UAISignificanceSubsystem* AISig = World->GetSubsystem<UAISignificanceSubsystem>())
+			{
+				AISig->RegisterAITribute(this);
+			}
+		}
+	}
+}
+
 void ATributeCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (bIsAISimulatedTribute)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			if (UAISignificanceSubsystem* AISig = World->GetSubsystem<UAISignificanceSubsystem>())
+			{
+				AISig->UnregisterAITribute(this);
+			}
+		}
+	}
+
 	ClearCombatHitStop();
 	DestroyEquippedWeaponVisual();
 
@@ -1541,9 +1569,11 @@ void ATributeCharacter::RefreshMovementRotationPolicy()
 
 	// [M2.03b] Natural orient-to-movement for Explore, Unarmed & standard Melee; reserve camera-aligned
 	// strafe-lock strictly for State.BowDrawing / ETributeCameraMode::BowADS and active State.Blocking.
+	// While smoothly aligning toward camera aim on melee attack/thrust startup, pause orient-to-movement so CMC
+	// does not fight the attack-aim yaw interpolation.
 	bUseControllerRotationYaw = false;
 	const bool bStrafeOriented = IsStrafeOriented();
-	MoveComp->bOrientRotationToMovement = !bStrafeOriented;
+	MoveComp->bOrientRotationToMovement = !bStrafeOriented && !bMeleeAimAlignActive;
 	MoveComp->bUseControllerDesiredRotation = bStrafeOriented;
 }
 
@@ -1785,7 +1815,7 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 
 	if (USkeletalMeshComponent* CharMesh = GetMesh())
 	{
-		if (CharMesh->GetSkeletalMeshAsset() && CharMesh->GetPhysicsAsset())
+		if (CharMesh->GetSkeletalMeshAsset() && CharMesh->GetPhysicsAsset() && CharMesh->IsComponentTickEnabled())
 		{
 			CharMesh->SetCollisionProfileName(TEXT("Ragdoll"));
 			CharMesh->SetSimulatePhysics(true);
@@ -2354,6 +2384,8 @@ void ATributeCharacter::GetWeaponWorldSegment(FVector& OutBase, FVector& OutTip)
 
 void ATributeCharacter::TickCombat(float DeltaSeconds)
 {
+	UpdateMeleeAimAlignment(DeltaSeconds);
+
 	if (UGA_MeleeAttack* Melee = ActiveMeleeAbility.Get())
 	{
 		Melee->TickActiveSwing(DeltaSeconds);
@@ -2436,41 +2468,59 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 				if (bUseLeftBowHand)
 				{
 					// On UE Mannequin hand_l: +X = fingers/forward, +Y = thumb/up, +Z = outward.
-					// Align bow belly (+X) forward and vertical riser/limbs (+Z) along hand_l +Y (upright).
-					BaseRelLoc = FVector(6.0f, 0.0f, -2.0f);
+					// Bow riser sits at local X=+10 cm, so placing mesh at X=-1.5 cm seats the grip squarely inside the
+					// closed palm with upright riser/limbs (+Z -> hand_l +Y).
+					BaseRelLoc = FVector(-1.5f, 0.5f, -1.5f);
 					BaseRelRot =
 					    FRotationMatrix::MakeFromXZ(FVector(1.0f, 0.0f, 0.0f), FVector(0.0f, 1.0f, 0.0f)).Rotator();
 				}
 				else
 				{
 					// On UE Mannequin hand_r: -X = fingers/forward, +Z = thumb/up, +Y = palm/inward.
-					BaseRelLoc = FVector(-6.0f, 3.0f, 1.0f);
 					if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
 					{
-						// Long spear shaft extending forward out of the grip along fingers (-X) with slight upward cant
+						// Long spear shaft seated squarely in palm, aligned nearly inline with forearm for straight
+						// thrusts along the player's aim vector.
+						BaseRelLoc = FVector(-8.5f, 2.5f, 0.5f);
 						BaseRelRot =
-						    FRotationMatrix::MakeFromXZ(FVector(-0.96f, 0.0f, 0.28f), FVector(0.28f, 0.0f, 0.96f))
+						    FRotationMatrix::MakeFromXZ(FVector(-0.995f, 0.0f, 0.10f), FVector(0.10f, 0.0f, 0.995f))
 						        .Rotator();
 					}
 					else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Hatchet)
 					{
-						// Handle gripped upright along thumb (+Z), axe head / machete edge facing forward (-X)
-						BaseRelRot =
-						    FRotationMatrix::MakeFromXZ(FVector(-0.22f, 0.0f, 0.975f), FVector(-0.975f, 0.0f, -0.22f))
-						        .Rotator();
+						const bool bIsMachete = (EquippedWeaponId == FName(TEXT("WPN_Machete")));
+						if (bIsMachete)
+						{
+							// Machete gripped naturally in palm, heavy blade angled forward-up (~31 deg)
+							BaseRelLoc = FVector(-6.0f, 2.5f, -3.5f);
+							BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-0.52f, 0.0f, 0.854f),
+							                                         FVector(-0.854f, 0.0f, -0.52f))
+							                 .Rotator();
+						}
+						else
+						{
+							// Hatchet handle seated in palm rising along thumb (+Z), axe edge facing cleanly forward
+							BaseRelLoc = FVector(-8.0f, 2.5f, -4.5f);
+							BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-0.32f, 0.0f, 0.947f),
+							                                         FVector(-0.947f, 0.0f, -0.32f))
+							                 .Rotator();
+						}
 					}
 					else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling)
 					{
-						// Leather sling cords & pouch trailing cleanly out of right grip
+						// Leather sling cords & pouch trailing cleanly out of right palm grip
+						BaseRelLoc = FVector(-8.5f, 2.2f, 0.0f);
 						BaseRelRot =
-						    FRotationMatrix::MakeFromXZ(FVector(-0.85f, 0.0f, -0.52f), FVector(-0.52f, 0.0f, 0.85f))
+						    FRotationMatrix::MakeFromXZ(FVector(-0.92f, 0.0f, -0.39f), FVector(-0.39f, 0.0f, 0.92f))
 						        .Rotator();
 					}
 					else
 					{
-						// CombatKnife held forward-up in agile skirmish grip
+						// CombatKnife seated squarely in palm, blade extending forward with subtle ~23 deg skirmish
+						// cant
+						BaseRelLoc = FVector(-6.5f, 2.5f, 0.5f);
 						BaseRelRot =
-						    FRotationMatrix::MakeFromXZ(FVector(-0.68f, 0.0f, 0.73f), FVector(0.73f, 0.0f, 0.68f))
+						    FRotationMatrix::MakeFromXZ(FVector(-0.92f, 0.0f, 0.39f), FVector(0.39f, 0.0f, 0.92f))
 						        .Rotator();
 					}
 				}
@@ -2774,6 +2824,82 @@ void ATributeCharacter::NotifyThrowWeaponStarted(float WindupSec, float Recovery
 	ThrowAnimRemainingSeconds = ThrowAnimTotalSeconds;
 }
 
+void ATributeCharacter::BeginMeleeAimAlignment(float DurationSeconds)
+{
+	if (bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+
+	// Only align toward controller/camera aim yaw when a controller is actively driving view rotation (e.g. player).
+	if (!GetController())
+	{
+		return;
+	}
+
+	TargetMeleeAimYaw = static_cast<float>(GetBaseAimRotation().Yaw);
+	MeleeAimAlignRemaining = FMath::Max(0.08f, DurationSeconds);
+	bMeleeAimAlignActive = true;
+	RefreshMovementRotationPolicy();
+}
+
+void ATributeCharacter::FinalizeMeleeAimAlignment()
+{
+	if (!bMeleeAimAlignActive || bIsDead || IsPodiumLocked())
+	{
+		return;
+	}
+
+	if (IsPlayerControlled() && GetController())
+	{
+		TargetMeleeAimYaw = static_cast<float>(GetBaseAimRotation().Yaw);
+	}
+
+	const FRotator CurrentRot = GetActorRotation();
+	const float RemainingDelta = FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentRot.Yaw, TargetMeleeAimYaw));
+	if (RemainingDelta > 1.5f)
+	{
+		SetActorRotation(FRotator(CurrentRot.Pitch, TargetMeleeAimYaw, CurrentRot.Roll));
+	}
+}
+
+void ATributeCharacter::UpdateMeleeAimAlignment(float DeltaSeconds)
+{
+	if (!bMeleeAimAlignActive)
+	{
+		return;
+	}
+
+	if (bIsDead || IsPodiumLocked() || !IsAttacking())
+	{
+		bMeleeAimAlignActive = false;
+		MeleeAimAlignRemaining = 0.0f;
+		RefreshMovementRotationPolicy();
+		return;
+	}
+
+	// Keep tracking live player camera yaw during Startup windup so micro-aim corrections land cleanly on strike.
+	if (IsPlayerControlled() && GetController() && GetMeleeAttackPhase() == EMeleeAttackPhase::Startup)
+	{
+		TargetMeleeAimYaw = static_cast<float>(GetBaseAimRotation().Yaw);
+	}
+
+	const FRotator CurrentRot = GetActorRotation();
+	const FRotator TargetRot(CurrentRot.Pitch, TargetMeleeAimYaw, CurrentRot.Roll);
+	const FRotator NewRot = FMath::RInterpTo(CurrentRot, TargetRot, DeltaSeconds, 28.0f);
+	SetActorRotation(NewRot);
+
+	MeleeAimAlignRemaining -= DeltaSeconds;
+	const float RemainingDelta = FMath::Abs(FMath::FindDeltaAngleDegrees(NewRot.Yaw, TargetMeleeAimYaw));
+	if (MeleeAimAlignRemaining <= 0.0f && RemainingDelta <= 1.0f)
+	{
+		SetActorRotation(TargetRot);
+		bMeleeAimAlignActive = false;
+		MeleeAimAlignRemaining = 0.0f;
+		RefreshMovementRotationPolicy();
+	}
+}
+
 float ATributeCharacter::GetBowDrawAlpha() const
 {
 	return ActiveBowAbility.IsValid() ? ActiveBowAbility->GetCurrentDrawAlpha() : 0.0f;
@@ -2811,7 +2937,7 @@ bool ATributeCharacter::IsHeavyMeleeAttack() const
 EMeleeSwingDirection ATributeCharacter::GetMeleeSwingDirection() const
 {
 	return ActiveMeleeAbility.IsValid() ? ActiveMeleeAbility->GetCurrentSwingDirection()
-	                                    : EMeleeSwingDirection::LeftToRight;
+	                                    : EMeleeSwingDirection::RightToLeft;
 }
 
 float ATributeCharacter::GetParryWindowAlpha() const

@@ -682,6 +682,133 @@ bool UInventoryComponent::SpawnDroppedLootActor(FName CanonicalId, const FItemDa
 	return true;
 }
 
+int32 UInventoryComponent::SpawnAftermathLootPack(const FVector& DeathLocation, int32 MaxDroppedActors)
+{
+	UWorld* World = GetWorld();
+	if (!World || MaxDroppedActors <= 0)
+	{
+		return 0;
+	}
+
+	// Build prioritized list of items to drop (Weapons > Medical > Consumable > Ammo > Gear > Materials)
+	TArray<FInventoryItemSlot> DropCandidates = Items;
+	auto CategoryPriority = [](FName Cat) -> int32
+	{
+		if (Cat == FName(TEXT("Weapon")))
+		{
+			return 0;
+		}
+		if (Cat == FName(TEXT("Medical")))
+		{
+			return 1;
+		}
+		if (Cat == FName(TEXT("Consumable")))
+		{
+			return 2;
+		}
+		if (Cat == FName(TEXT("Ammo")))
+		{
+			return 3;
+		}
+		if (Cat == FName(TEXT("Gear")))
+		{
+			return 4;
+		}
+		return 5;
+	};
+
+	DropCandidates.Sort(
+	    [&CategoryPriority](const FInventoryItemSlot& A, const FInventoryItemSlot& B)
+	    {
+		    const int32 PA = CategoryPriority(A.ItemRow.Category);
+		    const int32 PB = CategoryPriority(B.ItemRow.Category);
+		    if (PA != PB)
+		    {
+			    return PA < PB;
+		    }
+		    if (!FMath::IsNearlyEqual(A.ItemRow.BaseDamage, B.ItemRow.BaseDamage))
+		    {
+			    return A.ItemRow.BaseDamage > B.ItemRow.BaseDamage;
+		    }
+		    return A.ItemId.LexicalLess(B.ItemId);
+	    });
+
+	// Guarantee at least 1 lootable survival aftermath item even if the eliminated tribute had an empty pack
+	if (DropCandidates.IsEmpty())
+	{
+		FName FallbackId;
+		FItemDataRow FallbackRow;
+		if (ResolveItemRow(FName(TEXT("CONS_RationPack")), FallbackId, FallbackRow))
+		{
+			FInventoryItemSlot FallbackSlot;
+			FallbackSlot.ItemId = FallbackId;
+			FallbackSlot.Quantity = 1;
+			FallbackSlot.ItemRow = FallbackRow;
+			DropCandidates.Add(FallbackSlot);
+		}
+	}
+
+	const int32 NumToDrop = FMath::Min(MaxDroppedActors, DropCandidates.Num());
+	const AActor* OwnerActor = GetOwner();
+	const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>();
+
+	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CornucopiaAftermathLootSnap), /*bTraceComplex=*/true);
+	if (OwnerActor)
+	{
+		TraceParams.AddIgnoredActor(OwnerActor);
+	}
+
+	int32 SpawnedCount = 0;
+	for (int32 i = 0; i < NumToDrop; ++i)
+	{
+		const FInventoryItemSlot& Slot = DropCandidates[i];
+		const float AngleRad = (static_cast<float>(i) / static_cast<float>(FMath::Max(1, NumToDrop))) * UE_TWO_PI;
+		const float ScatterRadiusCm = (NumToDrop == 1) ? 0.0f : 55.0f;
+		const FVector DropXY(DeathLocation.X + FMath::Cos(AngleRad) * ScatterRadiusCm,
+		                     DeathLocation.Y + FMath::Sin(AngleRad) * ScatterRadiusCm, DeathLocation.Z);
+
+		const FVector HalfExtent = ALootPickupActor::ComputeHalfExtentForItem(Slot.ItemRow);
+		float GroundZ = static_cast<float>(DeathLocation.Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
+		if (ArenaGen && !ArenaGen->GetTerrainChunks().IsEmpty())
+		{
+			GroundZ = ArenaGen->SampleHeightAtWorldXY(static_cast<float>(DropXY.X), static_cast<float>(DropXY.Y));
+		}
+
+		FHitResult GroundHit;
+		if (World->LineTraceSingleByChannel(GroundHit, FVector(DropXY.X, DropXY.Y, GroundZ + 1200.0f),
+		                                    FVector(DropXY.X, DropXY.Y, GroundZ - 1200.0f), ECC_WorldStatic,
+		                                    TraceParams) &&
+		    !GroundHit.bStartPenetrating)
+		{
+			GroundZ = static_cast<float>(GroundHit.ImpactPoint.Z);
+		}
+
+		const FTransform SpawnXform(FRotator(0.0f, FMath::RadiansToDegrees(AngleRad), 0.0f),
+		                            FVector(DropXY.X, DropXY.Y, GroundZ + HalfExtent.Z));
+		ALootPickupActor* Dropped =
+		    World->SpawnActorDeferred<ALootPickupActor>(ALootPickupActor::StaticClass(), SpawnXform, nullptr, nullptr,
+		                                                ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (Dropped)
+		{
+			Dropped->FinishSpawning(SpawnXform);
+			Dropped->InitializeFromItemRow(Slot.ItemId, Slot.ItemRow, FMath::Max(1, Slot.Quantity), INDEX_NONE,
+			                               HalfExtent, 0.0f, nullptr);
+			++SpawnedCount;
+		}
+	}
+
+	Items.Reset();
+	for (FName& QSlot : QuickSlots)
+	{
+		QSlot = NAME_None;
+	}
+	ActiveQuickSlotIndex = INDEX_NONE;
+	RecalculateAndSyncEncumbrance();
+	OnInventoryChanged.Broadcast();
+
+	return SpawnedCount;
+}
+
 FFocusedInteractTarget UInventoryComponent::FindBestInteractTarget(float SearchRadiusCm) const
 {
 	FFocusedInteractTarget Best;

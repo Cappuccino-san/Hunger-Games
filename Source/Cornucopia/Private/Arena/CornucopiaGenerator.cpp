@@ -1761,9 +1761,20 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 	TArray<const FNamedItemEntry*> CenterPool;
 	TArray<const FNamedItemEntry*> MidPool;
 	TArray<const FNamedItemEntry*> OuterPool;
+	const FNamedItemEntry* GuaranteedBowEntry = nullptr;
+	const FNamedItemEntry* GuaranteedArrowsEntry = nullptr;
 
 	for (const FNamedItemEntry& Entry : AllItems)
 	{
+		if (Entry.ItemID == FName(TEXT("WPN_RecurveBow")))
+		{
+			GuaranteedBowEntry = &Entry;
+		}
+		else if (Entry.ItemID == FName(TEXT("AMMO_Arrow")))
+		{
+			GuaranteedArrowsEntry = &Entry;
+		}
+
 		if (Entry.Row.SpawnWeight <= 0.0f)
 		{
 			continue; // Never roll non-spawnable items (e.g., CONS_WaterUntreated).
@@ -1825,6 +1836,8 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
 	int32 GlobalSlotIndex = 0;
+	bool bGuaranteedBowSpawned = false;
+	bool bGuaranteedArrowsSpawned = false;
 
 	for (const FRingSpec& Ring : Rings)
 	{
@@ -1842,14 +1855,39 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 		for (int32 LocalSlot = 0; LocalSlot < Ring.SlotCount; ++LocalSlot)
 		{
 			const int32 SlotId = GlobalSlotIndex++;
-			const FNamedItemEntry* RolledItem = RollWeightedItem(*Ring.Pool, LootRng);
+			bool bIsGuaranteedQuiverSlot = false;
+			const FNamedItemEntry* RolledItem = nullptr;
+
+			// Deterministically guarantee at least 1 WPN_RecurveBow in Center (or Mid fallback) and 1 AMMO_Arrow
+			// quiver bundle in Mid on every seed while preserving deterministic LootManifestHash & 100% plinth bounds.
+			if (!bGuaranteedBowSpawned && GuaranteedBowEntry &&
+			    (Ring.TierName == FName(TEXT("Center")) || Ring.TierName == FName(TEXT("Mid"))))
+			{
+				RolledItem = GuaranteedBowEntry;
+			}
+			else if (!bGuaranteedArrowsSpawned && GuaranteedArrowsEntry && Ring.TierName == FName(TEXT("Mid")))
+			{
+				RolledItem = GuaranteedArrowsEntry;
+				bIsGuaranteedQuiverSlot = true;
+			}
+			else
+			{
+				RolledItem = RollWeightedItem(*Ring.Pool, LootRng);
+			}
+
 			if (!RolledItem)
 			{
 				++DroppedLootSlotCount;
 				continue;
 			}
 
-			const int32 Quantity = RollItemQuantity(RolledItem->Row, LootRng);
+			int32 Quantity = RollItemQuantity(RolledItem->Row, LootRng);
+			if (bIsGuaranteedQuiverSlot)
+			{
+				const int32 MinQuiverCount = FMath::Min(6, FMath::Max(1, RolledItem->Row.MaxStack));
+				Quantity =
+				    FMath::Clamp(FMath::Max(Quantity, MinQuiverCount), 1, FMath::Max(1, RolledItem->Row.MaxStack));
+			}
 			const FVector HalfExtentCm = ALootPickupActor::ComputeHalfExtentForItem(RolledItem->Row);
 			const float DesiredYawDeg = FMath::RoundToFloat(LootRng.FRandRange(0.0f, 360.0f) * 10.0f) * 0.1f;
 
@@ -1935,6 +1973,15 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 			Record.GroundSnapGapCm = VerifiedGapCm;
 			Record.PickupActor = Pickup;
 			SpawnedLootRecords.Add(Record);
+
+			if (RolledItem->ItemID == FName(TEXT("WPN_RecurveBow")))
+			{
+				bGuaranteedBowSpawned = true;
+			}
+			else if (RolledItem->ItemID == FName(TEXT("AMMO_Arrow")))
+			{
+				bGuaranteedArrowsSpawned = true;
+			}
 
 			MaxVerifiedGroundGapCm = FMath::Max(MaxVerifiedGroundGapCm, VerifiedGapCm);
 		}

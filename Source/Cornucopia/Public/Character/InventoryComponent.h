@@ -125,6 +125,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Inventory")
 	bool DropActiveItem();
 
+	/** Spawns up to MaxDroppedActors ground-snapped ALootPickupActor aftermath drops at DeathLocation on death. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Inventory")
+	int32 SpawnAftermathLootPack(const FVector& DeathLocation, int32 MaxDroppedActors = 3);
+
 	/** Queries the nearest interactable ALootPickupActor or recoverable ACornucopiaProjectile within range. */
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Inventory")
 	FFocusedInteractTarget FindBestInteractTarget(float SearchRadiusCm = 260.0f) const;

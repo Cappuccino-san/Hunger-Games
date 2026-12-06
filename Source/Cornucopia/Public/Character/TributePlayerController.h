@@ -122,6 +122,15 @@ public:
 	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
 	void CornucopiaToggleDebugHUD();
 
+	/** PIE debug command: logs UAISignificanceSubsystem Tier-0/1/2 bot counts, transitions, wake snaps & offscreen sim
+	 * stats. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|AI")
+	void CornucopiaLogAITiers();
+
+	/** PIE debug command: spawns Count AI bots (0 = MatchMode default 23/47) and partitions into Tier 0/1/2. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|AI")
+	void CornucopiaSpawnBots(int32 Count = 0);
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	UCornucopiaHUDWidget* GetCornucopiaHUDWidget() const { return HUDWidget; }
 

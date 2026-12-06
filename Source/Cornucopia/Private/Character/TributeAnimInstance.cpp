@@ -146,51 +146,51 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 	switch (CachedWeaponArchetype)
 	{
 	case ECornucopiaWeaponArchetype::CombatKnife:
-		// Compact forward-guard skirmish stance
-		Target.SpinePitchDeg = 7.0f + (bCachedIsSprinting ? 7.0f : 0.0f) + BreathSin * 0.8f;
-		Target.SpineYawDeg = 10.0f + SwingSin * 4.5f;
-		Target.UpperArmRDir = FVector(0.26f + SwingSin * 0.18f, 0.28f, -0.92f);
-		Target.LowerArmRDir = FVector(0.88f, -0.18f, 0.34f + BreathSin * 0.03f);
-		Target.HandRThumbUp = FVector(0.20f, -0.15f, 0.96f);
-		Target.UpperArmLDir = FVector(0.42f - SwingSin * 0.20f, -0.28f, -0.86f);
-		Target.LowerArmLDir = FVector(0.84f, 0.38f, 0.36f + BreathSin * 0.03f);
-		Target.HandLThumbUp = FVector(0.20f, 0.25f, 0.94f);
+		// Compact forward-guard skirmish stance with level forearm & natural wrist angle
+		Target.SpinePitchDeg = 6.5f + (bCachedIsSprinting ? 7.0f : 0.0f) + BreathSin * 0.8f;
+		Target.SpineYawDeg = 8.0f + SwingSin * 4.0f;
+		Target.UpperArmRDir = FVector(0.20f + SwingSin * 0.16f, 0.24f, -0.95f);
+		Target.LowerArmRDir = FVector(0.95f, -0.10f, 0.14f + BreathSin * 0.025f);
+		Target.HandRThumbUp = FVector(0.12f, -0.16f, 0.98f);
+		Target.UpperArmLDir = FVector(0.36f - SwingSin * 0.18f, -0.26f, -0.89f);
+		Target.LowerArmLDir = FVector(0.86f, 0.34f, 0.24f + BreathSin * 0.025f);
+		Target.HandLThumbUp = FVector(0.18f, 0.24f, 0.95f);
 		break;
 
 	case ECornucopiaWeaponArchetype::Hatchet:
-		// Grounded weighted chopper carry
-		Target.SpinePitchDeg = 5.5f + (bCachedIsSprinting ? 8.0f : 0.0f) + BreathSin * 0.9f;
-		Target.SpineYawDeg = 14.0f + SwingSin * 5.5f;
-		Target.UpperArmRDir = FVector(0.14f + SwingSin * 0.24f, 0.38f, -0.90f);
-		Target.LowerArmRDir = FVector(0.76f, 0.10f, -0.18f + BreathSin * 0.03f);
-		Target.HandRThumbUp = FVector(0.15f, -0.10f, 0.98f);
-		Target.UpperArmLDir = FVector(0.22f - SwingSin * 0.26f, -0.32f, -0.91f);
-		Target.LowerArmLDir = FVector(0.68f, 0.24f, -0.26f);
-		Target.HandLThumbUp = FVector(0.30f, 0.35f, 0.88f);
+		// Grounded weighted chopper carry — elbow tucked naturally at side, wrist neutral-upright
+		Target.SpinePitchDeg = 5.0f + (bCachedIsSprinting ? 7.5f : 0.0f) + BreathSin * 0.85f;
+		Target.SpineYawDeg = 10.0f + SwingSin * 4.5f;
+		Target.UpperArmRDir = FVector(0.16f + SwingSin * 0.22f, 0.25f, -0.95f);
+		Target.LowerArmRDir = FVector(0.88f, -0.05f, -0.12f + BreathSin * 0.025f);
+		Target.HandRThumbUp = FVector(0.10f, -0.10f, 0.99f);
+		Target.UpperArmLDir = FVector(0.20f - SwingSin * 0.24f, -0.26f, -0.94f);
+		Target.LowerArmLDir = FVector(0.72f, 0.20f, -0.24f);
+		Target.HandLThumbUp = FVector(0.25f, 0.30f, 0.92f);
 		break;
 
 	case ECornucopiaWeaponArchetype::Spear:
-		// Classic two-handed polearm guard
-		Target.SpinePitchDeg = 6.0f + (bCachedIsSprinting ? 7.5f : 0.0f) + BreathSin * 0.7f;
-		Target.SpineYawDeg = 18.0f + SwingSin * 3.5f;
-		Target.UpperArmRDir = FVector(-0.22f + SwingSin * 0.12f, 0.36f, -0.90f);
-		Target.LowerArmRDir = FVector(0.92f, -0.16f, 0.16f + BreathSin * 0.02f);
-		Target.HandRThumbUp = FVector(0.12f, -0.12f, 0.98f);
-		Target.UpperArmLDir = FVector(0.58f - SwingSin * 0.10f, -0.18f, -0.78f);
-		Target.LowerArmLDir = FVector(0.74f, 0.56f, 0.22f + BreathSin * 0.02f);
-		Target.HandLThumbUp = FVector(0.15f, 0.20f, 0.96f);
+		// Classic two-handed polearm guard aligned straight down the forward aim line
+		Target.SpinePitchDeg = 5.5f + (bCachedIsSprinting ? 7.0f : 0.0f) + BreathSin * 0.65f;
+		Target.SpineYawDeg = 14.0f + SwingSin * 3.0f;
+		Target.UpperArmRDir = FVector(-0.18f + SwingSin * 0.10f, 0.26f, -0.94f);
+		Target.LowerArmRDir = FVector(0.99f, -0.04f, 0.06f + BreathSin * 0.015f);
+		Target.HandRThumbUp = FVector(0.06f, -0.08f, 0.995f);
+		Target.UpperArmLDir = FVector(0.60f - SwingSin * 0.08f, -0.12f, -0.78f);
+		Target.LowerArmLDir = FVector(0.76f, 0.56f, 0.14f + BreathSin * 0.015f);
+		Target.HandLThumbUp = FVector(0.12f, 0.18f, 0.97f);
 		break;
 
 	case ECornucopiaWeaponArchetype::RecurveBow:
-		// Relaxed upright bow carry in left hand, draw hand poised at hip
-		Target.SpinePitchDeg = 4.0f + (bCachedIsSprinting ? 8.0f : 0.0f) + BreathSin * 0.7f;
-		Target.SpineYawDeg = 6.0f + SwingSin * 4.0f;
-		Target.UpperArmLDir = FVector(0.34f + SwingSin * 0.16f, -0.24f, -0.90f);
-		Target.LowerArmLDir = FVector(0.80f, 0.28f, -0.16f + BreathSin * 0.02f);
+		// Relaxed upright bow carry in left hand, draw hand poised comfortably near hip
+		Target.SpinePitchDeg = 4.0f + (bCachedIsSprinting ? 7.5f : 0.0f) + BreathSin * 0.7f;
+		Target.SpineYawDeg = 6.0f + SwingSin * 3.5f;
+		Target.UpperArmLDir = FVector(0.28f + SwingSin * 0.14f, -0.20f, -0.94f);
+		Target.LowerArmLDir = FVector(0.86f, 0.18f, -0.10f + BreathSin * 0.02f);
 		Target.HandLThumbUp = FVector(0.0f, 0.0f, 1.0f);
-		Target.UpperArmRDir = FVector(0.10f - SwingSin * 0.22f, 0.24f, -0.96f);
-		Target.LowerArmRDir = FVector(0.42f, -0.18f, -0.82f);
-		Target.HandRThumbUp = FVector(0.30f, -0.30f, 0.90f);
+		Target.UpperArmRDir = FVector(0.10f - SwingSin * 0.20f, 0.22f, -0.97f);
+		Target.LowerArmRDir = FVector(0.42f, -0.14f, -0.84f);
+		Target.HandRThumbUp = FVector(0.25f, -0.25f, 0.93f);
 		break;
 
 	case ECornucopiaWeaponArchetype::ImprovisedSling:
@@ -442,24 +442,24 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 		switch (CachedSwingDirection)
 		{
 		case EMeleeSwingDirection::Thrust:
-			// Spear forward lunge thrust (or jab)
-			WindupPose.SpineYawDeg = 30.0f * HeavyScale;
-			WindupPose.SpinePitchDeg = -5.0f * HeavyScale;
-			WindupPose.ClavicleRReachDeg = -14.0f;
-			WindupPose.UpperArmRDir = FVector(-0.68f, 0.46f, -0.38f);
-			WindupPose.LowerArmRDir = FVector(0.90f, -0.14f, 0.14f);
-			WindupPose.HandRThumbUp = FVector(0.10f, -0.10f, 0.98f);
-			WindupPose.UpperArmLDir = FVector(0.84f, -0.18f, -0.18f);
-			WindupPose.LowerArmLDir = FVector(0.76f, 0.52f, 0.20f);
+			// Spear forward lunge thrust driving dead-straight down the aim axis
+			WindupPose.SpineYawDeg = 22.0f * HeavyScale;
+			WindupPose.SpinePitchDeg = -3.0f * HeavyScale;
+			WindupPose.ClavicleRReachDeg = -12.0f;
+			WindupPose.UpperArmRDir = FVector(-0.64f, 0.28f, -0.70f);
+			WindupPose.LowerArmRDir = FVector(0.995f, -0.02f, 0.04f);
+			WindupPose.HandRThumbUp = FVector(0.06f, -0.08f, 0.995f);
+			WindupPose.UpperArmLDir = FVector(0.80f, -0.10f, -0.22f);
+			WindupPose.LowerArmLDir = FVector(0.76f, 0.54f, 0.14f);
 
-			FollowPose.SpineYawDeg = -18.0f * HeavyScale;
-			FollowPose.SpinePitchDeg = 14.0f * HeavyScale;
+			FollowPose.SpineYawDeg = -14.0f * HeavyScale;
+			FollowPose.SpinePitchDeg = 12.0f * HeavyScale;
 			FollowPose.ClavicleRReachDeg = 18.0f;
-			FollowPose.UpperArmRDir = FVector(0.96f, 0.14f, 0.08f);
-			FollowPose.LowerArmRDir = FVector(0.98f, -0.04f, 0.06f);
-			FollowPose.HandRThumbUp = FVector(0.08f, -0.10f, 0.99f);
-			FollowPose.UpperArmLDir = FVector(0.32f, -0.42f, -0.82f);
-			FollowPose.LowerArmLDir = FVector(0.72f, 0.46f, 0.16f);
+			FollowPose.UpperArmRDir = FVector(0.985f, 0.04f, 0.04f);
+			FollowPose.LowerArmRDir = FVector(0.998f, 0.0f, 0.02f);
+			FollowPose.HandRThumbUp = FVector(0.04f, -0.08f, 0.995f);
+			FollowPose.UpperArmLDir = FVector(0.32f, -0.38f, -0.84f);
+			FollowPose.LowerArmLDir = FVector(0.72f, 0.44f, 0.14f);
 			break;
 
 		case EMeleeSwingDirection::Overhead:
@@ -484,23 +484,23 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 			break;
 
 		case EMeleeSwingDirection::RightToLeft:
-			// Horizontal slash wide-right -> across-left
-			WindupPose.SpineYawDeg = 32.0f * HeavyScale;
+			// Natural right-handed forehand horizontal slash wide-right -> across-left
+			WindupPose.SpineYawDeg = 28.0f * HeavyScale;
 			WindupPose.SpinePitchDeg = 4.0f;
-			WindupPose.UpperArmRDir = FVector(-0.12f, 0.90f, 0.20f);
-			WindupPose.LowerArmRDir = FVector(0.32f, 0.88f, 0.22f);
-			WindupPose.HandRThumbUp = FVector(0.0f, 0.0f, 1.0f);
-			WindupPose.UpperArmLDir = FVector(0.65f, -0.24f, -0.68f);
-			WindupPose.LowerArmLDir = FVector(0.80f, 0.44f, 0.28f);
+			WindupPose.UpperArmRDir = FVector(0.06f, 0.88f, 0.10f);
+			WindupPose.LowerArmRDir = FVector(0.42f, 0.86f, 0.14f);
+			WindupPose.HandRThumbUp = FVector(-0.18f, 0.12f, 0.97f);
+			WindupPose.UpperArmLDir = FVector(0.62f, -0.22f, -0.72f);
+			WindupPose.LowerArmLDir = FVector(0.80f, 0.42f, 0.22f);
 
-			FollowPose.SpineYawDeg = -34.0f * HeavyScale;
-			FollowPose.SpinePitchDeg = 12.0f * HeavyScale;
+			FollowPose.SpineYawDeg = -32.0f * HeavyScale;
+			FollowPose.SpinePitchDeg = 11.0f * HeavyScale;
 			FollowPose.ClavicleRReachDeg = 16.0f;
-			FollowPose.UpperArmRDir = FVector(0.76f, -0.52f, -0.04f);
-			FollowPose.LowerArmRDir = FVector(0.50f, -0.82f, -0.10f);
-			FollowPose.HandRThumbUp = FVector(0.25f, -0.25f, 0.93f);
-			FollowPose.UpperArmLDir = FVector(-0.30f, -0.62f, -0.70f);
-			FollowPose.LowerArmLDir = FVector(0.10f, -0.55f, -0.76f);
+			FollowPose.UpperArmRDir = FVector(0.78f, -0.48f, -0.06f);
+			FollowPose.LowerArmRDir = FVector(0.56f, -0.80f, -0.10f);
+			FollowPose.HandRThumbUp = FVector(0.22f, -0.18f, 0.95f);
+			FollowPose.UpperArmLDir = FVector(-0.26f, -0.58f, -0.74f);
+			FollowPose.LowerArmLDir = FVector(0.12f, -0.52f, -0.78f);
 			break;
 
 		case EMeleeSwingDirection::LeftToRight:

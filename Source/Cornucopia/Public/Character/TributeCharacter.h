@@ -163,6 +163,7 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void PossessedBy(AController* NewController) override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
@@ -345,6 +346,8 @@ public:
 	void SetLastCombatEventSummary(const FString& InSummary);
 	void NotifyBowShotReleased();
 	void NotifyThrowWeaponStarted(float WindupSec, float RecoverySec);
+	void BeginMeleeAimAlignment(float DurationSeconds = 0.24f);
+	void FinalizeMeleeAimAlignment();
 	void RefreshMovementRotationPolicy();
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
@@ -468,8 +471,23 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|State")
 	bool IsDead() const { return bIsDead; }
 
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|State")
+	void SetTributeId(int32 InTributeId) { TributeId = InTributeId; }
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|State")
 	int32 GetTributeId() const { return TributeId; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
+	void SetIsAISimulatedTribute(bool bInAISimulated) { bIsAISimulatedTribute = bInAISimulated; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|AI")
+	bool IsAISimulatedTribute() const { return bIsAISimulatedTribute; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
+	void SetAISignificanceTier(EAISignificanceTier NewTier) { CurrentAISignificanceTier = NewTier; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|AI")
+	EAISignificanceTier GetAISignificanceTier() const { return CurrentAISignificanceTier; }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Podium")
 	APodiumActor* GetAssignedPodium() const { return AssignedPodium.Get(); }
@@ -568,6 +586,7 @@ private:
 	void CreateOrUpdateEquippedWeaponVisual();
 	void DestroyEquippedWeaponVisual();
 	void UpdateWeaponVisualPose(float DeltaSeconds);
+	void UpdateMeleeAimAlignment(float DeltaSeconds);
 	void ClearCombatHitStop();
 	void StartSlide();
 	void StopSlide();
@@ -673,6 +692,8 @@ private:
 	bool bPodiumLocked = false;
 	bool bIsDead = false;
 	bool bIsTrainingDummy = false;
+	bool bIsAISimulatedTribute = false;
+	EAISignificanceTier CurrentAISignificanceTier = EAISignificanceTier::Tier0_Full60Hz;
 	FDelegateHandle PodiumLockedTagDelegateHandle;
 	FDelegateHandle BlockingTagDelegateHandle;
 	FDelegateHandle BowDrawingTagDelegateHandle;
@@ -715,6 +736,9 @@ private:
 	float BowReleaseFollowThroughRemaining = 0.0f;
 	float ThrowAnimRemainingSeconds = 0.0f;
 	float ThrowAnimTotalSeconds = 0.48f;
+	float TargetMeleeAimYaw = 0.0f;
+	float MeleeAimAlignRemaining = 0.0f;
+	bool bMeleeAimAlignActive = false;
 	bool bPendingHeavyAttack = false;
 	bool bPendingTapParryOnly = false;
 	bool bRangedAimHoldStarted = false;

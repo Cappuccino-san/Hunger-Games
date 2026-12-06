@@ -91,7 +91,7 @@ struct CORNUCOPIA_API FTributeAnimInstanceProxy : public FAnimInstanceProxy
 	ETributeGait CachedGait = ETributeGait::Idle;
 	ECornucopiaWeaponArchetype CachedWeaponArchetype = ECornucopiaWeaponArchetype::Unarmed;
 	EMeleeAttackPhase CachedMeleePhase = EMeleeAttackPhase::None;
-	EMeleeSwingDirection CachedSwingDirection = EMeleeSwingDirection::LeftToRight;
+	EMeleeSwingDirection CachedSwingDirection = EMeleeSwingDirection::RightToLeft;
 
 	bool bCachedHasVelocity = false;
 	bool bCachedIsPodiumLocked = false;
@@ -242,7 +242,7 @@ protected:
 	float MeleeAttackPhaseAlpha = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
-	EMeleeSwingDirection MeleeSwingDirection = EMeleeSwingDirection::LeftToRight;
+	EMeleeSwingDirection MeleeSwingDirection = EMeleeSwingDirection::RightToLeft;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
 	bool bIsHeavyAttack = false;

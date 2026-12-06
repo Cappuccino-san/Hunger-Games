@@ -450,8 +450,8 @@ bool FCornucopiaM2CombatTest::RunTest(const FString& /*Parameters*/)
 
 	TestTrue(TEXT("Knife Light Attack #1 activated"), Attacker->RequestMeleeAttack(/*bHeavy=*/false));
 	const EMeleeSwingDirection Dir1 = Attacker->GetMeleeSwingDirection();
-	TestTrue(TEXT("Knife Light #1 uses horizontal cleave"),
-	         Dir1 == EMeleeSwingDirection::LeftToRight || Dir1 == EMeleeSwingDirection::RightToLeft);
+	TestEqual(TEXT("Knife Light #1 starts with natural RightToLeft forehand slash"), static_cast<uint8>(Dir1),
+	          static_cast<uint8>(EMeleeSwingDirection::RightToLeft));
 
 	bool bObservedLightHitStop = false;
 	for (int32 Step = 0; Step < 45; ++Step)
@@ -471,7 +471,8 @@ bool FCornucopiaM2CombatTest::RunTest(const FString& /*Parameters*/)
 	AttackerASC->DebugSetVitalByName(FName(TEXT("Stamina")), 100.0f);
 	TestTrue(TEXT("Knife Light Attack #2 activated"), Attacker->RequestMeleeAttack(/*bHeavy=*/false));
 	const EMeleeSwingDirection Dir2 = Attacker->GetMeleeSwingDirection();
-	TestNotEqual(TEXT("Knife Light #2 alternates swing direction"), static_cast<uint8>(Dir2), static_cast<uint8>(Dir1));
+	TestEqual(TEXT("Knife Light #2 alternates to LeftToRight"), static_cast<uint8>(Dir2),
+	          static_cast<uint8>(EMeleeSwingDirection::LeftToRight));
 	Harness.TickWorld(0.75f);
 
 	// 3. Hunting Spear Thrust swing at 200 cm spear reach
