@@ -47,6 +47,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
 #include "NavigationInvokerComponent.h"
+#include "PhysicsEngine/ConstraintInstance.h"
 #include "TimerManager.h"
 
 namespace
@@ -636,6 +637,10 @@ void ATributeCharacter::Tick(float DeltaSeconds)
 
 	if (bIsDead)
 	{
+		if (bRagdollSettling && !bRagdollFrozen)
+		{
+			UpdateDeadRagdollSettling(DeltaSeconds);
+		}
 		return;
 	}
 
@@ -1971,39 +1976,7 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 		Capsule->SetCollisionResponseToAllChannels(ECR_Ignore);
 	}
 
-	if (USkeletalMeshComponent* CharMesh = GetMesh())
-	{
-		if (CharMesh->GetSkeletalMeshAsset() && CharMesh->GetPhysicsAsset() && CharMesh->IsComponentTickEnabled())
-		{
-			CharMesh->SetCollisionProfileName(TEXT("Ragdoll"));
-			CharMesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-			CharMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
-			CharMesh->SetAllBodiesSimulatePhysics(true);
-			CharMesh->SetSimulatePhysics(true);
-
-			// Zero residual velocities and clamp Chaos depenetration + add strong linear/angular damping so
-			// eliminated tributes slump naturally right at their impact point instead of flying away.
-			FVector SlumpVelocity = FVector::ZeroVector;
-			const AActor* ThreatSource = InstigatorActor ? InstigatorActor : CauserActor;
-			if (ThreatSource && ThreatSource != this)
-			{
-				const FVector AwayDir2D = (GetActorLocation() - ThreatSource->GetActorLocation()).GetSafeNormal2D();
-				SlumpVelocity = AwayDir2D * 45.0f; // Gentle <= 0.45 m/s grounded slump, zero vertical launch
-			}
-
-			CharMesh->SetAllPhysicsLinearVelocity(SlumpVelocity, /*bAddToCurrent=*/false);
-			CharMesh->SetAllPhysicsAngularVelocityInDegrees(FVector::ZeroVector, /*bAddToCurrent=*/false);
-			for (FBodyInstance* BI : CharMesh->Bodies)
-			{
-				if (BI)
-				{
-					BI->LinearDamping = 2.8f;
-					BI->AngularDamping = 3.5f;
-					BI->SetMaxDepenetrationVelocity(120.0f);
-				}
-			}
-		}
-	}
+	InitializeDeathRagdoll(InstigatorActor ? InstigatorActor : CauserActor);
 
 	if (FallbackBodyMesh && FallbackBodyMesh->IsVisible())
 	{
@@ -2032,6 +2005,256 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 #endif
 
 	OnTributeEliminated.Broadcast(this);
+}
+
+void ATributeCharacter::InitializeDeathRagdoll(AActor* ThreatSource)
+{
+	USkeletalMeshComponent* CharMesh = GetMesh();
+	if (!CharMesh || !CharMesh->GetSkeletalMeshAsset())
+	{
+		return;
+	}
+
+	const UWorld* World = GetWorld();
+
+	// For far offscreen Tier-2 bots (> 160 m from player), lay the mesh cleanly on the ground without spending
+	// Chaos ragdoll simulation budget; nearby or player-visible deaths use full damped Chaos ragdoll settling.
+	bool bUseLiveRagdoll = (CharMesh->GetPhysicsAsset() != nullptr);
+	if (bUseLiveRagdoll && bIsAISimulatedTribute && !CharMesh->IsComponentTickEnabled() && World)
+	{
+		bool bNearPlayer = false;
+		if (const APlayerController* PC = World->GetFirstPlayerController())
+		{
+			const FVector RefLoc = PC->GetPawn() ? PC->GetPawn()->GetActorLocation() : PC->GetFocalLocation();
+			bNearPlayer = (FVector::DistSquared2D(RefLoc, GetActorLocation()) <= (16000.0f * 16000.0f));
+		}
+		if (!bNearPlayer)
+		{
+			bUseLiveRagdoll = false;
+		}
+	}
+
+	if (!bUseLiveRagdoll)
+	{
+		CharMesh->bPauseAnims = true;
+		CharMesh->bNoSkeletonUpdate = true;
+		CharMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		CharMesh->SetRelativeLocation(FVector(0.0f, 0.0f, -DefaultCapsuleHalfHeightCm + 14.0f));
+		CharMesh->SetRelativeRotation(FRotator(86.0f, -90.0f, 0.0f));
+		CharMesh->SetComponentTickEnabled(false);
+		bRagdollSettling = false;
+		bRagdollFrozen = true;
+		return;
+	}
+
+	// Pause animation evaluation before activating Chaos physics so the final anim frame hands off seamlessly.
+	CharMesh->bPauseAnims = true;
+	CharMesh->bNoSkeletonUpdate = false;
+	CharMesh->SetComponentTickEnabled(true);
+	CharMesh->SetComponentTickInterval(0.0f);
+
+	// Give the feet a tiny +3 cm upward clearance so foot/calf capsules never start penetrating sloped
+	// single-sided DynamicMesh terrain on frame 0 of ragdoll activation.
+	CharMesh->AddWorldOffset(FVector(0.0f, 0.0f, 3.0f), false, nullptr, ETeleportType::TeleportPhysics);
+
+	// Strict corpse collision responses: block world terrain/static geometry & visibility traces, ignore pawns,
+	// camera, and other physics bodies so multi-corpse pileups never jitter or explode.
+	CharMesh->SetCollisionObjectType(ECC_PhysicsBody);
+	CharMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	CharMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+	CharMesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+	CharMesh->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+	CharMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	CharMesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	CharMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	CharMesh->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
+
+	CharMesh->SetAllBodiesSimulatePhysics(true);
+	CharMesh->SetSimulatePhysics(true);
+	CharMesh->SetAllBodiesPhysicsBlendWeight(1.0f);
+	CharMesh->WakeAllRigidBodies();
+
+	FVector SlumpVelocity = FVector::ZeroVector;
+	if (ThreatSource && ThreatSource != this)
+	{
+		const FVector AwayDir2D = (GetActorLocation() - ThreatSource->GetActorLocation()).GetSafeNormal2D();
+		SlumpVelocity = AwayDir2D * 38.0f; // Gentle <= 0.38 m/s grounded slump, zero vertical launch
+	}
+
+	CharMesh->SetAllPhysicsLinearVelocity(SlumpVelocity, /*bAddToCurrent=*/false);
+	CharMesh->SetAllPhysicsAngularVelocityInDegrees(FVector::ZeroVector, /*bAddToCurrent=*/false);
+
+	for (FBodyInstance* BI : CharMesh->Bodies)
+	{
+		if (!BI)
+		{
+			continue;
+		}
+		BI->LinearDamping = 2.4f;
+		BI->AngularDamping = 4.5f;
+		BI->UpdateDampingProperties();
+		BI->SetMaxDepenetrationVelocity(60.0f);
+		BI->SetMaxAngularVelocityInRadians(FMath::DegreesToRadians(240.0f), /*bAddToCurrent=*/false);
+		BI->SetUseCCD(true);
+		BI->SleepFamily = ESleepFamily::Sensitive;
+		BI->CustomSleepThresholdMultiplier = 2.5f;
+		BI->PositionSolverIterationCount = 12;
+		BI->VelocitySolverIterationCount = 4;
+		BI->StabilizationThresholdMultiplier = 2.0f;
+	}
+
+	// Stabilize joint constraints with projection + pure SLERP angular velocity damping (zero stiffness) so limbs
+	// collapse naturally under gravity without stretching, popping, or flailing on sloped terrain.
+	for (FConstraintInstance* CI : CharMesh->Constraints)
+	{
+		if (!CI)
+		{
+			continue;
+		}
+		CI->ProfileInstance.bEnableProjection = true;
+		CI->ProfileInstance.ProjectionLinearTolerance = 2.0f;
+		CI->ProfileInstance.ProjectionAngularTolerance = 10.0f;
+		CI->ProfileInstance.bEnableShockPropagation = true;
+		CI->SetAngularDriveMode(EAngularDriveMode::SLERP);
+		CI->SetAngularVelocityDriveSLERP(true);
+		CI->SetAngularDriveParams(0.0f, 35.0f, 120.0f);
+	}
+
+	bRagdollSettling = true;
+	bRagdollFrozen = false;
+	RagdollElapsedSeconds = 0.0f;
+	RagdollCalmSeconds = 0.0f;
+	LastRagdollDampingRampTime = 0.0f;
+
+	// Ensure actor tick stays active while the ragdoll settles (even if a Tier-2 bot woke nearby)
+	SetActorTickEnabled(true);
+	SetActorTickInterval(0.0f);
+}
+
+void ATributeCharacter::UpdateDeadRagdollSettling(float DeltaSeconds)
+{
+	USkeletalMeshComponent* CharMesh = GetMesh();
+	if (!CharMesh || !CharMesh->IsSimulatingPhysics())
+	{
+		bRagdollSettling = false;
+		return;
+	}
+
+	RagdollElapsedSeconds += DeltaSeconds;
+
+	const FName PelvisBone(TEXT("pelvis"));
+	FBodyInstance* PelvisBI = CharMesh->GetBodyInstance(PelvisBone);
+	if (!PelvisBI && !CharMesh->Bodies.IsEmpty())
+	{
+		PelvisBI = CharMesh->Bodies[0];
+	}
+
+	// 1. Ground-clip safety guard against single-sided DynamicMesh terrain seams
+	if (PelvisBI)
+	{
+		if (const UWorld* World = GetWorld())
+		{
+			const FVector PelvisLoc = PelvisBI->GetUnrealWorldTransform().GetLocation();
+			FCollisionQueryParams GroundParams(SCENE_QUERY_STAT(CornucopiaRagdollGroundGuard), /*bTraceComplex=*/true,
+			                                   this);
+			FHitResult GroundHit;
+			if (World->LineTraceSingleByChannel(GroundHit, PelvisLoc + FVector(0.0f, 0.0f, 140.0f),
+			                                    PelvisLoc - FVector(0.0f, 0.0f, 180.0f), ECC_WorldStatic, GroundParams))
+			{
+				const float MinSafeZ = static_cast<float>(GroundHit.ImpactPoint.Z) + 7.5f;
+				if (PelvisLoc.Z < MinSafeZ)
+				{
+					const float LiftZ = (MinSafeZ + 3.0f) - static_cast<float>(PelvisLoc.Z);
+					CharMesh->AddWorldOffset(FVector(0.0f, 0.0f, LiftZ), false, nullptr,
+					                         ETeleportType::TeleportPhysics);
+					FVector CurVel = PelvisBI->GetUnrealWorldVelocity();
+					if (CurVel.Z < 0.0f)
+					{
+						CurVel.Z = 0.0f;
+						CharMesh->SetAllPhysicsLinearVelocity(CurVel * 0.35f, /*bAddToCurrent=*/false);
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Progressive slope anti-slide damping after initial 0.75 s fall so bodies settle naturally on hillsides
+	if (RagdollElapsedSeconds >= 0.75f && (RagdollElapsedSeconds - LastRagdollDampingRampTime) >= 0.25f)
+	{
+		LastRagdollDampingRampTime = RagdollElapsedSeconds;
+		const float RampAlpha = FMath::Clamp((RagdollElapsedSeconds - 0.75f) / 1.75f, 0.0f, 1.0f);
+		const float NewLinDamp = FMath::Lerp(2.4f, 9.5f, RampAlpha);
+		const float NewAngDamp = FMath::Lerp(4.5f, 14.5f, RampAlpha);
+		for (FBodyInstance* BI : CharMesh->Bodies)
+		{
+			if (BI)
+			{
+				BI->LinearDamping = NewLinDamp;
+				BI->AngularDamping = NewAngDamp;
+				BI->UpdateDampingProperties();
+			}
+		}
+	}
+
+	// 3. Measure residual motion across pelvis & torso; freeze cleanly once settled (or hard cap at 4.0 s)
+	float MaxLinearSpeed = 0.0f;
+	float MaxAngularSpeedDeg = 0.0f;
+	if (PelvisBI)
+	{
+		MaxLinearSpeed = static_cast<float>(PelvisBI->GetUnrealWorldVelocity().Size());
+		MaxAngularSpeedDeg =
+		    static_cast<float>(PelvisBI->GetUnrealWorldAngularVelocityInRadians().Size() * (180.0 / PI));
+	}
+
+	if (RagdollElapsedSeconds >= 0.55f && MaxLinearSpeed < 12.0f && MaxAngularSpeedDeg < 22.0f)
+	{
+		RagdollCalmSeconds += DeltaSeconds;
+	}
+	else
+	{
+		RagdollCalmSeconds = 0.0f;
+	}
+
+	if (RagdollCalmSeconds >= 0.55f || RagdollElapsedSeconds >= 4.0f)
+	{
+		FreezeSettledRagdoll();
+	}
+}
+
+void ATributeCharacter::FreezeSettledRagdoll()
+{
+	if (bRagdollFrozen)
+	{
+		return;
+	}
+
+	bRagdollSettling = false;
+	bRagdollFrozen = true;
+
+	if (USkeletalMeshComponent* CharMesh = GetMesh())
+	{
+		for (FBodyInstance* BI : CharMesh->Bodies)
+		{
+			if (BI)
+			{
+				BI->SetUseCCD(false);
+			}
+		}
+		// Lock final simulated bone transforms in place, sleep & disable Chaos physics to guarantee zero post-rest
+		// jitter, sliding, or ongoing CPU overhead while preserving Visibility queries for arrows/inspection.
+		CharMesh->bPauseAnims = true;
+		CharMesh->bNoSkeletonUpdate = true;
+		CharMesh->PutAllRigidBodiesToSleep();
+		CharMesh->SetAllBodiesSimulatePhysics(false);
+		CharMesh->SetSimulatePhysics(false);
+		CharMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		CharMesh->SetComponentTickEnabled(false);
+	}
+
+	if (!IsPlayerControlled())
+	{
+		SetActorTickEnabled(false);
+	}
 }
 
 // =========================================================================
@@ -2752,12 +2975,11 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 					// On UE Mannequin hand_r: -X = fingers/forward, +Z = thumb/up, +Y = palm/inward.
 					if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
 					{
-						// Long spear shaft seated squarely in palm, aligned nearly inline with forearm for straight
-						// thrusts along the player's aim vector.
-						BaseRelLoc = FVector(-8.5f, 2.5f, 0.5f);
-						BaseRelRot =
-						    FRotationMatrix::MakeFromXZ(FVector(-0.995f, 0.0f, 0.10f), FVector(0.10f, 0.0f, 0.995f))
-						        .Rotator();
+						// Long spear shaft seated squarely in palm, collinear with hand_r -X/+Z (zero cant/drift)
+						// so WPN_HuntingSpear & WPN_ImprovisedSpear thrust dead-straight through the crosshair.
+						BaseRelLoc = FVector(-6.5f, 2.2f, 0.0f);
+						BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-1.0f, 0.0f, 0.0f), FVector(0.0f, 0.0f, 1.0f))
+						                 .Rotator();
 					}
 					else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Hatchet)
 					{

@@ -3,6 +3,7 @@
 #include "AI/Tasks/CornucopiaBTTasks.h"
 #include "AI/TributeTrustSubsystem.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
+#include "Arena/ArenaHazardZoneActor.h"
 #include "Arena/ArenaWaypointGraph.h"
 #include "Arena/CornucopiaGenerator.h"
 #include "Arena/LootPickupActor.h"
@@ -919,7 +920,8 @@ ETributeAITacticalState ATributeAIController::EvaluateAndSyncTacticalState()
 	    Attrs ? FMath::Clamp(Attrs->GetHydration() / FMath::Max(1.0f, Attrs->GetMaxHydration()), 0.0f, 1.0f) : 1.0f;
 	const float BleedRate = Attrs ? Attrs->GetBleedRate() : 0.0f;
 	const float SafeZoneR = GetCurrentSafeZoneRadiusCm();
-	const float DistFromCenter = static_cast<float>(Tribute->GetActorLocation().Size2D());
+	const FVector SafeZoneCenter = GetCurrentSafeZoneCenter();
+	const float DistFromCenter = static_cast<float>(FVector::Dist2D(Tribute->GetActorLocation(), SafeZoneCenter));
 	const bool bOutsideSafeZone = (DistFromCenter > SafeZoneR * 0.90f);
 
 	const AActor* Threat = CurrentThreatActor.Get();
@@ -1371,6 +1373,10 @@ float ATributeAIController::GetCurrentSafeZoneRadiusCm() const
 	{
 		return 42000.0f;
 	}
+	if (const AArenaHazardZoneActor* Zone = AArenaHazardZoneActor::FindActiveHazardZone(World))
+	{
+		return Zone->GetCurrentSafeRadiusCm();
+	}
 	if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
 	{
 		const bool bQuarterQuell = (GS->GetMatchMode() == EMatchMode::QuarterQuell48);
@@ -1391,6 +1397,15 @@ float ATributeAIController::GetCurrentSafeZoneRadiusCm() const
 		}
 	}
 	return 42000.0f;
+}
+
+FVector ATributeAIController::GetCurrentSafeZoneCenter() const
+{
+	if (const AArenaHazardZoneActor* Zone = AArenaHazardZoneActor::FindActiveHazardZone(GetWorld()))
+	{
+		return Zone->GetCurrentSafeCenter();
+	}
+	return FVector::ZeroVector;
 }
 
 ATributeCharacter* ATributeAIController::GetControlledTribute() const
@@ -1670,7 +1685,8 @@ void ATributeAIController::SyncBlackboardState()
 	const bool bLocked = Tribute ? Tribute->IsPodiumLocked() : true;
 	const bool bArmed = Tribute && (Tribute->GetEquippedWeaponArchetype() != ECornucopiaWeaponArchetype::Unarmed);
 	const bool bOutsideZone =
-	    Tribute && (static_cast<float>(Tribute->GetActorLocation().Size2D()) > GetCurrentSafeZoneRadiusCm() * 0.90f);
+	    Tribute && (static_cast<float>(FVector::Dist2D(Tribute->GetActorLocation(), GetCurrentSafeZoneCenter())) >
+	                GetCurrentSafeZoneRadiusCm() * 0.90f);
 
 	BB->SetValueAsEnum(CornucopiaAIBlackboardKeys::TacticalState, static_cast<uint8>(CurrentTacticalState));
 	BB->SetValueAsObject(CornucopiaAIBlackboardKeys::TargetEnemy, CurrentThreatActor.Get());

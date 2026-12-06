@@ -168,9 +168,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI|Navigation")
 	void TriggerUnstuckRecovery();
 
-	/** Resolves current match safe zone radius (cm) matching §2.3 collapse curves. */
+	/** Resolves current match safe zone radius (cm) from AArenaHazardZoneActor (or §2.3 fallback). */
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|AI")
 	float GetCurrentSafeZoneRadiusCm() const;
+
+	/** Resolves current match safe zone center from AArenaHazardZoneActor (or origin fallback). */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|AI")
+	FVector GetCurrentSafeZoneCenter() const;
 
 	/** Deterministic per-bot RNG helper (never touches shared terrain/loot/token streams). */
 	FRandomStream& GetBotRng() { return BotRng; }

@@ -2,8 +2,10 @@
 #include "AI/AISignificanceSubsystem.h"
 #include "AI/TributeAIController.h"
 #include "AI/TributeTrustSubsystem.h"
-#include "Arena/CornucopiaGenerator.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
+#include "Arena/ArenaHazardZoneActor.h"
+#include "Arena/CornucopiaGenerator.h"
+#include "Gamemaker/GamemakerDirectorSubsystem.h"
 #include "Blueprint/UserWidget.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Character/CraftingComponent.h"
@@ -1525,6 +1527,96 @@ void ATributePlayerController::CornucopiaForceAliveCount(int32 NewAliveCount)
 	if (GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(4124, 10.0f, FColor::Orange, Msg);
+	}
+#endif
+}
+
+void ATributePlayerController::CornucopiaForceZonePhase(int32 PhaseIndex)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	AArenaHazardZoneActor* Zone = AArenaHazardZoneActor::FindActiveHazardZone(World);
+	if (!IsValid(Zone))
+	{
+		UE_LOG(LogCornucopia, Warning, TEXT("CornucopiaForceZonePhase: No AArenaHazardZoneActor in world."));
+		return;
+	}
+
+	const bool bOk = Zone->ForceZonePhase(PhaseIndex);
+	const FString Msg =
+	    bOk ? Zone->FormatZoneSummary() : FString::Printf(TEXT("Invalid PhaseIndex=%d (expected 0..5)"), PhaseIndex);
+	UE_LOG(LogCornucopia, Warning, TEXT("CornucopiaForceZonePhase: %s"), *Msg);
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(4125, 10.0f, bOk ? FColor::Cyan : FColor::Red, Msg);
+	}
+#endif
+}
+
+void ATributePlayerController::CornucopiaTriggerGamemaker(const FString& EventID)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	UGamemakerDirectorSubsystem* GMDirector = World->GetSubsystem<UGamemakerDirectorSubsystem>();
+	if (!GMDirector)
+	{
+		return;
+	}
+
+	// Default PIE trigger location: 20 m ahead of player (so the player can immediately see & test the event in PIE!)
+	bool bHasExplicit = false;
+	FVector TargetLoc = FVector::ZeroVector;
+	if (const ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		const FRotator YawRot(0.0f, GetControlRotation().Yaw, 0.0f);
+		TargetLoc = Tribute->GetActorLocation() + YawRot.Vector() * 2000.0f;
+		bHasExplicit = true;
+	}
+
+	const FGamemakerDispatchResult Res =
+	    GMDirector->ForceTriggerEvent(FName(*EventID), bHasExplicit, TargetLoc, TEXT("ConsoleOverride"));
+	const FString Msg = Res.bTriggered ? FString::Printf(TEXT("Triggered %s (%s) at %s | Spawned=%d"),
+	                                                     *Res.EventRowName.ToString(), *Res.EventType.ToString(),
+	                                                     *Res.TargetLocation.ToCompactString(), Res.SpawnedActors.Num())
+	                                   : FString::Printf(TEXT("Failed to trigger Gamemaker event '%s'"), *EventID);
+	UE_LOG(LogCornucopia, Warning, TEXT("CornucopiaTriggerGamemaker: %s"), *Msg);
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(4126, 10.0f, Res.bTriggered ? FColor::Orange : FColor::Red, Msg);
+	}
+#endif
+}
+
+void ATributePlayerController::CornucopiaLogGamemaker()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	UGamemakerDirectorSubsystem* GMDirector = World->GetSubsystem<UGamemakerDirectorSubsystem>();
+	if (!GMDirector)
+	{
+		return;
+	}
+
+	const FString Summary = GMDirector->FormatDirectorSummary();
+	UE_LOG(LogCornucopia, Log, TEXT("CornucopiaLogGamemaker: %s"), *Summary);
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(4127, 10.0f, FColor::Yellow, Summary);
 	}
 #endif
 }

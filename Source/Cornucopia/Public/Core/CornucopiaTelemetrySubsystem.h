@@ -129,6 +129,9 @@ public:
 	void RecordElimination(const FEliminationTelemetryRecord& Record);
 	const TArray<FEliminationTelemetryRecord>& GetEliminations() const { return Eliminations; }
 	void RecordGamemakerTrigger(const FGamemakerTelemetryRecord& Record);
+	const TArray<FGamemakerTelemetryRecord>& GetGamemakerTriggers() const { return GamemakerEvents; }
+	void RecordZonePhaseTransition(const FGamemakerTelemetryRecord& Record);
+	const TArray<FGamemakerTelemetryRecord>& GetZonePhaseTransitions() const { return ZonePhaseTransitions; }
 	void RecordStuckAgentFlag(const FStuckAgentTelemetryRecord& Record);
 	void RecordAllianceEvent(const FAllianceTelemetryRecord& Record);
 	const TArray<FAllianceTelemetryRecord>& GetAllianceEvents() const { return AllianceEvents; }
@@ -145,6 +148,7 @@ private:
 	TMap<int32, FString> EquippedTokensByTributeId;
 	TArray<FEliminationTelemetryRecord> Eliminations;
 	TArray<FGamemakerTelemetryRecord> GamemakerEvents;
+	TArray<FGamemakerTelemetryRecord> ZonePhaseTransitions;
 	TArray<FStuckAgentTelemetryRecord> StuckAgentFlags;
 	TArray<FAllianceTelemetryRecord> AllianceEvents;
 	uint32 HeightfieldCRC32 = 0;

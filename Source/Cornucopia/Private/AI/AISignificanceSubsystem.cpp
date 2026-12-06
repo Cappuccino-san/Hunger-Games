@@ -3,6 +3,7 @@
 #include "AI/TributeTrustSubsystem.h"
 #include "AIController.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
+#include "Arena/ArenaHazardZoneActor.h"
 #include "Arena/ArenaWaypointGraph.h"
 #include "Arena/PodiumActor.h"
 #include "BrainComponent.h"
@@ -591,6 +592,11 @@ float UAISignificanceSubsystem::ResolveCurrentSafeZoneRadiusCm() const
 		return 42000.0f;
 	}
 
+	if (const AArenaHazardZoneActor* Zone = AArenaHazardZoneActor::FindActiveHazardZone(World))
+	{
+		return Zone->GetCurrentSafeRadiusCm();
+	}
+
 	// Mirror §2.3 collapse curve radii by active zone phase so Tier-2 bots converge inward naturally
 	if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
 	{
@@ -615,8 +621,18 @@ float UAISignificanceSubsystem::ResolveCurrentSafeZoneRadiusCm() const
 	return 42000.0f;
 }
 
+FVector UAISignificanceSubsystem::ResolveCurrentSafeZoneCenter() const
+{
+	if (const AArenaHazardZoneActor* Zone = AArenaHazardZoneActor::FindActiveHazardZone(GetWorld()))
+	{
+		return Zone->GetCurrentSafeCenter();
+	}
+	return FVector::ZeroVector;
+}
+
 int32 UAISignificanceSubsystem::PickDeterministicWaypointGoal(const UArenaWaypointGraph* WaypointGraph,
-                                                              int32 CurrentNodeIdx, float SafeZoneRadiusCm)
+                                                              int32 CurrentNodeIdx, const FVector& SafeZoneCenter,
+                                                              float SafeZoneRadiusCm)
 {
 	if (!WaypointGraph || !WaypointGraph->IsValidated())
 	{
@@ -640,8 +656,8 @@ int32 UAISignificanceSubsystem::PickDeterministicWaypointGoal(const UArenaWaypoi
 			continue;
 		}
 
-		const float DistSqFromOrigin = static_cast<float>(Node.WorldLocation.SizeSquared2D());
-		if (DistSqFromOrigin <= SafeZoneSq)
+		const float DistSqFromCenter = static_cast<float>(FVector::DistSquared2D(Node.WorldLocation, SafeZoneCenter));
+		if (DistSqFromCenter <= SafeZoneSq)
 		{
 			Candidates.Add(Node.NodeIndex);
 		}
@@ -649,8 +665,8 @@ int32 UAISignificanceSubsystem::PickDeterministicWaypointGoal(const UArenaWaypoi
 
 	if (Candidates.IsEmpty())
 	{
-		// Fallback to any reachable node nearest arena center
-		return WaypointGraph->FindNearestReachableNode(FVector::ZeroVector);
+		// Fallback to any reachable node nearest live safe zone center
+		return WaypointGraph->FindNearestReachableNode(SafeZoneCenter);
 	}
 
 	const int32 PickIdx = OffscreenAIRng.RandRange(0, Candidates.Num() - 1);
@@ -745,12 +761,13 @@ void UAISignificanceSubsystem::StepTier2BotGraphMovement(FAISignificanceRecord& 
 		}
 
 		// Re-plan path if empty, completed, or current goal now lies outside the shrinking safe zone
+		const FVector SafeCenter = ResolveCurrentSafeZoneCenter();
 		bool bNeedsNewGoal =
 		    Record.PlannedWaypoints.IsEmpty() || !Record.PlannedWaypoints.IsValidIndex(Record.CurrentPathStepIndex);
 		if (!bNeedsNewGoal && WaypointGraph->GetNodes().IsValidIndex(Record.GoalWaypointNodeIndex))
 		{
 			const FVector& GoalLoc = WaypointGraph->GetNodes()[Record.GoalWaypointNodeIndex].WorldLocation;
-			if (GoalLoc.Size2D() > SafeZoneRadiusCm * 1.05f)
+			if (FVector::Dist2D(GoalLoc, SafeCenter) > SafeZoneRadiusCm * 1.05f)
 			{
 				bNeedsNewGoal = true;
 			}
@@ -758,8 +775,8 @@ void UAISignificanceSubsystem::StepTier2BotGraphMovement(FAISignificanceRecord& 
 
 		if (bNeedsNewGoal)
 		{
-			const int32 GoalIdx =
-			    PickDeterministicWaypointGoal(WaypointGraph, Record.CurrentWaypointNodeIndex, SafeZoneRadiusCm);
+			const int32 GoalIdx = PickDeterministicWaypointGoal(WaypointGraph, Record.CurrentWaypointNodeIndex,
+			                                                    SafeCenter, SafeZoneRadiusCm);
 			if (GoalIdx != INDEX_NONE && WaypointGraph->GetNodes().IsValidIndex(GoalIdx))
 			{
 				Record.GoalWaypointNodeIndex = GoalIdx;

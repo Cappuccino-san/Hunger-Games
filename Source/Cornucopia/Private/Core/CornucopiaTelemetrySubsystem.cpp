@@ -26,6 +26,7 @@ void UCornucopiaTelemetrySubsystem::BeginMatchSession(const FMatchConfiguration&
 	EquippedTokensByTributeId = InEquippedTokens;
 	Eliminations.Reset();
 	GamemakerEvents.Reset();
+	ZonePhaseTransitions.Reset();
 	StuckAgentFlags.Reset();
 	AllianceEvents.Reset();
 	UnnavigableSpawnCount = 0;
@@ -80,10 +81,13 @@ void UCornucopiaTelemetrySubsystem::RecordElimination(const FEliminationTelemetr
 
 void UCornucopiaTelemetrySubsystem::RecordGamemakerTrigger(const FGamemakerTelemetryRecord& Record)
 {
-	if (bSessionActive)
-	{
-		GamemakerEvents.Add(Record);
-	}
+	// Allow logging in standalone headless automation tests as well as active match sessions
+	GamemakerEvents.Add(Record);
+}
+
+void UCornucopiaTelemetrySubsystem::RecordZonePhaseTransition(const FGamemakerTelemetryRecord& Record)
+{
+	ZonePhaseTransitions.Add(Record);
 }
 
 void UCornucopiaTelemetrySubsystem::RecordStuckAgentFlag(const FStuckAgentTelemetryRecord& Record)
@@ -167,6 +171,7 @@ bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(int32 WinnerTributeId,
 	Root->SetArrayField(TEXT("Eliminations"), ElimValues);
 
 	TArray<TSharedPtr<FJsonValue>> GmValues;
+	TArray<TSharedPtr<FJsonValue>> AllGamemakerTimelineValues;
 	for (const FGamemakerTelemetryRecord& G : GamemakerEvents)
 	{
 		const TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
@@ -177,8 +182,21 @@ bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(int32 WinnerTributeId,
 		Obj->SetNumberField(TEXT("Y"), G.TargetLocation.Y);
 		Obj->SetNumberField(TEXT("Z"), G.TargetLocation.Z);
 		GmValues.Add(MakeShared<FJsonValueObject>(Obj));
+		AllGamemakerTimelineValues.Add(MakeShared<FJsonValueObject>(Obj));
+	}
+	for (const FGamemakerTelemetryRecord& Z : ZonePhaseTransitions)
+	{
+		const TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+		Obj->SetNumberField(TEXT("Timestamp"), Z.MatchTimestampSeconds);
+		Obj->SetStringField(TEXT("EventRowName"), Z.EventRowName);
+		Obj->SetStringField(TEXT("TriggerReason"), Z.TriggerReason);
+		Obj->SetNumberField(TEXT("X"), Z.TargetLocation.X);
+		Obj->SetNumberField(TEXT("Y"), Z.TargetLocation.Y);
+		Obj->SetNumberField(TEXT("Z"), Z.TargetLocation.Z);
+		AllGamemakerTimelineValues.Add(MakeShared<FJsonValueObject>(Obj));
 	}
 	Root->SetArrayField(TEXT("GamemakerTriggers"), GmValues);
+	Root->SetArrayField(TEXT("GamemakerEvents"), AllGamemakerTimelineValues);
 
 	TArray<TSharedPtr<FJsonValue>> StuckValues;
 	for (const FStuckAgentTelemetryRecord& S : StuckAgentFlags)

@@ -198,6 +198,13 @@ public:
 	bool IsStaminaRegenDelayElapsed() const;
 	bool IsPoiseRegenDelayElapsed() const;
 
+	/** Tracks ref-counted hazard sources (storm edge, firestorm, toxic fog, acid squall) for State.InHazard. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Hazards")
+	void SetHazardSourceOverlap(UObject* HazardSource, bool bIsOverlapping);
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Hazards")
+	bool IsInAnyHazard() const;
+
 	/** Optional clothing (+deg C) and nearby fire warmth (+deg C) offsets read by UMMC_VitalsDecay. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Survival")
 	void SetThermalModifiers(float InClothingModC, float InFireProximityC);
@@ -249,4 +256,6 @@ private:
 
 	float ClothingThermalModC = 0.0f;
 	float FireProximityThermalModC = 0.0f;
+
+	TSet<TWeakObjectPtr<UObject>> ActiveHazardSources;
 };

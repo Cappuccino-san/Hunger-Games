@@ -578,11 +578,13 @@ void UTributeAbilitySystemComponent::NotifyDamageTaken(float /*DamageAmount*/, c
 		const double Now = World->GetTimeSeconds();
 		LastDamageWorldTime = Now;
 
-		// Passive survival DOTs (bleed, toxicity, dehydration, starvation) must not cancel bandaging/antidote/crafting.
+		// Passive survival DOTs (bleed, toxicity, dehydration, starvation) and perimeter zone edge ticks must not
+		// cancel emergency bandaging/antidote consumption.
 		const bool bIsPassiveSurvivalDot = (DamageTag == CornucopiaTags::Damage_Survival_Bleed) ||
 		                                   (DamageTag == CornucopiaTags::Damage_Survival_Dehydration) ||
 		                                   (DamageTag == CornucopiaTags::Damage_Survival_Starvation) ||
-		                                   (DamageTag == CornucopiaTags::Damage_Survival_Toxicity);
+		                                   (DamageTag == CornucopiaTags::Damage_Survival_Toxicity) ||
+		                                   (DamageTag == CornucopiaTags::Damage_Hazard_Zone);
 		if (!bIsPassiveSurvivalDot)
 		{
 			LastInterruptingDamageWorldTime = Now;
@@ -790,6 +792,45 @@ void UTributeAbilitySystemComponent::SetThermalModifiers(float InClothingModC, f
 {
 	ClothingThermalModC = InClothingModC;
 	FireProximityThermalModC = InFireProximityC;
+}
+
+void UTributeAbilitySystemComponent::SetHazardSourceOverlap(UObject* HazardSource, bool bIsOverlapping)
+{
+	for (auto It = ActiveHazardSources.CreateIterator(); It; ++It)
+	{
+		if (!It->IsValid())
+		{
+			It.RemoveCurrent();
+		}
+	}
+
+	if (IsValid(HazardSource))
+	{
+		if (bIsOverlapping)
+		{
+			ActiveHazardSources.Add(HazardSource);
+		}
+		else
+		{
+			ActiveHazardSources.Remove(HazardSource);
+		}
+	}
+
+	const bool bShouldHaveTag = !ActiveHazardSources.IsEmpty();
+	const bool bHasTag = HasMatchingGameplayTag(CornucopiaTags::State_InHazard);
+	if (bShouldHaveTag && !bHasTag)
+	{
+		AddLooseGameplayTag(CornucopiaTags::State_InHazard);
+	}
+	else if (!bShouldHaveTag && bHasTag)
+	{
+		RemoveLooseGameplayTag(CornucopiaTags::State_InHazard);
+	}
+}
+
+bool UTributeAbilitySystemComponent::IsInAnyHazard() const
+{
+	return HasMatchingGameplayTag(CornucopiaTags::State_InHazard);
 }
 
 const UTributeAttributeSet* UTributeAbilitySystemComponent::GetTributeAttributes() const

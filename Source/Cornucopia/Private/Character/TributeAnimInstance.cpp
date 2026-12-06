@@ -146,9 +146,9 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 	switch (CachedWeaponArchetype)
 	{
 	case ECornucopiaWeaponArchetype::CombatKnife:
-		// Compact forward-guard skirmish stance with level forearm & natural wrist angle
-		Target.SpinePitchDeg = 6.5f + (bCachedIsSprinting ? 7.0f : 0.0f) + BreathSin * 0.8f;
-		Target.SpineYawDeg = 8.0f + SwingSin * 4.0f;
+		// Compact forward-guard skirmish stance squared dead-straight along aim/movement vector
+		Target.SpinePitchDeg = 5.5f + (bCachedIsSprinting ? 7.0f : 0.0f) + BreathSin * 0.75f;
+		Target.SpineYawDeg = SwingSin * 4.0f;
 		Target.UpperArmRDir = FVector(0.20f + SwingSin * 0.16f, 0.24f, -0.95f);
 		Target.LowerArmRDir = FVector(0.95f, -0.10f, 0.14f + BreathSin * 0.025f);
 		Target.HandRThumbUp = FVector(0.12f, -0.16f, 0.98f);
@@ -158,9 +158,9 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 		break;
 
 	case ECornucopiaWeaponArchetype::Hatchet:
-		// Grounded weighted chopper carry — elbow tucked naturally at side, wrist neutral-upright
-		Target.SpinePitchDeg = 5.0f + (bCachedIsSprinting ? 7.5f : 0.0f) + BreathSin * 0.85f;
-		Target.SpineYawDeg = 10.0f + SwingSin * 4.5f;
+		// Grounded weighted chopper carry squared forward — elbow tucked naturally at side
+		Target.SpinePitchDeg = 4.5f + (bCachedIsSprinting ? 7.5f : 0.0f) + BreathSin * 0.80f;
+		Target.SpineYawDeg = SwingSin * 4.5f;
 		Target.UpperArmRDir = FVector(0.16f + SwingSin * 0.22f, 0.25f, -0.95f);
 		Target.LowerArmRDir = FVector(0.88f, -0.05f, -0.12f + BreathSin * 0.025f);
 		Target.HandRThumbUp = FVector(0.10f, -0.10f, 0.99f);
@@ -170,21 +170,27 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 		break;
 
 	case ECornucopiaWeaponArchetype::Spear:
-		// Classic two-handed polearm guard aligned straight down the forward aim line
-		Target.SpinePitchDeg = 5.5f + (bCachedIsSprinting ? 7.0f : 0.0f) + BreathSin * 0.65f;
-		Target.SpineYawDeg = 14.0f + SwingSin * 3.0f;
-		Target.UpperArmRDir = FVector(-0.18f + SwingSin * 0.10f, 0.26f, -0.94f);
-		Target.LowerArmRDir = FVector(0.99f, -0.04f, 0.06f + BreathSin * 0.015f);
-		Target.HandRThumbUp = FVector(0.06f, -0.08f, 0.995f);
-		Target.UpperArmLDir = FVector(0.60f - SwingSin * 0.08f, -0.12f, -0.78f);
-		Target.LowerArmLDir = FVector(0.76f, 0.56f, 0.14f + BreathSin * 0.015f);
-		Target.HandLThumbUp = FVector(0.12f, 0.18f, 0.97f);
+	{
+		// Classic two-handed polearm guard squared straight down the forward aim line (zero rightward yaw bias)
+		const float SpearPitchRad = FMath::DegreesToRadians(FMath::Clamp(CachedAimPitch, -24.0f, 24.0f) * 0.35f);
+		const float PitchCos = FMath::Cos(SpearPitchRad);
+		const float PitchSin = FMath::Sin(SpearPitchRad);
+		Target.SpinePitchDeg = 4.5f + (bCachedIsSprinting ? 7.0f : 0.0f) + BreathSin * 0.60f;
+		Target.SpineYawDeg = SwingSin * 2.5f;
+		Target.UpperArmRDir = FVector(-0.22f + SwingSin * 0.08f, 0.22f, -0.95f);
+		Target.LowerArmRDir = FVector(0.996f * PitchCos, -0.045f, 0.02f + PitchSin + BreathSin * 0.012f);
+		Target.HandRForwardDir = FVector(0.998f * PitchCos, -0.048f, PitchSin);
+		Target.HandRThumbUp = FVector(0.0f, 0.0f, 1.0f);
+		Target.UpperArmLDir = FVector(0.64f - SwingSin * 0.06f, 0.04f, -0.76f);
+		Target.LowerArmLDir = FVector(0.74f, 0.64f, 0.14f + BreathSin * 0.012f);
+		Target.HandLThumbUp = FVector(0.10f, 0.16f, 0.98f);
 		break;
+	}
 
 	case ECornucopiaWeaponArchetype::RecurveBow:
-		// Relaxed upright bow carry in left hand, draw hand poised comfortably near hip
-		Target.SpinePitchDeg = 4.0f + (bCachedIsSprinting ? 7.5f : 0.0f) + BreathSin * 0.7f;
-		Target.SpineYawDeg = 6.0f + SwingSin * 3.5f;
+		// Relaxed upright bow carry in left hand squared straight forward, draw hand poised comfortably near hip
+		Target.SpinePitchDeg = 3.5f + (bCachedIsSprinting ? 7.5f : 0.0f) + BreathSin * 0.65f;
+		Target.SpineYawDeg = SwingSin * 3.5f;
 		Target.UpperArmLDir = FVector(0.28f + SwingSin * 0.14f, -0.20f, -0.94f);
 		Target.LowerArmLDir = FVector(0.86f, 0.18f, -0.10f + BreathSin * 0.02f);
 		Target.HandLThumbUp = FVector(0.0f, 0.0f, 1.0f);
@@ -194,9 +200,9 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 		break;
 
 	case ECornucopiaWeaponArchetype::ImprovisedSling:
-		// Skirmisher sling carry in right hand
-		Target.SpinePitchDeg = 4.5f + (bCachedIsSprinting ? 8.5f : 0.0f) + BreathSin * 0.8f;
-		Target.SpineYawDeg = 6.0f + SwingSin * 5.0f;
+		// Skirmisher sling carry squared straight forward in right hand
+		Target.SpinePitchDeg = 4.0f + (bCachedIsSprinting ? 8.5f : 0.0f) + BreathSin * 0.75f;
+		Target.SpineYawDeg = SwingSin * 4.5f;
 		Target.UpperArmRDir = FVector(0.18f + SwingSin * 0.28f, 0.34f, -0.92f);
 		Target.LowerArmRDir = FVector(0.65f, 0.20f, -0.46f);
 		Target.HandRThumbUp = FVector(0.25f, -0.20f, 0.94f);
@@ -442,25 +448,36 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 		switch (CachedSwingDirection)
 		{
 		case EMeleeSwingDirection::Thrust:
-			// Spear forward lunge thrust driving dead-straight down the aim axis
-			WindupPose.SpineYawDeg = 22.0f * HeavyScale;
-			WindupPose.SpinePitchDeg = -3.0f * HeavyScale;
-			WindupPose.ClavicleRReachDeg = -12.0f;
-			WindupPose.UpperArmRDir = FVector(-0.64f, 0.28f, -0.70f);
-			WindupPose.LowerArmRDir = FVector(0.995f, -0.02f, 0.04f);
-			WindupPose.HandRThumbUp = FVector(0.06f, -0.08f, 0.995f);
-			WindupPose.UpperArmLDir = FVector(0.80f, -0.10f, -0.22f);
-			WindupPose.LowerArmLDir = FVector(0.76f, 0.54f, 0.14f);
+		{
+			// Spear forward lunge thrust driving dead-straight through the crosshair aim line (zero off-axis drift)
+			const float ThrustPitchRad = FMath::DegreesToRadians(FMath::Clamp(CachedAimPitch, -28.0f, 28.0f) * 0.72f);
+			const float ThrustCos = FMath::Cos(ThrustPitchRad);
+			const float ThrustSin = FMath::Sin(ThrustPitchRad);
+			const FVector SpearLockDir(0.998f * ThrustCos, -0.048f, ThrustSin);
 
-			FollowPose.SpineYawDeg = -14.0f * HeavyScale;
-			FollowPose.SpinePitchDeg = 12.0f * HeavyScale;
-			FollowPose.ClavicleRReachDeg = 18.0f;
-			FollowPose.UpperArmRDir = FVector(0.985f, 0.04f, 0.04f);
-			FollowPose.LowerArmRDir = FVector(0.998f, 0.0f, 0.02f);
-			FollowPose.HandRThumbUp = FVector(0.04f, -0.08f, 0.995f);
-			FollowPose.UpperArmLDir = FVector(0.32f, -0.38f, -0.84f);
-			FollowPose.LowerArmLDir = FVector(0.72f, 0.44f, 0.14f);
+			WindupPose.SpineYawDeg = 10.0f * HeavyScale;
+			WindupPose.SpinePitchDeg = -2.0f * HeavyScale;
+			WindupPose.HeadYawDeg = -8.0f * HeavyScale;
+			WindupPose.ClavicleRReachDeg = -10.0f;
+			WindupPose.UpperArmRDir = FVector(-0.66f, 0.20f, -0.72f);
+			WindupPose.LowerArmRDir = SpearLockDir;
+			WindupPose.HandRForwardDir = SpearLockDir;
+			WindupPose.HandRThumbUp = FVector(0.0f, 0.0f, 1.0f);
+			WindupPose.UpperArmLDir = FVector(0.78f, 0.05f, -0.58f);
+			WindupPose.LowerArmLDir = FVector(0.74f, 0.64f, 0.08f);
+
+			FollowPose.SpineYawDeg = -6.0f * HeavyScale;
+			FollowPose.SpinePitchDeg = 8.0f * HeavyScale;
+			FollowPose.HeadYawDeg = 5.0f * HeavyScale;
+			FollowPose.ClavicleRReachDeg = 14.0f;
+			FollowPose.UpperArmRDir = FVector(0.992f * ThrustCos, -0.055f, 0.02f + ThrustSin);
+			FollowPose.LowerArmRDir = SpearLockDir;
+			FollowPose.HandRForwardDir = SpearLockDir;
+			FollowPose.HandRThumbUp = FVector(0.0f, 0.0f, 1.0f);
+			FollowPose.UpperArmLDir = FVector(0.28f, -0.30f, -0.91f);
+			FollowPose.LowerArmLDir = FVector(0.68f, 0.56f, 0.12f);
 			break;
+		}
 
 		case EMeleeSwingDirection::Overhead:
 			// Heavy overhead chop / cleave (Hatchet, Machete, Knife Heavy, Unarmed Hammer)
@@ -531,6 +548,14 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 			FTributeProceduralPoseState Out = From;
 			Out.UpperArmRDir = FMath::Lerp(From.UpperArmRDir, To.UpperArmRDir, T).GetSafeNormal();
 			Out.LowerArmRDir = FMath::Lerp(From.LowerArmRDir, To.LowerArmRDir, T).GetSafeNormal();
+			if (!From.HandRForwardDir.IsNearlyZero() && !To.HandRForwardDir.IsNearlyZero())
+			{
+				Out.HandRForwardDir = FMath::Lerp(From.HandRForwardDir, To.HandRForwardDir, T).GetSafeNormal();
+			}
+			else
+			{
+				Out.HandRForwardDir = To.HandRForwardDir;
+			}
 			Out.HandRThumbUp = FMath::Lerp(From.HandRThumbUp, To.HandRThumbUp, T).GetSafeNormal();
 			Out.UpperArmLDir = FMath::Lerp(From.UpperArmLDir, To.UpperArmLDir, T).GetSafeNormal();
 			Out.LowerArmLDir = FMath::Lerp(From.LowerArmLDir, To.LowerArmLDir, T).GetSafeNormal();
@@ -538,6 +563,7 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 			Out.SpinePitchDeg = FMath::Lerp(From.SpinePitchDeg, To.SpinePitchDeg, T);
 			Out.SpineYawDeg = FMath::Lerp(From.SpineYawDeg, To.SpineYawDeg, T);
 			Out.SpineRollDeg = FMath::Lerp(From.SpineRollDeg, To.SpineRollDeg, T);
+			Out.HeadYawDeg = FMath::Lerp(From.HeadYawDeg, To.HeadYawDeg, T);
 			Out.ClavicleRReachDeg = FMath::Lerp(From.ClavicleRReachDeg, To.ClavicleRReachDeg, T);
 			Out.ClavicleLReachDeg = FMath::Lerp(From.ClavicleLReachDeg, To.ClavicleLReachDeg, T);
 			return Out;
@@ -569,6 +595,18 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 	    SmoothDirInterp(CurrentPoseState.UpperArmRDir, Target.UpperArmRDir, ClampedDt, PoseInterpSpeed);
 	CurrentPoseState.LowerArmRDir =
 	    SmoothDirInterp(CurrentPoseState.LowerArmRDir, Target.LowerArmRDir, ClampedDt, PoseInterpSpeed);
+	if (!Target.HandRForwardDir.IsNearlyZero())
+	{
+		CurrentPoseState.HandRForwardDir =
+		    CurrentPoseState.HandRForwardDir.IsNearlyZero()
+		        ? Target.HandRForwardDir.GetSafeNormal()
+		        : SmoothDirInterp(CurrentPoseState.HandRForwardDir, Target.HandRForwardDir, ClampedDt,
+		                          FMath::Max(PoseInterpSpeed, 28.0f));
+	}
+	else
+	{
+		CurrentPoseState.HandRForwardDir = FVector::ZeroVector;
+	}
 	CurrentPoseState.HandRThumbUp =
 	    SmoothDirInterp(CurrentPoseState.HandRThumbUp, Target.HandRThumbUp, ClampedDt, PoseInterpSpeed);
 	CurrentPoseState.UpperArmLDir =
@@ -724,12 +762,12 @@ void FTributeAnimInstanceProxy::ApplyProceduralPoseOverrides(FPoseContext& Outpu
 		}
 	};
 
-	// Softly straighten Tutorial_Idle / Tutorial_Walk_Fwd's baked rifle-aim torso twist while preserving stride bob
-	BlendBoneTowardRef(Spine01Idx, 0.55f);
-	BlendBoneTowardRef(Spine02Idx, 0.72f);
-	BlendBoneTowardRef(Spine03Idx, 0.80f);
-	BlendBoneTowardRef(NeckIdx, 0.65f);
-	BlendBoneTowardRef(HeadIdx, 0.65f);
+	// Strongly neutralize Tutorial_Idle / Tutorial_Walk_Fwd's baked rifle-aim torso twist while preserving stride bob
+	BlendBoneTowardRef(Spine01Idx, 0.88f);
+	BlendBoneTowardRef(Spine02Idx, 0.94f);
+	BlendBoneTowardRef(Spine03Idx, 0.96f);
+	BlendBoneTowardRef(NeckIdx, 0.92f);
+	BlendBoneTowardRef(HeadIdx, 0.92f);
 
 	// Fully clear rifle-hold arm rotations on both arms
 	ResetBoneToRef(ClavicleLIdx);
@@ -746,14 +784,17 @@ void FTributeAnimInstanceProxy::ApplyProceduralPoseOverrides(FPoseContext& Outpu
 	ResetBoneToRef(LowerTwistRIdx);
 	ResetBoneToRef(HandRIdx);
 
-	// Step B: Build Component-Space pose & derive character basis directly from the skeleton's own shoulder line
-	FCSPose<FCompactPose> CSPose;
-	CSPose.InitPose(Output.Pose);
+	// Step B: Derive canonical Component-Space basis from the symmetric RefPose (NOT the baked rifle-twisted pose!)
+	// so Actor Forward (+X) always maps cleanly to MeshForward with 0.0 deg rightward drift.
+	FCompactPose RefPose;
+	RefPose.ResetToRefPose(BoneContainer);
+	FCSPose<FCompactPose> RefCSPose;
+	RefCSPose.InitPose(RefPose);
 
-	const FVector ShoulderL = CSPose.GetComponentSpaceTransform(UpperArmLIdx).GetLocation();
-	const FVector ShoulderR = CSPose.GetComponentSpaceTransform(UpperArmRIdx).GetLocation();
+	const FVector RefShoulderL = RefCSPose.GetComponentSpaceTransform(UpperArmLIdx).GetLocation();
+	const FVector RefShoulderR = RefCSPose.GetComponentSpaceTransform(UpperArmRIdx).GetLocation();
 	const FVector MeshUp = FVector::UpVector;
-	FVector MeshRight = (ShoulderR - ShoulderL).GetSafeNormal2D();
+	FVector MeshRight = (RefShoulderR - RefShoulderL).GetSafeNormal2D();
 	if (MeshRight.IsNearlyZero())
 	{
 		MeshRight = FVector(-1.0f, 0.0f, 0.0f);
@@ -762,6 +803,55 @@ void FTributeAnimInstanceProxy::ApplyProceduralPoseOverrides(FPoseContext& Outpu
 
 	auto CharToMeshCS = [&MeshForward, &MeshRight, &MeshUp](const FVector& CharVec) -> FVector
 	{ return (MeshForward * CharVec.X + MeshRight * CharVec.Y + MeshUp * CharVec.Z).GetSafeNormal(); };
+
+	auto ComputeYawCorrectionToMeshRightRad = [&MeshRight, &MeshUp](const FVector& CurrentRight2D) -> float
+	{
+		const FVector NormCurr = CurrentRight2D.GetSafeNormal2D();
+		if (NormCurr.IsNearlyZero())
+		{
+			return 0.0f;
+		}
+		const float SinA = static_cast<float>(FVector::DotProduct(FVector::CrossProduct(NormCurr, MeshRight), MeshUp));
+		const float CosA = static_cast<float>(FVector::DotProduct(NormCurr, MeshRight));
+		return FMath::Atan2(SinA, CosA);
+	};
+
+	FCSPose<FCompactPose> CSPose;
+	CSPose.InitPose(Output.Pose);
+
+	// Remove residual baked rifle-stance pelvis & shoulder yaw from Tutorial_Idle / Tutorial_Walk_Fwd so idle, walk,
+	// jog, sprint, and all melee ready stances face dead-straight along movement/aim direction.
+	if (PelvisIdx != INDEX_NONE && ThighLIdx != INDEX_NONE && ThighRIdx != INDEX_NONE)
+	{
+		const FVector ThighL = CSPose.GetComponentSpaceTransform(ThighLIdx).GetLocation();
+		const FVector ThighR = CSPose.GetComponentSpaceTransform(ThighRIdx).GetLocation();
+		const float HipCorrectionRad = ComputeYawCorrectionToMeshRightRad(ThighR - ThighL);
+		const float PelvisWeight = bCachedHasVelocity ? 0.72f : 0.92f;
+		const float MaxCorrectionRad = FMath::DegreesToRadians(bCachedHasVelocity ? 24.0f : 40.0f);
+		const float AppliedPelvisRad =
+		    FMath::Clamp(HipCorrectionRad * PelvisWeight, -MaxCorrectionRad, MaxCorrectionRad);
+		if (FMath::Abs(AppliedPelvisRad) > 0.005f)
+		{
+			ApplyCSBoneDeltaRotation(CSPose, PelvisIdx, FQuat(MeshUp, AppliedPelvisRad));
+		}
+	}
+
+	// Zero out any remaining torso shoulder-line yaw error across spine_01..03 before applying procedural yaw
+	{
+		const FVector CurrShoulderL = CSPose.GetComponentSpaceTransform(UpperArmLIdx).GetLocation();
+		const FVector CurrShoulderR = CSPose.GetComponentSpaceTransform(UpperArmRIdx).GetLocation();
+		const float ShoulderCorrectionRad = ComputeYawCorrectionToMeshRightRad(CurrShoulderR - CurrShoulderL);
+		if (FMath::Abs(ShoulderCorrectionRad) > 0.004f)
+		{
+			const FCompactPoseBoneIndex CorrSpineBones[3] = {Spine01Idx, Spine02Idx, Spine03Idx};
+			const float CorrWeights[3] = {0.28f, 0.36f, 0.36f};
+			for (int32 i = 0; i < 3; ++i)
+			{
+				ApplyCSBoneDeltaRotation(CSPose, CorrSpineBones[i],
+				                         FQuat(MeshUp, ShoulderCorrectionRad * CorrWeights[i]));
+			}
+		}
+	}
 
 	// Step C: Apply grounded lower-body posture for Crouch, Slide, and Airborne Jump/Fall
 	const float PostureBlend =
@@ -859,9 +949,24 @@ void FTributeAnimInstanceProxy::ApplyProceduralPoseOverrides(FPoseContext& Outpu
 	AlignLimbSegmentCS(CSPose, UpperArmRIdx, LowerArmRIdx, UpperR_CS);
 	AlignLimbSegmentCS(CSPose, LowerArmRIdx, HandRIdx, LowerR_CS, &NegThumbR_CS, EAxis::Y);
 
-	// Align hand_r thumb axis cleanly so attached weapons (CombatKnife/Hatchet/Spear/Sling) sit upright in grip
+	// Align hand_r forward (-X) and thumb (+Z) axes cleanly so attached weapons (especially Spear thrusts) stay
+	// locked straight along the forward aim line without inheriting UE Mannequin RefPose wrist cant.
 	{
 		FTransform HandRCS = CSPose.GetComponentSpaceTransform(HandRIdx);
+		bool bHandRModified = false;
+
+		if (!CurrentPoseState.HandRForwardDir.IsNearlyZero())
+		{
+			const FVector DesiredHandFwdCS = CharToMeshCS(CurrentPoseState.HandRForwardDir);
+			const FVector CurrentHandFwdCS = (-HandRCS.GetUnitAxis(EAxis::X)).GetSafeNormal();
+			if (!DesiredHandFwdCS.IsNearlyZero() && !CurrentHandFwdCS.IsNearlyZero())
+			{
+				const FQuat HandSwing = FQuat::FindBetweenNormals(CurrentHandFwdCS, DesiredHandFwdCS);
+				HandRCS.SetRotation((HandSwing * HandRCS.GetRotation()).GetNormalized());
+				bHandRModified = true;
+			}
+		}
+
 		const FVector FingersDir = (-HandRCS.GetUnitAxis(EAxis::X)).GetSafeNormal();
 		const FVector CurrentThumb = HandRCS.GetUnitAxis(EAxis::Z);
 		const FVector DesiredThumbProj =
@@ -872,6 +977,11 @@ void FTributeAnimInstanceProxy::ApplyProceduralPoseOverrides(FPoseContext& Outpu
 		{
 			const FQuat HandTwist = FQuat::FindBetweenNormals(CurrentThumbProj, DesiredThumbProj);
 			HandRCS.SetRotation((HandTwist * HandRCS.GetRotation()).GetNormalized());
+			bHandRModified = true;
+		}
+
+		if (bHandRModified)
+		{
 			const FBoneTransform HandRUpdate(HandRIdx, HandRCS);
 			CSPose.SafeSetCSBoneTransforms(MakeArrayView(&HandRUpdate, 1));
 		}

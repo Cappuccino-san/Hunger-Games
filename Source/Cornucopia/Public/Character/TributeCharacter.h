@@ -614,6 +614,9 @@ private:
 	void OnPodiumLockedTagChanged(const FGameplayTag Tag, int32 NewCount);
 	void HandleOutOfHealth(AActor* InstigatorActor, AActor* CauserActor, const FGameplayTag& DamageSourceTag,
 	                       float LethalDamage);
+	void InitializeDeathRagdoll(AActor* ThreatSource);
+	void UpdateDeadRagdollSettling(float DeltaSeconds);
+	void FreezeSettledRagdoll();
 
 	UFUNCTION()
 	void HandleGameStateCountdownReleased();
@@ -709,6 +712,11 @@ private:
 	bool bAwaitingArenaGeneration = false;
 	bool bPodiumLocked = false;
 	bool bIsDead = false;
+	bool bRagdollSettling = false;
+	bool bRagdollFrozen = false;
+	float RagdollElapsedSeconds = 0.0f;
+	float RagdollCalmSeconds = 0.0f;
+	float LastRagdollDampingRampTime = 0.0f;
 	bool bIsTrainingDummy = false;
 	bool bIsAISimulatedTribute = false;
 	EAISignificanceTier CurrentAISignificanceTier = EAISignificanceTier::Tier0_Full60Hz;

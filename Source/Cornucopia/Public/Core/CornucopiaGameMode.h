@@ -7,6 +7,7 @@
 #include "CornucopiaGameMode.generated.h"
 
 class ACornucopiaGenerator;
+class AArenaHazardZoneActor;
 class APodiumActor;
 class ATributeCharacter;
 class UArenaWaypointGraph;
@@ -43,6 +44,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
 	ACornucopiaGenerator* GetCornucopiaGenerator() const { return CornucopiaGenerator; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	AArenaHazardZoneActor* GetArenaHazardZone() const { return ArenaHazardZone; }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
 	APodiumActor* GetPodiumForTribute(int32 TributeIndex) const;
@@ -111,6 +115,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ACornucopiaGenerator> CornucopiaGenerator;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AArenaHazardZoneActor> ArenaHazardZone;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<APodiumActor>> SpawnedPodiums;

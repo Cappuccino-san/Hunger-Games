@@ -146,6 +146,19 @@ public:
 	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|AI")
 	void CornucopiaForceAliveCount(int32 NewAliveCount);
 
+	/** PIE debug command: forces AArenaHazardZoneActor directly to PhaseIndex [0..5]. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Gamemaker")
+	void CornucopiaForceZonePhase(int32 PhaseIndex);
+
+	/** PIE debug command: triggers a Gamemaker event (GM_Firestorm, GM_ToxicFog, GM_MuttationPack, GM_SponsorDrop,
+	 * GM_AcidSquall). */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Gamemaker")
+	void CornucopiaTriggerGamemaker(const FString& EventID);
+
+	/** PIE debug command: logs UGamemakerDirectorSubsystem stall timers, clusters, and live zone phase status. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Gamemaker")
+	void CornucopiaLogGamemaker();
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	UCornucopiaHUDWidget* GetCornucopiaHUDWidget() const { return HUDWidget; }
 

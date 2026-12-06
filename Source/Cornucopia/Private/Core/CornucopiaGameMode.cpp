@@ -3,8 +3,10 @@
 #include "AI/TributeAIController.h"
 #include "AI/TributeTrustSubsystem.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
+#include "Arena/ArenaHazardZoneActor.h"
 #include "Arena/CornucopiaGenerator.h"
 #include "Arena/PodiumActor.h"
+#include "Gamemaker/GamemakerDirectorSubsystem.h"
 #include "Character/TributeCharacter.h"
 #include "Character/TributePlayerController.h"
 #include "Core/CornucopiaGameState.h"
@@ -235,6 +237,29 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 		if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
 		{
 			TrustSub->InitializeMatrix(MatchConfig.GetTotalTributeCount(), MatchConfig.MatchSeed);
+		}
+
+		// Spawn/initialize AArenaHazardZoneActor (DT_ZonePhases 1080 s collapse) & UGamemakerDirectorSubsystem
+		// ([M3.04])
+		if (!IsValid(ArenaHazardZone))
+		{
+			ArenaHazardZone = AArenaHazardZoneActor::FindActiveHazardZone(World);
+		}
+		if (!IsValid(ArenaHazardZone))
+		{
+			FActorSpawnParameters ZoneParams;
+			ZoneParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ArenaHazardZone = World->SpawnActor<AArenaHazardZoneActor>(
+			    AArenaHazardZoneActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, ZoneParams);
+		}
+		if (IsValid(ArenaHazardZone))
+		{
+			ArenaHazardZone->InitializeForMatch(MatchConfig.MatchSeed, MatchConfig.MatchMode);
+		}
+
+		if (UGamemakerDirectorSubsystem* GMDirector = World->GetSubsystem<UGamemakerDirectorSubsystem>())
+		{
+			GMDirector->InitializeForMatch(MatchConfig.MatchSeed, MatchConfig.MatchMode);
 		}
 	}
 
@@ -917,6 +942,16 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 	if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
 	{
 		TrustSub->NotifyTributeEliminated(Victim->GetTributeId());
+	}
+
+	if (UGamemakerDirectorSubsystem* GMDirector = World->GetSubsystem<UGamemakerDirectorSubsystem>())
+	{
+		float EffTime = 0.0f;
+		if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
+		{
+			EffTime = FMath::Max(0.0f, GS->GetMatchClockSeconds() + AArenaHazardZoneActor::PodiumDurationOffsetSeconds);
+		}
+		GMDirector->NotifyEliminationOccurred(EffTime);
 	}
 
 	UE_LOG(LogCornucopia, Warning, TEXT("ACornucopiaGameMode::NotifyTributeEliminated Victim=%d Attacker=%d Tag=%s"),

@@ -27,6 +27,7 @@ UE_DEFINE_GAMEPLAY_TAG(State_Dodging, "State.Dodging");
 UE_DEFINE_GAMEPLAY_TAG(State_ParryStaggered, "State.ParryStaggered");
 UE_DEFINE_GAMEPLAY_TAG(State_Crafting, "State.Crafting");
 UE_DEFINE_GAMEPLAY_TAG(State_Consuming, "State.Consuming");
+UE_DEFINE_GAMEPLAY_TAG(State_InHazard, "State.InHazard");
 
 UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_MeleeLight, "Ability.Combat.MeleeLight");
 UE_DEFINE_GAMEPLAY_TAG(Ability_Combat_MeleeHeavy, "Ability.Combat.MeleeHeavy");
@@ -46,6 +47,7 @@ UE_DEFINE_GAMEPLAY_TAG(Damage_Hazard_Zone, "Damage.Hazard.Zone");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Hazard_Firestorm, "Damage.Hazard.Firestorm");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Hazard_ToxicFog, "Damage.Hazard.ToxicFog");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Hazard_Muttation, "Damage.Hazard.Muttation");
+UE_DEFINE_GAMEPLAY_TAG(Damage_Hazard_AcidSquall, "Damage.Hazard.AcidSquall");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Bleed, "Damage.Survival.Bleed");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Dehydration, "Damage.Survival.Dehydration");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Starvation, "Damage.Survival.Starvation");

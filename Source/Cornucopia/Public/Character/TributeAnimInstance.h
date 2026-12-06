@@ -25,6 +25,7 @@ struct CORNUCOPIA_API FTributeProceduralPoseState
 	// Character-space (X=Forward, Y=Right, Z=Up) desired unit vectors for limbs
 	FVector UpperArmRDir = FVector(0.06f, 0.22f, -0.97f);
 	FVector LowerArmRDir = FVector(0.26f, 0.04f, -0.96f);
+	FVector HandRForwardDir = FVector::ZeroVector; // Optional explicit hand_r -X aim axis (Zero = follow forearm)
 	FVector HandRThumbUp = FVector(0.35f, -0.35f, 0.87f);
 
 	FVector UpperArmLDir = FVector(0.06f, -0.22f, -0.97f);

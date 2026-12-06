@@ -1,6 +1,7 @@
 #include "AI/EQS/CornucopiaEQS.h"
 #include "AI/TributeAIController.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
+#include "Arena/ArenaHazardZoneActor.h"
 #include "Arena/ArenaWaypointGraph.h"
 #include "Arena/CornucopiaGenerator.h"
 #include "Arena/LootPickupActor.h"
@@ -22,6 +23,10 @@ float ResolveWorldSafeZoneRadiusCm(const UWorld* World)
 	{
 		return 42000.0f;
 	}
+	if (const AArenaHazardZoneActor* Zone = AArenaHazardZoneActor::FindActiveHazardZone(World))
+	{
+		return Zone->GetCurrentSafeRadiusCm();
+	}
 	if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
 	{
 		const bool bQuarterQuell = (GS->GetMatchMode() == EMatchMode::QuarterQuell48);
@@ -42,6 +47,15 @@ float ResolveWorldSafeZoneRadiusCm(const UWorld* World)
 		}
 	}
 	return 42000.0f;
+}
+
+FVector ResolveWorldSafeZoneCenter(const UWorld* World)
+{
+	if (const AArenaHazardZoneActor* Zone = AArenaHazardZoneActor::FindActiveHazardZone(World))
+	{
+		return Zone->GetCurrentSafeCenter();
+	}
+	return FVector::ZeroVector;
 }
 
 float SampleTerrainOrFallbackZ(const UWorld* World, float WorldX, float WorldY, float FallbackZ)
@@ -84,16 +98,17 @@ float FCornucopiaEQSEvaluator::EvaluateZoneSafetyScore(const UWorld* World, cons
                                                        float SafeZoneRadiusCm)
 {
 	const float EffectiveRadius = FMath::Max(1500.0f, SafeZoneRadiusCm);
-	const float DistFromOrigin = static_cast<float>(CandidateLocation.Size2D());
+	const FVector SafeCenter = ResolveWorldSafeZoneCenter(World);
+	const float DistFromCenter = static_cast<float>(FVector::Dist2D(CandidateLocation, SafeCenter));
 
 	// Strongly penalize locations outside the active safe zone
-	if (DistFromOrigin > EffectiveRadius)
+	if (DistFromCenter > EffectiveRadius)
 	{
-		const float Overshoot = (DistFromOrigin - EffectiveRadius) / EffectiveRadius;
+		const float Overshoot = (DistFromCenter - EffectiveRadius) / EffectiveRadius;
 		return FMath::Clamp(0.10f - Overshoot * 0.25f, 0.0f, 0.10f);
 	}
 
-	float Score = 1.0f - 0.35f * FMath::Clamp(DistFromOrigin / EffectiveRadius, 0.0f, 1.0f);
+	float Score = 1.0f - 0.35f * FMath::Clamp(DistFromCenter / EffectiveRadius, 0.0f, 1.0f);
 
 	if (World)
 	{
@@ -410,6 +425,7 @@ FVector FCornucopiaEQSEvaluator::FindSafeZoneConvergenceLocation(const UWorld* W
                                                                  bool bPreferOuterPerimeter)
 {
 	const float EffectiveSafeR = FMath::Max(2000.0f, SafeZoneRadiusCm * 0.85f);
+	const FVector SafeCenter = ResolveWorldSafeZoneCenter(World);
 
 	if (World)
 	{
@@ -420,7 +436,7 @@ FVector FCornucopiaEQSEvaluator::FindSafeZoneConvergenceLocation(const UWorld* W
 				if (Graph->IsValidated())
 				{
 					TArray<int32> Candidates;
-					const float MinR = bPreferOuterPerimeter ? FMath::Min(13000.0f, EffectiveSafeR * 0.45f) : 1800.0f;
+					const float MinR = bPreferOuterPerimeter ? FMath::Min(13000.0f, EffectiveSafeR * 0.45f) : 1200.0f;
 					const float MaxR = bPreferOuterPerimeter ? FMath::Min(24000.0f, EffectiveSafeR) : EffectiveSafeR;
 
 					for (const FArenaWaypointNode& Node : Graph->GetNodes())
@@ -429,14 +445,14 @@ FVector FCornucopiaEQSEvaluator::FindSafeZoneConvergenceLocation(const UWorld* W
 						{
 							continue;
 						}
-						const float R = static_cast<float>(Node.WorldLocation.Size2D());
+						const float R = static_cast<float>(FVector::Dist2D(Node.WorldLocation, SafeCenter));
 						if (R >= MinR && R <= MaxR && FVector::Dist2D(OriginLocation, Node.WorldLocation) >= 1800.0f)
 						{
 							if (bPreferOuterPerimeter)
 							{
 								// Prefer bolting outward along the tribute's own radial sector to avoid crossing center
-								const FVector OutwardDir = OriginLocation.GetSafeNormal2D();
-								const FVector NodeDir = Node.WorldLocation.GetSafeNormal2D();
+								const FVector OutwardDir = (OriginLocation - SafeCenter).GetSafeNormal2D();
+								const FVector NodeDir = (Node.WorldLocation - SafeCenter).GetSafeNormal2D();
 								if (!OutwardDir.IsNearlyZero() && FVector::DotProduct(OutwardDir, NodeDir) < 0.35f)
 								{
 									continue;
@@ -459,7 +475,7 @@ FVector FCornucopiaEQSEvaluator::FindSafeZoneConvergenceLocation(const UWorld* W
 	// Deterministic analytic fallback when no cooked WaypointGraph is present
 	if (bPreferOuterPerimeter)
 	{
-		FVector OutwardDir = OriginLocation.GetSafeNormal2D();
+		FVector OutwardDir = (OriginLocation - SafeCenter).GetSafeNormal2D();
 		if (OutwardDir.IsNearlyZero())
 		{
 			const float Yaw = BotRng.FRandRange(0.0f, UE_TWO_PI);
@@ -467,18 +483,18 @@ FVector FCornucopiaEQSEvaluator::FindSafeZoneConvergenceLocation(const UWorld* W
 		}
 		OutwardDir = OutwardDir.RotateAngleAxis(BotRng.FRandRange(-28.0f, 28.0f), FVector::UpVector).GetSafeNormal2D();
 		const float TargetR = FMath::Min(EffectiveSafeR, BotRng.FRandRange(14000.0f, 21000.0f));
-		FVector Goal = OutwardDir * TargetR;
+		FVector Goal = SafeCenter + OutwardDir * TargetR;
 		Goal.Z = SampleTerrainOrFallbackZ(World, static_cast<float>(Goal.X), static_cast<float>(Goal.Y),
 		                                  static_cast<float>(OriginLocation.Z));
 		return Goal;
 	}
 
-	const float DistOrigin = static_cast<float>(OriginLocation.Size2D());
-	if (DistOrigin > EffectiveSafeR)
+	const float DistFromCenter = static_cast<float>(FVector::Dist2D(OriginLocation, SafeCenter));
+	if (DistFromCenter > EffectiveSafeR)
 	{
-		// Pull strictly inward toward safe zone interior
-		const FVector InwardDir = (-OriginLocation).GetSafeNormal2D();
-		FVector Goal = InwardDir * FMath::Max(1500.0f, EffectiveSafeR * 0.55f);
+		// Pull strictly inward toward live safe zone center
+		const FVector InwardDir = (SafeCenter - OriginLocation).GetSafeNormal2D();
+		FVector Goal = SafeCenter - InwardDir * FMath::Max(800.0f, EffectiveSafeR * 0.45f);
 		Goal.Z = SampleTerrainOrFallbackZ(World, static_cast<float>(Goal.X), static_cast<float>(Goal.Y),
 		                                  static_cast<float>(OriginLocation.Z));
 		return Goal;
@@ -487,9 +503,9 @@ FVector FCornucopiaEQSEvaluator::FindSafeZoneConvergenceLocation(const UWorld* W
 	const float RandAngle = BotRng.FRandRange(0.0f, UE_TWO_PI);
 	const float StepR = BotRng.FRandRange(1800.0f, FMath::Min(5000.0f, EffectiveSafeR * 0.75f));
 	FVector Goal = OriginLocation + FVector(FMath::Cos(RandAngle) * StepR, FMath::Sin(RandAngle) * StepR, 0.0f);
-	if (Goal.Size2D() > EffectiveSafeR)
+	if (FVector::Dist2D(Goal, SafeCenter) > EffectiveSafeR)
 	{
-		Goal = Goal.GetSafeNormal2D() * (EffectiveSafeR * 0.80f);
+		Goal = SafeCenter + (Goal - SafeCenter).GetSafeNormal2D() * (EffectiveSafeR * 0.80f);
 	}
 	Goal.Z = SampleTerrainOrFallbackZ(World, static_cast<float>(Goal.X), static_cast<float>(Goal.Y),
 	                                  static_cast<float>(OriginLocation.Z));

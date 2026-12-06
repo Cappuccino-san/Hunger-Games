@@ -364,9 +364,23 @@ void UGA_MeleeAttack::ComputeCurrentWeaponSegment(ATributeCharacter* Tribute, fl
 	{
 	case EMeleeSwingDirection::Thrust:
 	{
-		// Forward spear thrust extending sharply out and peaking at alpha = 0.75
+		// Forward spear thrust extending sharply out and peaking at alpha = 0.75, converged cleanly through the
+		// crosshair centerline (supporting subtle terrain slope pitch for player aim).
 		const float ThrustFactor = FMath::Sin(ActiveAlpha * PI * 0.85f);
-		SwingDir = Forward;
+		const float AimPitchDeg =
+		    Tribute->IsPlayerControlled()
+		        ? FMath::Clamp(static_cast<float>(FRotator::NormalizeAxis(Tribute->GetBaseAimRotation().Pitch)), -28.0f,
+		                       28.0f)
+		        : 0.0f;
+		const float AimPitchRad = FMath::DegreesToRadians(AimPitchDeg);
+		const FVector AimCenterDir = (Forward * FMath::Cos(AimPitchRad) + Up * FMath::Sin(AimPitchRad)).GetSafeNormal();
+		const FVector CrosshairTarget =
+		    Tribute->GetActorLocation() + Up * 34.0f + AimCenterDir * FMath::Max(ReachCm, 220.0f);
+		SwingDir = (CrosshairTarget - ShoulderOrigin).GetSafeNormal();
+		if (SwingDir.IsNearlyZero())
+		{
+			SwingDir = AimCenterDir;
+		}
 		BaseExtend = 10.0f + 22.0f * ThrustFactor;
 		TipExtend = FMath::Lerp(ReachCm * 0.45f, ReachCm, ThrustFactor);
 		break;

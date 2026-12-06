@@ -1,0 +1,427 @@
+#include "Gamemaker/MuttationCharacter.h"
+#include "Character/TributeCharacter.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/DynamicMeshComponent.h"
+#include "Core/CornucopiaGameplayTags.h"
+#include "Core/CornucopiaModule.h"
+#include "DynamicMesh/DynamicMesh3.h"
+#include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GAS/TributeAbilitySystemComponent.h"
+#include "GAS/TributeAttributeSet.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "Perception/AISense_Hearing.h"
+
+namespace
+{
+void AppendHoundBox(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Center, const FVector3d& HalfExtents,
+                    const FVector4f& Color, int32 MatID)
+{
+	const double X0 = Center.X - HalfExtents.X;
+	const double X1 = Center.X + HalfExtents.X;
+	const double Y0 = Center.Y - HalfExtents.Y;
+	const double Y1 = Center.Y + HalfExtents.Y;
+	const double Z0 = Center.Z - HalfExtents.Z;
+	const double Z1 = Center.Z + HalfExtents.Z;
+
+	const int32 V[8] = {
+	    Mesh.AppendVertex(FVector3d(X0, Y0, Z0)), Mesh.AppendVertex(FVector3d(X1, Y0, Z0)),
+	    Mesh.AppendVertex(FVector3d(X1, Y1, Z0)), Mesh.AppendVertex(FVector3d(X0, Y1, Z0)),
+	    Mesh.AppendVertex(FVector3d(X0, Y0, Z1)), Mesh.AppendVertex(FVector3d(X1, Y0, Z1)),
+	    Mesh.AppendVertex(FVector3d(X1, Y1, Z1)), Mesh.AppendVertex(FVector3d(X0, Y1, Z1)),
+	};
+
+	UE::Geometry::FDynamicMeshNormalOverlay* Normals = Mesh.Attributes()->PrimaryNormals();
+	UE::Geometry::FDynamicMeshUVOverlay* UVs = Mesh.Attributes()->PrimaryUV();
+	UE::Geometry::FDynamicMeshColorOverlay* Colors = Mesh.Attributes()->PrimaryColors();
+	UE::Geometry::FDynamicMeshMaterialAttribute* MatAttr = Mesh.Attributes()->GetMaterialID();
+
+	auto EmitTri = [&](int32 A, int32 B, int32 C, const FVector3d& Hint)
+	{
+		const FVector3d P0 = Mesh.GetVertex(A);
+		const FVector3d P1 = Mesh.GetVertex(B);
+		const FVector3d P2 = Mesh.GetVertex(C);
+		FVector3d N = (P2 - P0).Cross(P1 - P0);
+		if (N.SquaredLength() <= UE_DOUBLE_SMALL_NUMBER)
+		{
+			return;
+		}
+		if (N.Dot(Hint) < 0.0)
+		{
+			Swap(B, C);
+			N = -N;
+		}
+		N.Normalize();
+		const int32 Tri = Mesh.AppendTriangle(A, B, C);
+		if (Tri < 0)
+		{
+			return;
+		}
+		const FVector3f FaceN(static_cast<float>(N.X), static_cast<float>(N.Y), static_cast<float>(N.Z));
+		const int32 N0 = Normals->AppendElement(FaceN);
+		const int32 N1 = Normals->AppendElement(FaceN);
+		const int32 N2 = Normals->AppendElement(FaceN);
+		Normals->SetTriangle(Tri, UE::Geometry::FIndex3i(N0, N1, N2));
+		const int32 U0 = UVs->AppendElement(FVector2f(0.0f, 0.0f));
+		const int32 U1 = UVs->AppendElement(FVector2f(1.0f, 0.0f));
+		const int32 U2 = UVs->AppendElement(FVector2f(0.5f, 1.0f));
+		UVs->SetTriangle(Tri, UE::Geometry::FIndex3i(U0, U1, U2));
+		const int32 C0 = Colors->AppendElement(Color);
+		const int32 C1 = Colors->AppendElement(Color);
+		const int32 C2 = Colors->AppendElement(Color);
+		Colors->SetTriangle(Tri, UE::Geometry::FIndex3i(C0, C1, C2));
+		if (MatAttr)
+		{
+			MatAttr->SetValue(Tri, MatID);
+		}
+	};
+
+	auto Quad = [&](int32 A, int32 B, int32 C, int32 D, const FVector3d& Hint)
+	{
+		EmitTri(A, B, C, Hint);
+		EmitTri(A, C, D, Hint);
+	};
+
+	Quad(V[4], V[5], V[6], V[7], FVector3d(0.0, 0.0, 1.0));
+	Quad(V[0], V[3], V[2], V[1], FVector3d(0.0, 0.0, -1.0));
+	Quad(V[1], V[2], V[6], V[5], FVector3d(1.0, 0.0, 0.0));
+	Quad(V[0], V[4], V[7], V[3], FVector3d(-1.0, 0.0, 0.0));
+	Quad(V[3], V[7], V[6], V[2], FVector3d(0.0, 1.0, 0.0));
+	Quad(V[0], V[1], V[5], V[4], FVector3d(0.0, -1.0, 0.0));
+}
+} // namespace
+
+AMuttationCharacter::AMuttationCharacter()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	AutoPossessAI = EAutoPossessAI::Disabled;
+
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->InitCapsuleSize(38.0f, 52.0f);
+		Capsule->SetCollisionObjectType(ECC_Pawn);
+		Capsule->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	}
+
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		MoveComp->bOrientRotationToMovement = true;
+		MoveComp->RotationRate = FRotator(0.0f, 720.0f, 0.0f);
+		MoveComp->MaxWalkSpeed = DefaultPursuitSpeedCmPerSec;
+		MoveComp->MaxAcceleration = 2600.0f;
+		MoveComp->MaxStepHeight = 45.0f;
+		MoveComp->SetWalkableFloorAngle(48.0f);
+	}
+
+	AbilitySystemComponent = CreateDefaultSubobject<UTributeAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
+	AttributeSet = CreateDefaultSubobject<UTributeAttributeSet>(TEXT("AttributeSet"));
+
+	HoundVisualMesh = CreateDefaultSubobject<UDynamicMeshComponent>(TEXT("HoundVisualMesh"));
+	HoundVisualMesh->SetupAttachment(RootComponent);
+	HoundVisualMesh->SetRelativeLocation(FVector(0.0f, 0.0f, -52.0f));
+	HoundVisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HoundVisualMesh->SetCanEverAffectNavigation(false);
+	HoundVisualMesh->SetCastShadow(true);
+}
+
+UAbilitySystemComponent* AMuttationCharacter::GetAbilitySystemComponent() const
+{
+	return AbilitySystemComponent;
+}
+
+void AMuttationCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (AbilitySystemComponent)
+	{
+		AbilitySystemComponent->InitAbilityActorInfo(this, this);
+	}
+	if (AttributeSet)
+	{
+		AttributeSet->SetMaxHealth(DefaultMaxHealth);
+		AttributeSet->SetHealth(DefaultMaxHealth);
+		OutOfHealthDelegateHandle =
+		    AttributeSet->OnOutOfHealth.AddUObject(this, &AMuttationCharacter::HandleOutOfHealth);
+	}
+
+	BuildProceduralHoundMesh();
+}
+
+void AMuttationCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (AttributeSet && OutOfHealthDelegateHandle.IsValid())
+	{
+		AttributeSet->OnOutOfHealth.Remove(OutOfHealthDelegateHandle);
+		OutOfHealthDelegateHandle.Reset();
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void AMuttationCharacter::InitializeHound(int32 InPackIndex, float InDurationSeconds, float InPursuitRadiusMeters,
+                                          float InBiteDamage, ATributeCharacter* InPreferredTarget)
+{
+	PackIndex = InPackIndex;
+	LifetimeDurationSeconds = FMath::Max(5.0f, InDurationSeconds);
+	PursuitRadiusMeters = FMath::Max(15.0f, InPursuitRadiusMeters);
+	BiteDamage = FMath::Max(4.0f, InBiteDamage);
+	CurrentTarget = InPreferredTarget;
+	ElapsedSeconds = 0.0f;
+	BiteCooldownRemaining = 0.25f;
+	TargetScanCooldownRemaining = 0.0f;
+	bInitialized = true;
+
+	if (UWorld* World = GetWorld())
+	{
+		UAISense_Hearing::ReportNoiseEvent(World, GetActorLocation(), 1.2f, this, 4500.0f,
+		                                   FName(TEXT("MuttationHowl")));
+	}
+}
+
+void AMuttationCharacter::BuildProceduralHoundMesh()
+{
+	if (!HoundVisualMesh)
+	{
+		return;
+	}
+
+	UE::Geometry::FDynamicMesh3 HoundDynMesh;
+	HoundDynMesh.EnableAttributes();
+	HoundDynMesh.Attributes()->EnablePrimaryColors();
+	HoundDynMesh.Attributes()->EnableMaterialID();
+
+	const FVector4f HideC(0.11f, 0.10f, 0.12f, 1.0f);
+	const FVector4f ArmorC(0.24f, 0.22f, 0.20f, 1.0f);
+	const FVector4f EyeC(0.98f, 0.14f, 0.08f, 1.0f);
+
+	// Muscular hound torso (+X forward)
+	AppendHoundBox(HoundDynMesh, FVector3d(0.0, 0.0, 56.0), FVector3d(44.0, 17.0, 18.0), HideC, 0);
+	// Armored shoulder crest
+	AppendHoundBox(HoundDynMesh, FVector3d(20.0, 0.0, 72.0), FVector3d(22.0, 19.0, 8.0), ArmorC, 1);
+	// Head & predatory snout
+	AppendHoundBox(HoundDynMesh, FVector3d(52.0, 0.0, 68.0), FVector3d(16.0, 13.0, 12.0), HideC, 0);
+	AppendHoundBox(HoundDynMesh, FVector3d(72.0, 0.0, 62.0), FVector3d(12.0, 8.0, 7.0), ArmorC, 1);
+	// Glowing crimson predator eyes
+	AppendHoundBox(HoundDynMesh, FVector3d(62.0, -9.0, 72.0), FVector3d(3.0, 3.0, 2.5), EyeC, 2);
+	AppendHoundBox(HoundDynMesh, FVector3d(62.0, +9.0, 72.0), FVector3d(3.0, 3.0, 2.5), EyeC, 2);
+	// Four muscular legs
+	AppendHoundBox(HoundDynMesh, FVector3d(28.0, -14.0, 24.0), FVector3d(7.0, 6.0, 24.0), HideC, 0);
+	AppendHoundBox(HoundDynMesh, FVector3d(28.0, +14.0, 24.0), FVector3d(7.0, 6.0, 24.0), HideC, 0);
+	AppendHoundBox(HoundDynMesh, FVector3d(-30.0, -14.0, 24.0), FVector3d(8.0, 6.0, 24.0), HideC, 0);
+	AppendHoundBox(HoundDynMesh, FVector3d(-30.0, +14.0, 24.0), FVector3d(8.0, 6.0, 24.0), HideC, 0);
+	// Tail
+	AppendHoundBox(HoundDynMesh, FVector3d(-56.0, 0.0, 62.0), FVector3d(18.0, 4.0, 4.0), HideC, 0);
+
+	HoundVisualMesh->SetMesh(MoveTemp(HoundDynMesh));
+
+	if (HoundMaterials.Num() < 3)
+	{
+		HoundMaterials.Reset();
+		UMaterialInterface* BaseMat =
+		    LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+		const FLinearColor Colors[3] = {
+		    FLinearColor(0.11f, 0.10f, 0.12f, 1.0f),
+		    FLinearColor(0.24f, 0.22f, 0.20f, 1.0f),
+		    FLinearColor(0.98f, 0.14f, 0.08f, 1.0f),
+		};
+		for (int32 s = 0; s < 3; ++s)
+		{
+			UMaterialInstanceDynamic* MID = BaseMat ? UMaterialInstanceDynamic::Create(BaseMat, this) : nullptr;
+			if (MID)
+			{
+				MID->SetVectorParameterValue(FName(TEXT("Color")), Colors[s]);
+				HoundVisualMesh->SetMaterial(s, MID);
+			}
+			HoundMaterials.Add(MID);
+		}
+	}
+}
+
+ATributeCharacter* AMuttationCharacter::SelectBestLivingTarget() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+
+	const FVector MyLoc = GetActorLocation();
+	const float MaxDistSq = (PursuitRadiusMeters * 100.0f) * (PursuitRadiusMeters * 100.0f);
+
+	ATributeCharacter* BestTarget = nullptr;
+	float BestDistSq = MaxDistSq;
+
+	for (TActorIterator<ATributeCharacter> It(const_cast<UWorld*>(World)); It; ++It)
+	{
+		ATributeCharacter* Tribute = *It;
+		if (!IsValid(Tribute) || Tribute->IsDead() || Tribute->IsPodiumLocked() || Tribute->IsTrainingDummy())
+		{
+			continue;
+		}
+		const float DistSq = static_cast<float>(FVector::DistSquared2D(MyLoc, Tribute->GetActorLocation()));
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			BestTarget = Tribute;
+		}
+	}
+	return BestTarget;
+}
+
+void AMuttationCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (bIsDead)
+	{
+		PostDeathDespawnTimer += DeltaSeconds;
+		if (PostDeathDespawnTimer >= 3.0f)
+		{
+			Destroy();
+		}
+		return;
+	}
+
+	if (!bInitialized || DeltaSeconds <= 0.0f)
+	{
+		return;
+	}
+
+	ElapsedSeconds += DeltaSeconds;
+	if (ElapsedSeconds >= LifetimeDurationSeconds)
+	{
+		Destroy();
+		return;
+	}
+
+	if (BiteCooldownRemaining > 0.0f)
+	{
+		BiteCooldownRemaining = FMath::Max(0.0f, BiteCooldownRemaining - DeltaSeconds);
+	}
+
+	TargetScanCooldownRemaining -= DeltaSeconds;
+	ATributeCharacter* Target = CurrentTarget.Get();
+	if (!IsValid(Target) || Target->IsDead() || Target->IsPodiumLocked() || TargetScanCooldownRemaining <= 0.0f)
+	{
+		TargetScanCooldownRemaining = 0.75f;
+		if (!IsValid(Target) || Target->IsDead() || Target->IsPodiumLocked())
+		{
+			CurrentTarget = SelectBestLivingTarget();
+			Target = CurrentTarget.Get();
+		}
+		else
+		{
+			// Opportunistically switch if another tribute is substantially closer
+			ATributeCharacter* Nearest = SelectBestLivingTarget();
+			if (IsValid(Nearest) && Nearest != Target)
+			{
+				const float CurrSq =
+				    static_cast<float>(FVector::DistSquared2D(GetActorLocation(), Target->GetActorLocation()));
+				const float NearSq =
+				    static_cast<float>(FVector::DistSquared2D(GetActorLocation(), Nearest->GetActorLocation()));
+				if (NearSq < CurrSq * 0.45f)
+				{
+					CurrentTarget = Nearest;
+					Target = Nearest;
+				}
+			}
+		}
+	}
+
+	if (!IsValid(Target))
+	{
+		return;
+	}
+
+	const FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
+	const float Dist2D = static_cast<float>(ToTarget.Size2D());
+	const FVector Dir2D = ToTarget.GetSafeNormal2D();
+
+	if (Dist2D <= BiteRangeCm)
+	{
+		if (!Dir2D.IsNearlyZero())
+		{
+			SetActorRotation(FRotator(0.0f, Dir2D.Rotation().Yaw, 0.0f));
+		}
+		if (BiteCooldownRemaining <= 0.0f)
+		{
+			TryExecuteBite(Target);
+		}
+	}
+	else if (!Dir2D.IsNearlyZero())
+	{
+		// Fast pursuit locomotion (works seamlessly both with CMC ticking and headless minimal worlds)
+		AddMovementInput(Dir2D, 1.0f);
+		const FRotator DesiredRot(0.0f, Dir2D.Rotation().Yaw, 0.0f);
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), DesiredRot, DeltaSeconds, 12.0f));
+	}
+}
+
+bool AMuttationCharacter::TryExecuteBite(ATributeCharacter* OverrideTarget)
+{
+	if (bIsDead)
+	{
+		return false;
+	}
+
+	ATributeCharacter* Victim = IsValid(OverrideTarget) ? OverrideTarget : CurrentTarget.Get();
+	if (!IsValid(Victim) || Victim->IsDead() || Victim->IsPodiumLocked())
+	{
+		return false;
+	}
+
+	const float Dist2D = static_cast<float>(FVector::Dist2D(GetActorLocation(), Victim->GetActorLocation()));
+	if (Dist2D > BiteRangeCm * 1.25f)
+	{
+		return false;
+	}
+
+	UTributeAbilitySystemComponent* VictimASC = Victim->GetTributeAbilitySystemComponent();
+	if (!VictimASC)
+	{
+		return false;
+	}
+
+	const FCombatDamageResult Res = VictimASC->ApplyCombatDamageViaGAS(
+	    BiteDamage, CornucopiaTags::Damage_Hazard_Muttation, this, this, /*PoiseDamage=*/16.0f, /*BleedApply=*/1.5f,
+	    /*ToxicityApply=*/0.0f, FName(TEXT("spine_02")));
+
+	BiteCooldownRemaining = BiteCooldownSeconds;
+	if (Res.bApplied)
+	{
+		++TotalBitesLanded;
+		Victim->SetLastCombatEventSummary(
+		    FString::Printf(TEXT("MUTTATION HOUND BITE (-%.1f HP, BLEED)"), Res.FinalHealthDamage));
+		return true;
+	}
+	return false;
+}
+
+void AMuttationCharacter::HandleOutOfHealth(AActor* /*InstigatorActor*/, AActor* /*CauserActor*/,
+                                            const FGameplayTag& /*DamageSourceTag*/, float /*LethalDamage*/)
+{
+	if (bIsDead)
+	{
+		return;
+	}
+	bIsDead = true;
+	PostDeathDespawnTimer = 0.0f;
+
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		MoveComp->StopMovementImmediately();
+		MoveComp->DisableMovement();
+	}
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	if (HoundVisualMesh)
+	{
+		HoundVisualMesh->SetRelativeRotation(FRotator(0.0f, 0.0f, 90.0f));
+	}
+	UE_LOG(LogCornucopia, Log, TEXT("AMuttationCharacter[%d] slain."), PackIndex);
+}

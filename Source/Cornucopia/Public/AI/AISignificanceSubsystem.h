@@ -218,8 +218,9 @@ private:
 	void HandleOffscreenElimination(ATributeCharacter* Attacker, ATributeCharacter* Victim,
 	                                const FGameplayTag& DamageTag);
 	float ResolveCurrentSafeZoneRadiusCm() const;
+	FVector ResolveCurrentSafeZoneCenter() const;
 	int32 PickDeterministicWaypointGoal(const UArenaWaypointGraph* WaypointGraph, int32 CurrentNodeIdx,
-	                                    float SafeZoneRadiusCm);
+	                                    const FVector& SafeZoneCenter, float SafeZoneRadiusCm);
 
 	UPROPERTY(Transient)
 	TArray<FAISignificanceRecord> TrackedBots;

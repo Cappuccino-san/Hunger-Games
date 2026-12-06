@@ -1,5 +1,6 @@
 #include "UI/CornucopiaHUDWidget.h"
 #include "AI/TributeTrustSubsystem.h"
+#include "Arena/ArenaHazardZoneActor.h"
 #include "Character/CraftingComponent.h"
 #include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
@@ -11,6 +12,7 @@
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
 #include "GAS/TributeTokenComponent.h"
+#include "Gamemaker/GamemakerDirectorSubsystem.h"
 #include "GameFramework/PlayerController.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -269,6 +271,9 @@ public:
 		const UWorld* World = Tribute->GetWorld();
 		const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
 		const UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
+		const UGamemakerDirectorSubsystem* GMDirector =
+		    World ? World->GetSubsystem<UGamemakerDirectorSubsystem>() : nullptr;
+		const AArenaHazardZoneActor* HazardZone = AArenaHazardZoneActor::FindActiveHazardZone(World);
 		const UTributeAttributeSet* Attrs = Tribute->GetTributeAttributeSet();
 		const UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent();
 		const UTributeTokenComponent* TokenComp = Tribute->GetTokenComponent();
@@ -413,6 +418,34 @@ public:
 				}
 			}
 
+			// Subtle diegetic compass beacon pip for active Silver Parachute Sponsor Drop ([M3.04])
+			if (GMDirector)
+			{
+				FVector DropLoc;
+				bool bDropLanded = false;
+				if (GMDirector->GetActiveSponsorDropLocation(DropLoc, bDropLanded))
+				{
+					const FVector ToDrop = DropLoc - Tribute->GetActorLocation();
+					const float DropYaw = FRotator::ClampAxis(ToDrop.Rotation().Yaw);
+					const float DeltaDeg = FMath::FindDeltaAngleDegrees(HeadingDeg, DropYaw);
+					if (FMath::Abs(DeltaDeg) <= HalfFovDeg - 4.0f)
+					{
+						const float PipX = Center.X + DeltaDeg * PixelsPerDeg;
+						const FVector2D PipC(PipX, CompassPos.Y + 8.0f);
+						TArray<FVector2D> DropDiamond = {
+						    PipC + FVector2D(0.0f, -5.0f), PipC + FVector2D(5.0f, 0.0f),  PipC + FVector2D(0.0f, 5.0f),
+						    PipC + FVector2D(-5.0f, 0.0f), PipC + FVector2D(0.0f, -5.0f),
+						};
+						FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 4, AllottedGeometry.ToPaintGeometry(),
+						                             DropDiamond, ESlateDrawEffect::None, HudGold, true, 1.75f);
+						const int32 DistM = FMath::RoundToInt(static_cast<float>(ToDrop.Size2D()) * 0.01f);
+						DrawHudTextCentered(OutDrawElements, LayerId + 4, AllottedGeometry,
+						                    FString::Printf(TEXT("DROP %dm"), DistM), FontMicro,
+						                    FVector2D(PipX, CompassPos.Y + CompassH - 9.0f), HudGold);
+					}
+				}
+			}
+
 			// Center heading numeric readout pill
 			const FVector2D HeadingBoxSize(46.0f, 18.0f);
 			const FVector2D HeadingBoxPos(Center.X - HeadingBoxSize.X * 0.5f, CompassPos.Y + CompassH - 2.0f);
@@ -452,7 +485,30 @@ public:
 			DrawHudTextRight(OutDrawElements, LayerId + 2, AllottedGeometry, FormatClockMMSS(ClockSec), FontMed,
 			                 RightWingPos + FVector2D(WingW - 8.0f, 9.0f), bCountdown ? HudGold : HudTextBright);
 
-			// Podium Lock countdown banner OR Betrayal Warning / Ally Pack Tension strip beneath compass
+			// Diegetic Safe-Zone / Storm Distance & Collapse Timer pill beneath right wing ([M3.04])
+			if (!bCountdown && HazardZone)
+			{
+				const float SignedOutM =
+				    HazardZone->GetSignedDistanceOutsideSafeZoneMeters(Tribute->GetActorLocation());
+				const bool bOutsideSafe = (SignedOutM > 0.0f);
+				const FString ZoneText =
+				    bOutsideSafe
+				        ? FString::Printf(TEXT("STORM +%.0fm  -%.1f/s"), SignedOutM, HazardZone->GetCurrentEdgeDPS())
+				        : FString::Printf(TEXT("SAFE %.0fm  //  %s"), FMath::Abs(SignedOutM),
+				                          *FormatClockMMSS(HazardZone->GetPhaseTimeRemainingSeconds()));
+				const TSharedRef<FSlateFontMeasure> ZoneMeasure =
+				    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+				const FVector2D ZoneTxtSz = ZoneMeasure->Measure(ZoneText, FontMicro);
+				const FVector2D ZonePillSz(FMath::Max(WingW, ZoneTxtSz.X + 16.0f), 20.0f);
+				const FVector2D ZonePillPos(RightWingPos.X + WingW - ZonePillSz.X, RightWingPos.Y + CompassH + 6.0f);
+				const FLinearColor ZoneAccent = bOutsideSafe ? HudCrimson : HudCyan;
+				DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, ZonePillPos, ZonePillSz, HudBgVoid,
+				            ZoneAccent, bOutsideSafe ? 1.5f : 1.0f);
+				DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry, ZoneText, FontMicro,
+				                    ZonePillPos + ZonePillSz * 0.5f, ZoneAccent);
+			}
+
+			// Podium Lock countdown banner OR Betrayal / Gamemaker Alert strip beneath compass
 			if (bCountdown)
 			{
 				const FVector2D BannerSize(460.0f, 24.0f);
@@ -465,44 +521,55 @@ public:
 				                    GS->GetCountdownRemainingSeconds()),
 				    FontMicro, BannerPos + BannerSize * 0.5f, HudGold);
 			}
-			else if (TrustSub && TrustSub->IsMatrixInitialized())
+			else
 			{
 				// Subtle Ally Pack indicator beneath left Alive wing when player belongs to a temporary pack
-				const TArray<int32> PlayerAllies = TrustSub->GetAllyTributeIds(Tribute->GetTributeId());
-				if (!PlayerAllies.IsEmpty())
+				if (TrustSub && TrustSub->IsMatrixInitialized())
 				{
-					const bool bEndgameTension = TrustSub->IsEndgameBetrayalPhaseActive();
-					FString MembersStr;
-					for (int32 a = 0; a < PlayerAllies.Num(); ++a)
+					const TArray<int32> PlayerAllies = TrustSub->GetAllyTributeIds(Tribute->GetTributeId());
+					if (!PlayerAllies.IsEmpty())
 					{
-						if (a > 0)
+						const bool bEndgameTension = TrustSub->IsEndgameBetrayalPhaseActive();
+						FString MembersStr;
+						for (int32 a = 0; a < PlayerAllies.Num(); ++a)
 						{
-							MembersStr += TEXT(",");
+							if (a > 0)
+							{
+								MembersStr += TEXT(",");
+							}
+							MembersStr += FString::Printf(TEXT("#%d"), PlayerAllies[a]);
 						}
-						MembersStr += FString::Printf(TEXT("#%d"), PlayerAllies[a]);
+						const FString PackText =
+						    bEndgameTension
+						        ? FString::Printf(TEXT("PACK (%d/%d): %s  //  ENDGAME TENSION"), PlayerAllies.Num() + 1,
+						                          UTributeTrustSubsystem::MaxAlliancePackSize, *MembersStr)
+						        : FString::Printf(TEXT("ALLIES (%d/%d): %s"), PlayerAllies.Num() + 1,
+						                          UTributeTrustSubsystem::MaxAlliancePackSize, *MembersStr);
+						const TSharedRef<FSlateFontMeasure> PackMeasure =
+						    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+						const FVector2D PackTxtSz = PackMeasure->Measure(PackText, FontMicro);
+						const FVector2D PackPillSz(FMath::Max(WingW, PackTxtSz.X + 16.0f), 20.0f);
+						const FVector2D PackPillPos(LeftWingPos.X, LeftWingPos.Y + CompassH + 6.0f);
+						const FLinearColor PackAccent = bEndgameTension ? HudCrimson : HudEmerald;
+						DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, PackPillPos, PackPillSz, HudBgVoid,
+						            PackAccent, 1.1f);
+						DrawHudText(OutDrawElements, LayerId + 3, AllottedGeometry, PackText, FontMicro,
+						            PackPillPos + FVector2D(8.0f, 4.0f), PackAccent);
 					}
-					const FString PackText =
-					    bEndgameTension
-					        ? FString::Printf(TEXT("PACK (%d/%d): %s  //  ENDGAME TENSION"), PlayerAllies.Num() + 1,
-					                          UTributeTrustSubsystem::MaxAlliancePackSize, *MembersStr)
-					        : FString::Printf(TEXT("ALLIES (%d/%d): %s"), PlayerAllies.Num() + 1,
-					                          UTributeTrustSubsystem::MaxAlliancePackSize, *MembersStr);
-					const TSharedRef<FSlateFontMeasure> PackMeasure =
-					    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-					const FVector2D PackTxtSz = PackMeasure->Measure(PackText, FontMicro);
-					const FVector2D PackPillSz(FMath::Max(WingW, PackTxtSz.X + 16.0f), 20.0f);
-					const FVector2D PackPillPos(LeftWingPos.X, LeftWingPos.Y + CompassH + 6.0f);
-					const FLinearColor PackAccent = bEndgameTension ? HudCrimson : HudEmerald;
-					DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, PackPillPos, PackPillSz, HudBgVoid,
-					            PackAccent, 1.1f);
-					DrawHudText(OutDrawElements, LayerId + 3, AllottedGeometry, PackText, FontMicro,
-					            PackPillPos + FVector2D(8.0f, 4.0f), PackAccent);
 				}
 
-				// Transient Crimson Betrayal Alert beneath compass
+				// Transient Crimson Betrayal Alert beneath compass (or Gamemaker Hazard / Sponsor Drop alert)
 				FString BetrayalText;
 				float BetrayalAlpha = 0.0f;
-				if (TrustSub->GetRecentBetrayalWarning(5.0f, BetrayalText, BetrayalAlpha))
+				FString GmAlertText;
+				float GmAlertAlpha = 0.0f;
+				bool bGmIsSponsor = false;
+				const bool bHasBetrayal = TrustSub && TrustSub->IsMatrixInitialized() &&
+				                          TrustSub->GetRecentBetrayalWarning(5.0f, BetrayalText, BetrayalAlpha);
+				const bool bHasGmAlert =
+				    GMDirector && GMDirector->GetActiveAlertBanner(6.5f, GmAlertText, GmAlertAlpha, bGmIsSponsor);
+
+				if (bHasBetrayal)
 				{
 					const FVector2D WarnSize(460.0f, 24.0f);
 					const FVector2D WarnPos(Center.X - WarnSize.X * 0.5f, CompassPos.Y + CompassH + 22.0f);
@@ -513,6 +580,19 @@ public:
 					DrawHudRect(OutDrawElements, LayerId + 2, AllottedGeometry, WarnPos, WarnSize, WarnBg, WarnCol,
 					            1.5f);
 					DrawHudTextCentered(OutDrawElements, LayerId + 4, AllottedGeometry, BetrayalText, FontMicro,
+					                    WarnPos + WarnSize * 0.5f, WarnCol);
+				}
+				else if (bHasGmAlert)
+				{
+					const FVector2D WarnSize(460.0f, 24.0f);
+					const FVector2D WarnPos(Center.X - WarnSize.X * 0.5f, CompassPos.Y + CompassH + 22.0f);
+					FLinearColor WarnBg = HudBgVoid;
+					WarnBg.A *= GmAlertAlpha;
+					FLinearColor WarnCol = bGmIsSponsor ? HudGold : HudCrimson;
+					WarnCol.A = GmAlertAlpha;
+					DrawHudRect(OutDrawElements, LayerId + 2, AllottedGeometry, WarnPos, WarnSize, WarnBg, WarnCol,
+					            1.5f);
+					DrawHudTextCentered(OutDrawElements, LayerId + 4, AllottedGeometry, GmAlertText, FontMicro,
 					                    WarnPos + WarnSize * 0.5f, WarnCol);
 				}
 			}
@@ -572,6 +652,10 @@ public:
 				PillX += PillSz.X + 6.0f;
 			};
 
+			if (ASC && ASC->IsInAnyHazard())
+			{
+				DrawWarningPill(TEXT("IN HAZARD"), HudCrimson);
+			}
 			if (Attrs->GetBleedRate() > KINDA_SMALL_NUMBER)
 			{
 				DrawWarningPill(FString::Printf(TEXT("BLEED %.1f/s"), Attrs->GetBleedRate()), HudCrimson);
