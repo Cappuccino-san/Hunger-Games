@@ -3,12 +3,15 @@
 #include "Character/TributeCharacter.h"
 #include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaGameState.h"
+#include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "GAS/TributeAbilitySystemComponent.h"
+#include "GAS/TributeAttributeSet.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
@@ -350,6 +353,12 @@ void ATributePlayerController::Tick(float DeltaSeconds)
 				    4100, 0.0f, FColor::Cyan,
 				    TEXT("[CORNUCOPIA] Generating procedural arena, Cornucopia & podium ring..."));
 			}
+
+			if (const UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent())
+			{
+				GEngine->AddOnScreenDebugMessage(4101, 0.0f, FColor::White,
+				                                 FString::Printf(TEXT("[VITALS] %s"), *ASC->FormatVitalsSummary()));
+			}
 		}
 	}
 #endif
@@ -486,6 +495,89 @@ void ATributePlayerController::CornucopiaRenderTier(int32 TierIndex)
 		{
 			GM->ApplyRenderTierPreset(TierIndex == 1 ? ERenderTierPreset::Tier_B_NonRT
 			                                         : ERenderTierPreset::Tier_A_SoftwareLumen);
+		}
+	}
+}
+
+void ATributePlayerController::CornucopiaLogVitals()
+{
+	if (const ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		if (const UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent())
+		{
+			const FBiomeEnvironmentSample Env = ASC->SampleBiomeEnvironmentAtLocation(Tribute->GetActorLocation());
+			const FString Summary = FString::Printf(
+			    TEXT("%s | Biome=%d AmbTemp=%.1fC HydMult=%.2f StdTox=%.0f%% QQTox=%.0f%% BloodDecals=%d"),
+			    *ASC->FormatVitalsSummary(), static_cast<int32>(Env.BiomeType), Env.AmbientTempC,
+			    Env.HydrationDrainMult, Env.StandardToxicWaterChance * 100.0f,
+			    Env.QuarterQuellToxicWaterChance * 100.0f, Tribute->GetTotalBloodDecalsSpawned());
+			UE_LOG(LogCornucopia, Log, TEXT("CornucopiaLogVitals: %s"), *Summary);
+#if !UE_BUILD_SHIPPING
+			if (GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage(4105, 6.0f, FColor::Cyan, Summary);
+			}
+#endif
+		}
+	}
+}
+
+void ATributePlayerController::CornucopiaApplyDamage(float BaseDamage, float PoiseDamage, float BleedRate)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		if (UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent())
+		{
+			ASC->ApplyDamageViaGAS(BaseDamage, CornucopiaTags::Damage_Melee_Light, Tribute, Tribute, PoiseDamage,
+			                       BleedRate);
+			UE_LOG(LogCornucopia, Log, TEXT("CornucopiaApplyDamage(%.1f, Poise=%.1f, Bleed=%.2f) -> %s"), BaseDamage,
+			       PoiseDamage, BleedRate, *ASC->FormatVitalsSummary());
+		}
+	}
+}
+
+void ATributePlayerController::CornucopiaApplyToxicity(float ToxicityAmount)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		if (UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent())
+		{
+			ASC->ApplyDamageViaGAS(0.0f, CornucopiaTags::Damage_Survival_Toxicity, Tribute, Tribute, 0.0f, 0.0f,
+			                       ToxicityAmount);
+			UE_LOG(LogCornucopia, Log, TEXT("CornucopiaApplyToxicity(%.1f) -> %s"), ToxicityAmount,
+			       *ASC->FormatVitalsSummary());
+		}
+	}
+}
+
+void ATributePlayerController::CornucopiaDrinkUntreatedWater()
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		const FWaterConsumptionResult Res = Tribute->ConsumeUntreatedWater();
+#if !UE_BUILD_SHIPPING
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(
+			    4106, 5.0f, Res.bWasToxic ? FColor::Orange : FColor::Green,
+			    FString::Printf(TEXT("Untreated Water (Biome=%d, Chance=%.0f%%): %s (+%.0f Hyd, +%.1f Tox)"),
+			                    static_cast<int32>(Res.BiomeType), Res.ToxicityRollChance * 100.0f,
+			                    Res.bWasToxic ? TEXT("CONTAMINATED!") : TEXT("Clean"), Res.AppliedHydrationDelta,
+			                    Res.AppliedToxicityDelta));
+		}
+#endif
+	}
+}
+
+void ATributePlayerController::CornucopiaSetVital(const FString& VitalName, float Value)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		if (UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent())
+		{
+			const bool bOk = ASC->DebugSetVitalByName(FName(*VitalName), Value);
+			UE_LOG(LogCornucopia, Log, TEXT("CornucopiaSetVital(%s=%.2f) [%s] -> %s"), *VitalName, Value,
+			       bOk ? TEXT("OK") : TEXT("UNKNOWN_VITAL"), *ASC->FormatVitalsSummary());
 		}
 	}
 }

@@ -2,11 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameplayTagContainer.h"
 #include "Core/CornucopiaTypes.h"
 #include "CornucopiaGameMode.generated.h"
 
 class ACornucopiaGenerator;
 class APodiumActor;
+class ATributeCharacter;
 class UArenaWaypointGraph;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnPodiumsPlaced, int32, PodiumCount);
@@ -52,6 +54,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Rendering")
 	void ApplyRenderTierPreset(ERenderTierPreset TierPreset);
+
+	/** Records tribute elimination in telemetry & GameState (deduplicates podium landmine blasts already logged). */
+	void NotifyTributeEliminated(ATributeCharacter* Victim, AActor* InstigatorActor, AActor* CauserActor,
+	                             const FGameplayTag& DamageSourceTag);
 
 	UPROPERTY(BlueprintAssignable, Category = "Cornucopia|Arena")
 	FOnPodiumsPlaced OnPodiumsPlaced;

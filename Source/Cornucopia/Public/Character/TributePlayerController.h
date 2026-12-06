@@ -40,6 +40,28 @@ public:
 	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Rendering")
 	void CornucopiaRenderTier(int32 TierIndex);
 
+	/** PIE debug command: logs all 9 GAS vitals, active GameplayTags, and current biome environment. */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaLogVitals();
+
+	/** PIE debug command: applies damage via GAS ExecCalc_CombatDamage (optional PoiseDamage & BleedRate). */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaApplyDamage(float BaseDamage, float PoiseDamage = 0.0f, float BleedRate = 0.0f);
+
+	/** PIE debug command: adds Toxicity via GAS (> 20 triggers State.Intoxicated & DoT). */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaApplyToxicity(float ToxicityAmount);
+
+	/** PIE debug command: drinks untreated water at player location using biome-weighted Standard/Quell toxicity roll.
+	 */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaDrinkUntreatedWater();
+
+	/** PIE debug command: sets a named vital (Health, Stamina, Hydration, Nutrition, BodyTemp, Poise, BleedRate,
+	 * Toxicity, Encumbrance). */
+	UFUNCTION(Exec, BlueprintCallable, Category = "Cornucopia|Debug")
+	void CornucopiaSetVital(const FString& VitalName, float Value);
+
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;

@@ -1,11 +1,12 @@
 #include "Character/TributeCharacter.h"
-#include "AbilitySystemComponent.h"
 #include "Arena/PodiumActor.h"
 #include "Camera/CameraComponent.h"
 #include "Character/TributeAnimInstance.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/DecalComponent.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
@@ -15,10 +16,13 @@
 #include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "GAS/TributeAbilitySystemComponent.h"
+#include "GAS/TributeAttributeSet.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
@@ -179,8 +183,9 @@ ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer
 	FollowCamera->bUsePawnControlRotation = false;
 	FollowCamera->FieldOfView = ExploreFOVDeg;
 
-	// GAS AbilitySystemComponent (enables APodiumActor State.PodiumLocked tag natively; expanded in M2.01)
-	AbilitySystemComponent = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
+	// Custom GAS AbilitySystemComponent + 9-vital TributeAttributeSet ([M2.01])
+	AbilitySystemComponent = CreateDefaultSubobject<UTributeAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
+	AttributeSet = CreateDefaultSubobject<UTributeAttributeSet>(TEXT("AttributeSet"));
 
 	// §1.4 Stage 5 Dynamic NavMesh Invoker (120 m generation, 180 m removal)
 	NavigationInvoker = CreateDefaultSubobject<UNavigationInvokerComponent>(TEXT("NavigationInvoker"));
@@ -201,9 +206,35 @@ ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer
 	    TEXT("/Game/External/GASP/Characters/UEFN_Mannequin/Animations/ABP_SandboxCharacter.ABP_SandboxCharacter_C"));
 }
 
+UAbilitySystemComponent* ATributeCharacter::GetAbilitySystemComponent() const
+{
+	return AbilitySystemComponent;
+}
+
+FWaterConsumptionResult ATributeCharacter::ConsumeUntreatedWater()
+{
+	if (AbilitySystemComponent)
+	{
+		return AbilitySystemComponent->ConsumeUntreatedWater(GetActorLocation());
+	}
+	return FWaterConsumptionResult{};
+}
+
+float ATributeCharacter::GetLocomotionStamina() const
+{
+	return AttributeSet ? AttributeSet->GetStamina() : 0.0f;
+}
+
+float ATributeCharacter::GetEncumbranceRatio() const
+{
+	return AttributeSet ? AttributeSet->GetEncumbranceRatio() : 0.0f;
+}
+
 void ATributeCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	LastBloodSampleLocation = GetActorLocation();
 
 	if (AbilitySystemComponent)
 	{
@@ -212,6 +243,12 @@ void ATributeCharacter::BeginPlay()
 		    AbilitySystemComponent
 		        ->RegisterGameplayTagEvent(CornucopiaTags::State_PodiumLocked, EGameplayTagEventType::NewOrRemoved)
 		        .AddUObject(this, &ATributeCharacter::OnPodiumLockedTagChanged);
+		AbilitySystemComponent->StartVitalsDecayEffect();
+	}
+
+	if (AttributeSet)
+	{
+		OutOfHealthDelegateHandle = AttributeSet->OnOutOfHealth.AddUObject(this, &ATributeCharacter::HandleOutOfHealth);
 	}
 
 	if (UWorld* World = GetWorld())
@@ -235,6 +272,12 @@ void ATributeCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		    ->RegisterGameplayTagEvent(CornucopiaTags::State_PodiumLocked, EGameplayTagEventType::NewOrRemoved)
 		    .Remove(PodiumLockedTagDelegateHandle);
 		PodiumLockedTagDelegateHandle.Reset();
+	}
+
+	if (AttributeSet && OutOfHealthDelegateHandle.IsValid())
+	{
+		AttributeSet->OnOutOfHealth.Remove(OutOfHealthDelegateHandle);
+		OutOfHealthDelegateHandle.Reset();
 	}
 
 	if (UWorld* World = GetWorld())
@@ -412,8 +455,13 @@ void ATributeCharacter::Tick(float DeltaSeconds)
 		UpdateSlide(DeltaSeconds);
 	}
 
-	UpdateLocomotionStamina(DeltaSeconds);
+	if (SlideCooldownRemaining > 0.0f)
+	{
+		SlideCooldownRemaining = FMath::Max(0.0f, SlideCooldownRemaining - DeltaSeconds);
+	}
+
 	UpdateLocomotionAndGait(DeltaSeconds);
+	UpdateBloodTrailDecals(DeltaSeconds);
 	UpdateFallbackVisualPose(DeltaSeconds);
 
 	// Belt-and-suspenders [M1.03] step-off check whenever assigned to an armed podium during countdown
@@ -471,42 +519,71 @@ void ATributeCharacter::UpdateCameraTargets(float DeltaSeconds)
 	    FMath::FInterpTo(FollowCamera->FieldOfView, TargetFOV, DeltaSeconds, CameraInterpSpeed));
 }
 
-void ATributeCharacter::UpdateLocomotionStamina(float DeltaSeconds)
+void ATributeCharacter::UpdateBloodTrailDecals(float /*DeltaSeconds*/)
 {
-	if (SlideCooldownRemaining > 0.0f)
+	const FVector CurrentLoc = GetActorLocation();
+	if (!AttributeSet || AttributeSet->GetBleedRate() <= KINDA_SMALL_NUMBER || IsPodiumLocked())
 	{
-		SlideCooldownRemaining = FMath::Max(0.0f, SlideCooldownRemaining - DeltaSeconds);
+		LastBloodSampleLocation = CurrentLoc;
+		DistanceSinceLastBloodDecalCm = 0.0f;
+		return;
 	}
 
-	const UCharacterMovementComponent* MoveComp = GetCharacterMovement();
-	const float Speed2D = MoveComp ? static_cast<float>(MoveComp->Velocity.Size2D()) : 0.0f;
-	const bool bActuallySprinting = bWantsToSprint && !IsPodiumLocked() && !bIsCrouched && !bIsSliding &&
-	                                !bIsMantling && EncumbranceRatio < 1.0f && MoveComp && !MoveComp->IsFalling() &&
-	                                Speed2D > (WalkSpeedCmPerSec * 0.5f) && LocomotionStamina > 0.0f;
+	const float StepDistCm = static_cast<float>(FVector::Dist2D(CurrentLoc, LastBloodSampleLocation));
+	LastBloodSampleLocation = CurrentLoc;
+	DistanceSinceLastBloodDecalCm += StepDistCm;
 
-	if (bActuallySprinting)
+	// §2.2: spawn trackable blood decal every 1.8 m (180 cm) while BleedRate > 0
+	if (DistanceSinceLastBloodDecalCm >= BloodDecalSpacingCm)
 	{
-		// §2.2 Stamina Sprint drain: -11.0 / s
-		LocomotionStamina = FMath::Max(0.0f, LocomotionStamina - 11.0f * DeltaSeconds);
-		StaminaRegenDelayRemaining = 1.2f;
-		if (LocomotionStamina < 15.0f)
+		DistanceSinceLastBloodDecalCm = FMath::Fmod(DistanceSinceLastBloodDecalCm, BloodDecalSpacingCm);
+		SpawnBloodDecalAtGround();
+	}
+}
+
+void ATributeCharacter::SpawnBloodDecalAtGround()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	const FVector TraceStart = GetActorLocation();
+	const FVector TraceEnd = TraceStart - FVector(0.0f, 0.0f, 320.0f);
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(CornucopiaBloodDecal), /*bTraceComplex=*/false, this);
+	FHitResult Hit;
+	if (!World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_WorldStatic, QueryParams))
+	{
+		return;
+	}
+
+	if (!BloodDecalMaterial)
+	{
+		UMaterialInterface* BaseDecalMat =
+		    LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultDeferredDecalMaterial"));
+		if (BaseDecalMat)
 		{
-			bWantsToSprint = false;
+			BloodDecalMaterial = UMaterialInstanceDynamic::Create(BaseDecalMat, this);
+			if (BloodDecalMaterial)
+			{
+				BloodDecalMaterial->SetVectorParameterValue(FName(TEXT("Color")),
+				                                            FLinearColor(0.28f, 0.02f, 0.02f, 0.92f));
+			}
 		}
 	}
-	else
+
+	if (BloodDecalMaterial)
 	{
-		if (StaminaRegenDelayRemaining > 0.0f)
+		const FRotator DecalRot = (-Hit.ImpactNormal).Rotation();
+		if (UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(
+		        World, BloodDecalMaterial, FVector(12.0f, 22.0f, 22.0f), Hit.ImpactPoint, DecalRot, 45.0f))
 		{
-			StaminaRegenDelayRemaining = FMath::Max(0.0f, StaminaRegenDelayRemaining - DeltaSeconds);
-		}
-		else
-		{
-			const float EncumbranceRegenFactor =
-			    (EncumbranceRatio >= 1.0f) ? 0.65f : (EncumbranceRatio > 0.75f ? 0.85f : 1.0f);
-			LocomotionStamina = FMath::Min(100.0f, LocomotionStamina + (18.0f * EncumbranceRegenFactor) * DeltaSeconds);
+			Decal->SetFadeOut(40.0f, 5.0f, false);
 		}
 	}
+
+	++TotalBloodDecalsSpawned;
 }
 
 void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
@@ -536,19 +613,30 @@ void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
 		return;
 	}
 
+	const float EncRatio = GetEncumbranceRatio();
+	const float CurrentStamina = GetLocomotionStamina();
+	const bool bIsExhausted =
+	    AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_Exhausted);
+
 	// §2.1 Encumbrance multiplier: -15% at >75% weight, -35% & sprint disabled at 100%
 	float EncumbranceMult = 1.0f;
-	if (EncumbranceRatio >= 1.0f)
+	if (EncRatio >= 1.0f)
 	{
 		EncumbranceMult = 0.65f;
 	}
-	else if (EncumbranceRatio > 0.75f)
+	else if (EncRatio > 0.75f)
 	{
 		EncumbranceMult = 0.85f;
 	}
 
-	const bool bCanSprintNow =
-	    bWantsToSprint && !bIsCrouched && !bIsAiming && EncumbranceRatio < 1.0f && LocomotionStamina >= 15.0f;
+	const bool bCanSprintNow = bWantsToSprint && !bIsCrouched && !bIsAiming && !bIsExhausted && EncRatio < 1.0f &&
+	                           CurrentStamina >= UTributeAttributeSet::MinSprintStaminaThreshold;
+
+	if (bWantsToSprint && !bCanSprintNow &&
+	    (bIsExhausted || CurrentStamina < UTributeAttributeSet::MinSprintStaminaThreshold))
+	{
+		bWantsToSprint = false;
+	}
 
 	float TargetWalkSpeed = JogSpeedCmPerSec;
 	if (bIsCrouched)
@@ -625,7 +713,7 @@ void ATributeCharacter::StartSlide()
 		return;
 	}
 
-	if (LocomotionStamina < SlideStaminaCost)
+	if (!AbilitySystemComponent || !AbilitySystemComponent->ConsumeStamina(SlideStaminaCost))
 	{
 		return;
 	}
@@ -635,9 +723,6 @@ void ATributeCharacter::StartSlide()
 	{
 		return;
 	}
-
-	LocomotionStamina = FMath::Max(0.0f, LocomotionStamina - SlideStaminaCost);
-	StaminaRegenDelayRemaining = 1.2f;
 
 	bIsSliding = true;
 	SlideElapsedSeconds = 0.0f;
@@ -951,7 +1036,7 @@ void ATributeCharacter::HandleCrouchOrSlidePressed()
 
 	// Sprinting + Crouch triggers §2.1 Prone-Slide (720 cm/s, 0.65 s, 18 stamina)
 	if (!bIsCrouched && bWantsToSprint && Speed2D >= (JogSpeedCmPerSec * 0.95f) && SlideCooldownRemaining <= 0.0f &&
-	    LocomotionStamina >= SlideStaminaCost)
+	    GetLocomotionStamina() >= SlideStaminaCost)
 	{
 		StartSlide();
 		return;
@@ -1033,7 +1118,19 @@ void ATributeCharacter::RefreshMovementRotationPolicy()
 
 void ATributeCharacter::SetEncumbranceRatio(float InNormalizedRatio)
 {
-	EncumbranceRatio = FMath::Clamp(InNormalizedRatio, 0.0f, 1.0f);
+	const float Clamped = FMath::Clamp(InNormalizedRatio, 0.0f, 1.0f);
+	if (AttributeSet)
+	{
+		AttributeSet->SetEncumbrance(Clamped * AttributeSet->GetMaxEncumbrance());
+	}
+}
+
+void ATributeCharacter::SetEncumbranceKg(float InWeightKg)
+{
+	if (AttributeSet)
+	{
+		AttributeSet->SetEncumbrance(FMath::Clamp(InWeightKg, 0.0f, AttributeSet->GetMaxEncumbrance()));
+	}
 }
 
 void ATributeCharacter::SetAwaitingArenaGeneration(bool bInAwaiting)
@@ -1201,58 +1298,89 @@ float ATributeCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Dama
 		return ActualDamage;
 	}
 
-	// M1 lethal damage path (e.g., 9999 dmg APodiumActor step-off landmine detonation); M2 replaces with GAS Health
-	if (ActualDamage >= 100.0f)
+	// Route engine ApplyDamage calls (including APodiumActor 9999 landmine blast) through GAS ExecCalc_CombatDamage.
+	const FGameplayTag DamageTag =
+	    (Cast<APodiumActor>(DamageCauser) != nullptr) ? CornucopiaTags::Damage_Hazard_Landmine : FGameplayTag();
+	AActor* InstigatorActor = EventInstigator ? EventInstigator->GetPawn() : DamageCauser;
+
+	if (AbilitySystemComponent)
 	{
-		bIsDead = true;
-		bPodiumLocked = false;
-		bWantsToSprint = false;
-		if (bIsSliding)
-		{
-			StopSlide();
-		}
-
-		if (AbilitySystemComponent)
-		{
-			AbilitySystemComponent->RemoveLooseGameplayTag(CornucopiaTags::State_PodiumLocked);
-			AbilitySystemComponent->AddLooseGameplayTag(CornucopiaTags::State_Dead);
-		}
-
-		if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
-		{
-			MoveComp->StopMovementImmediately();
-			MoveComp->DisableMovement();
-		}
-
-		if (USkeletalMeshComponent* CharMesh = GetMesh())
-		{
-			if (CharMesh->GetSkeletalMeshAsset() && CharMesh->GetPhysicsAsset())
-			{
-				CharMesh->SetCollisionProfileName(TEXT("Ragdoll"));
-				CharMesh->SetSimulatePhysics(true);
-			}
-		}
-
-		if (FallbackBodyMesh && FallbackBodyMesh->IsVisible())
-		{
-			FallbackBodyMesh->SetRelativeRotation(FRotator(85.0f, 0.0f, 0.0f));
-		}
-
-		UE_LOG(LogCornucopia, Warning, TEXT("ATributeCharacter[%d] ELIMINATED (Damage=%.1f, Causer=%s)"), TributeId,
-		       ActualDamage, DamageCauser ? *DamageCauser->GetName() : TEXT("None"));
-
-#if !UE_BUILD_SHIPPING
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(4104, 8.0f, FColor::Red,
-			                                 FString::Printf(TEXT("TRIBUTE #%d ELIMINATED — %s (%.0f dmg)"), TributeId,
-			                                                 DamageCauser ? *DamageCauser->GetName() : TEXT("Lethal"),
-			                                                 ActualDamage));
-		}
-#endif
-
-		OnTributeEliminated.Broadcast(this);
+		AbilitySystemComponent->ApplyDamageViaGAS(ActualDamage, DamageTag, InstigatorActor, DamageCauser);
+	}
+	else if (ActualDamage >= 100.0f)
+	{
+		HandleOutOfHealth(InstigatorActor, DamageCauser, DamageTag, ActualDamage);
 	}
 
 	return ActualDamage;
+}
+
+void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* CauserActor,
+                                          const FGameplayTag& DamageSourceTag, float LethalDamage)
+{
+	if (bIsDead)
+	{
+		return;
+	}
+
+	bIsDead = true;
+	bPodiumLocked = false;
+	bWantsToSprint = false;
+	if (bIsSliding)
+	{
+		StopSlide();
+	}
+
+	if (AbilitySystemComponent)
+	{
+		AbilitySystemComponent->StopVitalsDecayEffect();
+		AbilitySystemComponent->RemoveLooseGameplayTag(CornucopiaTags::State_PodiumLocked);
+		if (!AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_Dead))
+		{
+			AbilitySystemComponent->AddLooseGameplayTag(CornucopiaTags::State_Dead);
+		}
+	}
+
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		MoveComp->StopMovementImmediately();
+		MoveComp->DisableMovement();
+	}
+
+	if (USkeletalMeshComponent* CharMesh = GetMesh())
+	{
+		if (CharMesh->GetSkeletalMeshAsset() && CharMesh->GetPhysicsAsset())
+		{
+			CharMesh->SetCollisionProfileName(TEXT("Ragdoll"));
+			CharMesh->SetSimulatePhysics(true);
+		}
+	}
+
+	if (FallbackBodyMesh && FallbackBodyMesh->IsVisible())
+	{
+		FallbackBodyMesh->SetRelativeRotation(FRotator(85.0f, 0.0f, 0.0f));
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (ACornucopiaGameMode* GM = World->GetAuthGameMode<ACornucopiaGameMode>())
+		{
+			GM->NotifyTributeEliminated(this, InstigatorActor, CauserActor, DamageSourceTag);
+		}
+	}
+
+	const FString TagLabel = DamageSourceTag.IsValid() ? DamageSourceTag.ToString() : TEXT("Damage.Lethal");
+	UE_LOG(LogCornucopia, Warning, TEXT("ATributeCharacter[%d] ELIMINATED (Damage=%.1f, Tag=%s, Causer=%s)"), TributeId,
+	       LethalDamage, *TagLabel, CauserActor ? *CauserActor->GetName() : TEXT("None"));
+
+#if !UE_BUILD_SHIPPING
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(
+		    4104, 8.0f, FColor::Red,
+		    FString::Printf(TEXT("TRIBUTE #%d ELIMINATED — %s (%.1f dmg)"), TributeId, *TagLabel, LethalDamage));
+	}
+#endif
+
+	OnTributeEliminated.Broadcast(this);
 }

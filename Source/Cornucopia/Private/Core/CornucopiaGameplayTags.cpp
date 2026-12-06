@@ -35,4 +35,10 @@ UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Bleed, "Damage.Survival.Bleed");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Dehydration, "Damage.Survival.Dehydration");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Starvation, "Damage.Survival.Starvation");
 UE_DEFINE_GAMEPLAY_TAG(Damage_Survival_Toxicity, "Damage.Survival.Toxicity");
+
+UE_DEFINE_GAMEPLAY_TAG(Data_Damage_Base, "Data.Damage.Base");
+UE_DEFINE_GAMEPLAY_TAG(Data_Damage_Poise, "Data.Damage.Poise");
+UE_DEFINE_GAMEPLAY_TAG(Data_Damage_Bleed, "Data.Damage.Bleed");
+UE_DEFINE_GAMEPLAY_TAG(Data_Damage_Toxicity, "Data.Damage.Toxicity");
+UE_DEFINE_GAMEPLAY_TAG(Data_Damage_BoneMultiplier, "Data.Damage.BoneMultiplier");
 } // namespace CornucopiaTags

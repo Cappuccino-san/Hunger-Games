@@ -5,6 +5,7 @@
 #include "Character/TributeCharacter.h"
 #include "Character/TributePlayerController.h"
 #include "Core/CornucopiaGameState.h"
+#include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
 #include "Core/CornucopiaRNGSubsystem.h"
 #include "Core/CornucopiaTelemetrySubsystem.h"
@@ -566,4 +567,52 @@ void ACornucopiaGameMode::ApplyRenderTierPreset(ERenderTierPreset TierPreset)
 		SetCVarInt(TEXT("r.Streaming.PoolSize"), 2500);
 		UE_LOG(LogCornucopia, Log, TEXT("Applied Render Preset: Tier_A_SoftwareLumen (Software Lumen + VSM + TSR)"));
 	}
+}
+
+void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AActor* InstigatorActor,
+                                                  AActor* CauserActor, const FGameplayTag& DamageSourceTag)
+{
+	if (!IsValid(Victim))
+	{
+		return;
+	}
+
+	// APodiumActor::DetonateLandmine already records telemetry & decrements AliveTributeCount for landmine step-offs.
+	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_Landmine && Cast<APodiumActor>(CauserActor) != nullptr)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	const ATributeCharacter* AttackerTribute = Cast<ATributeCharacter>(InstigatorActor);
+	const int32 AttackerId =
+	    (AttackerTribute && AttackerTribute != Victim) ? AttackerTribute->GetTributeId() : INDEX_NONE;
+
+	if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
+	{
+		FEliminationTelemetryRecord Record;
+		if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
+		{
+			Record.MatchTimestampSeconds = GS->GetMatchClockSeconds();
+		}
+		Record.VictimId = Victim->GetTributeId();
+		Record.AttackerId = AttackerId;
+		Record.DamageSourceTag = DamageSourceTag.IsValid() ? DamageSourceTag.ToString() : TEXT("Damage.Unknown");
+		Record.WorldLocation = Victim->GetActorLocation();
+		Telemetry->RecordElimination(Record);
+	}
+
+	if (ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
+	{
+		GS->RecordTributeEliminated();
+	}
+
+	UE_LOG(LogCornucopia, Warning, TEXT("ACornucopiaGameMode::NotifyTributeEliminated Victim=%d Attacker=%d Tag=%s"),
+	       Victim->GetTributeId(), AttackerId,
+	       DamageSourceTag.IsValid() ? *DamageSourceTag.ToString() : TEXT("Damage.Unknown"));
 }

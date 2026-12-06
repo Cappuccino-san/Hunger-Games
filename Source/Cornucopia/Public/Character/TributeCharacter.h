@@ -13,6 +13,9 @@ class UDynamicMeshComponent;
 class UMaterialInstanceDynamic;
 class UNavigationInvokerComponent;
 class USpringArmComponent;
+class UTributeAbilitySystemComponent;
+class UTributeAttributeSet;
+struct FWaterConsumptionResult;
 
 UENUM(BlueprintType)
 enum class ETributeCameraMode : uint8
@@ -105,6 +108,9 @@ public:
 	static constexpr float NavInvokerGenerationRadiusCm = 12000.0f; // 120 m
 	static constexpr float NavInvokerRemovalRadiusCm = 18000.0f;    // 180 m
 
+	// §2.2 Bleed blood-decal spacing (every 1.8 m = 180 cm)
+	static constexpr float BloodDecalSpacingCm = 180.0f;
+
 	ATributeCharacter(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
 	virtual void BeginPlay() override;
@@ -114,7 +120,17 @@ public:
 	                         class AController* EventInstigator, AActor* DamageCauser) override;
 
 	// IAbilitySystemInterface
-	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override { return AbilitySystemComponent; }
+	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|GAS")
+	UTributeAbilitySystemComponent* GetTributeAbilitySystemComponent() const { return AbilitySystemComponent; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|GAS")
+	UTributeAttributeSet* GetTributeAttributeSet() const { return AttributeSet; }
+
+	/** Drinks untreated water at the tribute's world position (biome-weighted Standard24 vs. QuarterQuell48 roll). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Survival")
+	FWaterConsumptionResult ConsumeUntreatedWater();
 
 	// --- Input Entry Points (invoked by ATributePlayerController) ---
 	void HandleMoveInput(const FVector2D& MoveAxis);
@@ -153,6 +169,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Locomotion")
 	void SetEncumbranceRatio(float InNormalizedRatio);
 
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Locomotion")
+	void SetEncumbranceKg(float InWeightKg);
+
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Traversal")
 	bool TryStartMantle();
 
@@ -188,10 +207,13 @@ public:
 	bool IsMantling() const { return bIsMantling; }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Locomotion")
-	float GetLocomotionStamina() const { return LocomotionStamina; }
+	float GetLocomotionStamina() const;
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Locomotion")
-	float GetEncumbranceRatio() const { return EncumbranceRatio; }
+	float GetEncumbranceRatio() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Survival")
+	int32 GetTotalBloodDecalsSpawned() const { return TotalBloodDecalsSpawned; }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Locomotion")
 	const FTributeMantleTarget& GetActiveMantleTarget() const { return ActiveMantleTarget; }
@@ -238,12 +260,15 @@ private:
 	void UpdateLocomotionAndGait(float DeltaSeconds);
 	void UpdateSlide(float DeltaSeconds);
 	void UpdateMantle(float DeltaSeconds);
-	void UpdateLocomotionStamina(float DeltaSeconds);
+	void UpdateBloodTrailDecals(float DeltaSeconds);
+	void SpawnBloodDecalAtGround();
 	void StartSlide();
 	void StopSlide();
 	void RefreshMovementRotationPolicy();
 	void ApplyPodiumLockState(bool bLocked);
 	void OnPodiumLockedTagChanged(const FGameplayTag Tag, int32 NewCount);
+	void HandleOutOfHealth(AActor* InstigatorActor, AActor* CauserActor, const FGameplayTag& DamageSourceTag,
+	                       float LethalDamage);
 
 	UFUNCTION()
 	void HandleGameStateCountdownReleased();
@@ -258,7 +283,13 @@ private:
 	TObjectPtr<UCameraComponent> FollowCamera;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|GAS", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<UAbilitySystemComponent> AbilitySystemComponent;
+	TObjectPtr<UTributeAbilitySystemComponent> AbilitySystemComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|GAS", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UTributeAttributeSet> AttributeSet;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BloodDecalMaterial;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Navigation",
 	          meta = (AllowPrivateAccess = "true"))
@@ -287,15 +318,10 @@ private:
 	          meta = (AllowPrivateAccess = "true"))
 	ETributeGait CurrentGait = ETributeGait::Idle;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Locomotion",
-	          meta = (AllowPrivateAccess = "true"))
-	float EncumbranceRatio = 0.0f;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Locomotion",
-	          meta = (AllowPrivateAccess = "true"))
-	float LocomotionStamina = 100.0f;
-
-	float StaminaRegenDelayRemaining = 0.0f;
+	// Blood decal trail tracking (§2.2: every 1.8 m while BleedRate > 0)
+	FVector LastBloodSampleLocation = FVector::ZeroVector;
+	float DistanceSinceLastBloodDecalCm = 0.0f;
+	int32 TotalBloodDecalsSpawned = 0;
 
 	// Slide state
 	bool bIsSliding = false;
@@ -320,4 +346,5 @@ private:
 	bool bPodiumLocked = false;
 	bool bIsDead = false;
 	FDelegateHandle PodiumLockedTagDelegateHandle;
+	FDelegateHandle OutOfHealthDelegateHandle;
 };
