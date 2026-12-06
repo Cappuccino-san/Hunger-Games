@@ -1,0 +1,311 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "Core/CornucopiaTypes.h"
+#include "Data/CornucopiaDataRows.h"
+#include "CornucopiaGenerator.generated.h"
+
+class ALootPickupActor;
+class UArenaWaypointGraph;
+class UDataTable;
+class UDynamicMeshComponent;
+class UInstancedStaticMeshComponent;
+class UMaterialInterface;
+class UStaticMesh;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnCornucopiaGenerated, const FString&, ArchetypeRowName, const FString&,
+                                               LootManifestHash, int32, SpawnedLootCount);
+
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FSpawnedLootRecord
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot")
+	int32 SlotIndex = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot")
+	FName ItemID = NAME_None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot")
+	FName LootTier = NAME_None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot")
+	int32 Quantity = 1;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot")
+	FVector WorldLocation = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot")
+	float YawDegrees = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot")
+	FVector HalfExtentCm = FVector(16.0f, 16.0f, 10.0f);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot")
+	float GroundSnapGapCm = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot")
+	TWeakObjectPtr<ALootPickupActor> PickupActor;
+};
+
+/**
+ * Runtime procedural Cornucopia structure and mode-scaled loot generator (Stage 2 / M1.02):
+ *  - Reads DT_CornucopiaArchetypes and DT_Items (with deterministic fallbacks)
+ *  - Selects 1 of 5 parameterized Cornucopia archetypes deterministically via UCornucopiaRNGSubsystem
+ *    (Cornucopia RNG channel isolated from Loot RNG channel)
+ *  - Generates all 5 shelter structures procedurally with UDynamicMeshComponent + cover/pedestal geometry
+ *    (batched via ISM when optional static meshes are supplied, or single-draw-call UDynamicMeshComponent)
+ *  - Strictly gates generation behind [M1.01] UArenaGeneratorSubsystem 64/64 terrain collision completion
+ *  - Spawns mode-scaled distance-tiered ALootPickupActor instances (1.0x = 42 Standard24 / 1.8x = 76 QuarterQuell48)
+ *    validated via two-phase ECC_WorldStatic downward surface snap + 4-corner overhang check + overlap/clearance
+ *    spiral search (up to 8 deterministic +45 cm offsets), guaranteeing 0 floating (> 5 cm) or intersecting items
+ *  - Computes deterministic SHA-256 LootManifestHash and logs telemetry to UCornucopiaTelemetrySubsystem
+ *  - Exposes the opening-rush reservation ledger (max 2 tributes per loot slot) for [M3.02] AI
+ */
+UCLASS()
+class CORNUCOPIA_API ACornucopiaGenerator : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	static constexpr float CenterRingMinCm = 120.0f;
+	static constexpr float CenterRingMaxCm = 1400.0f;
+	static constexpr float MidRingMinCm = 1400.0f;
+	static constexpr float MidRingMaxCm = 3000.0f;
+	static constexpr float OuterRingMinCm = 3000.0f;
+	static constexpr float OuterRingMaxStandardCm = 4300.0f; // Leaves 2 m clearance inside 45 m Standard24 podium ring
+	static constexpr float OuterRingMaxQuellCm = 5000.0f;    // Inside 68 m QuarterQuell48 inner podium arc
+	static constexpr float MaxAllowedGroundGapCm = 5.0f;
+	static constexpr float CornerOverhangToleranceCm = 4.5f;
+	static constexpr float LootClearanceMarginCm = 8.0f;
+	static constexpr float SpiralStepCm = 45.0f;
+	static constexpr int32 MaxSpiralOffsets = 8;
+	static constexpr int32 MaxReservationsPerItem = 2;
+
+	ACornucopiaGenerator();
+
+	/**
+	 * Deterministic entry point for match generation:
+	 * Selects 1 of 5 archetypes from DT_CornucopiaArchetypes using ECornucopiaRNGChannel::Cornucopia,
+	 * then calls GenerateStructure. If [M1.01] UArenaGeneratorSubsystem terrain collision is still cooking,
+	 * defers execution automatically to UArenaGeneratorSubsystem::OnArenaReady.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	bool GenerateForMatch(int32 MatchSeed, EMatchMode Mode);
+
+	/**
+	 * Direct C++ contract (§3 M1): builds the specified Cornucopia archetype shelter, cover/pedestals,
+	 * and mode-scaled ground-snapped loot rings, then computes and logs LootManifestHash.
+	 * Returns false if [M1.01] terrain chunks exist and have not finished Chaos collision cooking.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	bool GenerateStructure(const FCornucopiaArchetypeRow& ArchetypeRow, EMatchMode Mode);
+
+	/** Destroys spawned ALootPickupActor instances, clears procedural meshes, and resets reservation ledger. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	void ClearGeneratedCornucopia();
+
+	/** Optional DataTable overrides prior to generation. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	void SetArchetypesDataTable(UDataTable* InTable) { ArchetypesDataTable = InTable; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	void SetItemsDataTable(UDataTable* InTable) { ItemsDataTable = InTable; }
+
+	/** Optional material overrides for procedural DynamicMesh components. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	void SetStructureMaterial(UMaterialInterface* InMaterial) { StructureMaterial = InMaterial; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	void SetCoverMaterial(UMaterialInterface* InMaterial) { CoverMaterial = InMaterial; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	void SetLootVisualMaterial(UMaterialInterface* InMaterial) { LootVisualMaterial = InMaterial; }
+
+	/** Optional static meshes to enable HISM/ISM batching for cover blocks and pedestals. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	void SetCoverStaticMesh(UStaticMesh* InMesh) { CoverStaticMesh = InMesh; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	void SetPedestalStaticMesh(UStaticMesh* InMesh) { PedestalStaticMesh = InMesh; }
+
+	/** Opening-rush reservation ledger (Failure Mode #3: max 2 bots per loot item). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Loot")
+	bool TryReserveLootItem(int32 LootSlotIndex, int32 TributeId);
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Loot")
+	void ReleaseLootReservation(int32 LootSlotIndex, int32 TributeId);
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Loot")
+	void ReleaseAllReservationsForTribute(int32 TributeId);
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
+	int32 GetReservationCount(int32 LootSlotIndex) const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	bool IsGenerated() const { return bIsGenerated; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	bool IsWaitingForArenaReady() const { return bPendingArenaReady; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	const FString& GetSelectedArchetypeRowName() const { return SelectedArchetypeRowName; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	ECornucopiaArchetype GetSelectedArchetype() const { return ActiveArchetypeRow.Archetype; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	const FCornucopiaArchetypeRow& GetActiveArchetypeRow() const { return ActiveArchetypeRow; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
+	const FString& GetLootManifestHash() const { return LootManifestHash; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
+	int32 GetTargetLootSlotCount() const { return TargetLootSlotCount; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
+	int32 GetSpawnedLootCount() const { return SpawnedLootRecords.Num(); }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
+	int32 GetDroppedLootSlotCount() const { return DroppedLootSlotCount; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
+	float GetMaxVerifiedGroundGapCm() const { return MaxVerifiedGroundGapCm; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	UDynamicMeshComponent* GetStructureMeshComponent() const { return StructureMeshComponent; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	UDynamicMeshComponent* GetCoverAndPedestalsMeshComponent() const { return CoverAndPedestalsMeshComponent; }
+
+	const TArray<TObjectPtr<ALootPickupActor>>& GetSpawnedLootActors() const { return SpawnedLootActors; }
+	const TArray<FSpawnedLootRecord>& GetSpawnedLootRecords() const { return SpawnedLootRecords; }
+
+	/** Deterministically computes the scaled loot slot count for a given archetype row and match mode. */
+	static void ComputeModeScaledRingCounts(const FCornucopiaArchetypeRow& ArchetypeRow, EMatchMode Mode,
+	                                        int32& OutCenterCount, int32& OutMidCount, int32& OutOuterCount);
+
+	UPROPERTY(BlueprintAssignable, Category = "Cornucopia|Arena")
+	FOnCornucopiaGenerated OnCornucopiaGenerated;
+
+protected:
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+	struct FNamedArchetypeEntry
+	{
+		FName RowName = NAME_None;
+		FCornucopiaArchetypeRow Row;
+	};
+
+	struct FNamedItemEntry
+	{
+		FName ItemID = NAME_None;
+		FItemDataRow Row;
+	};
+
+	struct FCoverBoxPlacement
+	{
+		FVector CenterLocal = FVector::ZeroVector;
+		FVector HalfExtent = FVector(60.0f, 60.0f, 50.0f);
+		float YawDegrees = 0.0f;
+		FVector4f Color = FVector4f(0.42f, 0.40f, 0.36f, 1.0f);
+		bool bIsPedestal = false;
+	};
+
+	UFUNCTION()
+	void HandleArenaReady(const FString& ArenaLayoutHash, UArenaWaypointGraph* WaypointGraph);
+
+	void UnbindFromArenaReady();
+	bool IsTerrainCollisionReadyGateSatisfied() const;
+	float SampleTerrainHeightOrZero(float WorldX, float WorldY) const;
+	void EnsureDataTablesLoaded();
+	void LoadArchetypeEntries(TArray<FNamedArchetypeEntry>& OutEntries) const;
+	void LoadItemEntries(TArray<FNamedItemEntry>& OutEntries) const;
+	FNamedArchetypeEntry SelectArchetypeDeterministic(const TArray<FNamedArchetypeEntry>& Entries,
+	                                                  FRandomStream& CornucopiaRng) const;
+
+	void BuildProceduralArchetypeGeometry(const FCornucopiaArchetypeRow& ArchetypeRow, EMatchMode Mode,
+	                                      float StructureYawDeg, FRandomStream& CornucopiaRng,
+	                                      TArray<FVector2D>& OutPedestalAnchorsWorldXY);
+
+	void PopulateLootRings(const FCornucopiaArchetypeRow& ArchetypeRow, EMatchMode Mode,
+	                       const TArray<FVector2D>& PedestalAnchorsWorldXY, FRandomStream& LootRng);
+
+	const FNamedItemEntry* RollWeightedItem(const TArray<const FNamedItemEntry*>& Pool, FRandomStream& LootRng) const;
+	int32 RollItemQuantity(const FItemDataRow& ItemRow, FRandomStream& LootRng) const;
+
+	bool TryFindValidGroundSnappedTransform(const FVector2D& InitialCandidateXY, const FVector& ItemHalfExtentCm,
+	                                        float DesiredYawDeg, FVector& OutSnappedLocation,
+	                                        float& OutGroundSnapGapCm) const;
+
+	bool EvaluateSingleGroundSnapCandidate(const FVector2D& CandidateXY, const FVector& ItemHalfExtentCm,
+	                                       float DesiredYawDeg, FVector& OutSnappedLocation,
+	                                       float& OutGroundSnapGapCm) const;
+
+	bool OverlapsExistingLoot(const FVector& CandidateCenter, const FVector& CandidateHalfExtentCm) const;
+	FString ComputeLootManifestHash() const;
+	void PushManifestToTelemetry() const;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USceneComponent> SceneRoot;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UDynamicMeshComponent> StructureMeshComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UDynamicMeshComponent> CoverAndPedestalsMeshComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInstancedStaticMeshComponent> CoverISMComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInstancedStaticMeshComponent> PedestalISMComponent;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Data", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UDataTable> ArchetypesDataTable;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Data", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UDataTable> ItemsDataTable;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Visuals", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMaterialInterface> StructureMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Visuals", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMaterialInterface> CoverMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Visuals", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMaterialInterface> LootVisualMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Visuals", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UStaticMesh> CoverStaticMesh;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Visuals", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UStaticMesh> PedestalStaticMesh;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<ALootPickupActor>> SpawnedLootActors;
+
+	UPROPERTY(Transient)
+	TArray<FSpawnedLootRecord> SpawnedLootRecords;
+
+	TMap<int32, TArray<int32>> LootReservationsBySlot;
+
+	FCornucopiaArchetypeRow ActiveArchetypeRow;
+	FString SelectedArchetypeRowName;
+	FString LootManifestHash;
+	int32 ActiveMatchSeed = 1001;
+	EMatchMode ActiveMatchMode = EMatchMode::Standard24;
+	float ActiveStructureYawDeg = 0.0f;
+	int32 TargetLootSlotCount = 0;
+	int32 DroppedLootSlotCount = 0;
+	float MaxVerifiedGroundGapCm = 0.0f;
+	bool bIsGenerated = false;
+
+	bool bPendingArenaReady = false;
+	bool bExplicitRowNameAssigned = false;
+	int32 PendingMatchSeed = 1001;
+	EMatchMode PendingMatchMode = EMatchMode::Standard24;
+};

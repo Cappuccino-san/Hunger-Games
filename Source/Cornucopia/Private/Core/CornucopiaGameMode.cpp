@@ -1,9 +1,12 @@
 #include "Core/CornucopiaGameMode.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
+#include "Arena/CornucopiaGenerator.h"
 #include "Core/CornucopiaModule.h"
 #include "Core/CornucopiaRNGSubsystem.h"
+#include "Core/CornucopiaTelemetrySubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -70,11 +73,80 @@ void ACornucopiaGameMode::StartPlay()
 	{
 		if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
 		{
-			ArenaGen->GenerateArena(MatchConfig.MatchSeed, MatchConfig.MatchMode);
+			// Bind Stage 2 (Cornucopia + loot) strictly behind [M1.01] 64/64 terrain collision completion.
+			ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
+			ArenaGen->OnArenaReady.AddDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
+			CachedArenaLayoutHash = ArenaGen->GenerateArena(MatchConfig.MatchSeed, MatchConfig.MatchMode);
 		}
 	}
 
 	Super::StartPlay();
+}
+
+void ACornucopiaGameMode::HandleArenaReady(const FString& ArenaLayoutHash, UArenaWaypointGraph* /*WaypointGraph*/)
+{
+	CachedArenaLayoutHash = ArenaLayoutHash;
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
+	}
+
+	// Reuse a level-placed ACornucopiaGenerator if present; otherwise spawn at arena center (0, 0, GroundZ).
+	if (!IsValid(CornucopiaGenerator))
+	{
+		for (TActorIterator<ACornucopiaGenerator> It(World); It; ++It)
+		{
+			CornucopiaGenerator = *It;
+			break;
+		}
+	}
+
+	if (!IsValid(CornucopiaGenerator))
+	{
+		float CenterZ = 0.0f;
+		if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+		{
+			CenterZ = ArenaGen->SampleHeightAtWorldXY(0.0f, 0.0f);
+		}
+
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		CornucopiaGenerator = World->SpawnActor<ACornucopiaGenerator>(
+		    ACornucopiaGenerator::StaticClass(), FTransform(FRotator::ZeroRotator, FVector(0.0f, 0.0f, CenterZ)),
+		    SpawnParams);
+	}
+
+	if (IsValid(CornucopiaGenerator))
+	{
+		CornucopiaGenerator->OnCornucopiaGenerated.RemoveDynamic(this, &ACornucopiaGameMode::HandleCornucopiaGenerated);
+		CornucopiaGenerator->OnCornucopiaGenerated.AddDynamic(this, &ACornucopiaGameMode::HandleCornucopiaGenerated);
+		CornucopiaGenerator->GenerateForMatch(MatchConfig.MatchSeed, MatchConfig.MatchMode);
+	}
+}
+
+void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowName, const FString& LootManifestHash,
+                                                    int32 SpawnedLootCount)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
+		{
+			TMap<int32, FString> EmptyTokens;
+			Telemetry->BeginMatchSession(MatchConfig, CachedArenaLayoutHash, ArchetypeRowName, LootManifestHash,
+			                             EmptyTokens);
+		}
+	}
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("ACornucopiaGameMode Stage 2 complete: Archetype=%s | SpawnedLoot=%d | LootManifestHash=%s"),
+	       *ArchetypeRowName, SpawnedLootCount, *LootManifestHash);
 }
 
 void ACornucopiaGameMode::ApplyRenderTierPreset(ERenderTierPreset TierPreset)

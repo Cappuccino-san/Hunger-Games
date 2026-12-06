@@ -82,6 +82,15 @@ public:
 	                       const FString& InCornucopiaArchetype, const FString& InLootManifestHash,
 	                       const TMap<int32, FString>& InEquippedTokens);
 
+	void RecordCornucopiaManifest(const FString& InCornucopiaArchetype, const FString& InLootManifestHash,
+	                              int32 InSpawnedLootCount, int32 InDroppedLootSlots, float InMaxLootGroundGapCm);
+
+	const FString& GetCornucopiaArchetype() const { return CornucopiaArchetype; }
+	const FString& GetLootManifestHash() const { return LootManifestHash; }
+	int32 GetSpawnedLootCount() const { return SpawnedLootCount; }
+	int32 GetDroppedLootSlots() const { return DroppedLootSlots; }
+	float GetMaxLootGroundGapCm() const { return MaxLootGroundGapCm; }
+
 	void RecordElimination(const FEliminationTelemetryRecord& Record);
 	void RecordGamemakerTrigger(const FGamemakerTelemetryRecord& Record);
 	void RecordStuckAgentFlag(const FStuckAgentTelemetryRecord& Record);
@@ -98,6 +107,9 @@ private:
 	TArray<FEliminationTelemetryRecord> Eliminations;
 	TArray<FGamemakerTelemetryRecord> GamemakerEvents;
 	TArray<FStuckAgentTelemetryRecord> StuckAgentFlags;
+	int32 SpawnedLootCount = 0;
+	int32 DroppedLootSlots = 0;
+	float MaxLootGroundGapCm = 0.0f;
 	int32 UnnavigableSpawnCount = 0;
 	bool bSessionActive = false;
 };

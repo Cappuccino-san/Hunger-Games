@@ -5,6 +5,9 @@
 #include "Core/CornucopiaTypes.h"
 #include "CornucopiaGameMode.generated.h"
 
+class ACornucopiaGenerator;
+class UArenaWaypointGraph;
+
 UCLASS()
 class CORNUCOPIA_API ACornucopiaGameMode : public AGameModeBase
 {
@@ -19,9 +22,24 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
 	const FMatchConfiguration& GetMatchConfig() const { return MatchConfig; }
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	ACornucopiaGenerator* GetCornucopiaGenerator() const { return CornucopiaGenerator; }
+
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Rendering")
 	void ApplyRenderTierPreset(ERenderTierPreset TierPreset);
 
 private:
+	UFUNCTION()
+	void HandleArenaReady(const FString& ArenaLayoutHash, UArenaWaypointGraph* WaypointGraph);
+
+	UFUNCTION()
+	void HandleCornucopiaGenerated(const FString& ArchetypeRowName, const FString& LootManifestHash,
+	                               int32 SpawnedLootCount);
+
 	FMatchConfiguration MatchConfig;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ACornucopiaGenerator> CornucopiaGenerator;
+
+	FString CachedArenaLayoutHash;
 };

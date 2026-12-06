@@ -15,14 +15,37 @@ void UCornucopiaTelemetrySubsystem::BeginMatchSession(const FMatchConfiguration&
 {
 	ActiveConfig = InConfig;
 	ArenaLayoutHash = InArenaLayoutHash;
-	CornucopiaArchetype = InCornucopiaArchetype;
-	LootManifestHash = InLootManifestHash;
+	if (!InCornucopiaArchetype.IsEmpty())
+	{
+		CornucopiaArchetype = InCornucopiaArchetype;
+	}
+	if (!InLootManifestHash.IsEmpty())
+	{
+		LootManifestHash = InLootManifestHash;
+	}
 	EquippedTokensByTributeId = InEquippedTokens;
 	Eliminations.Reset();
 	GamemakerEvents.Reset();
 	StuckAgentFlags.Reset();
 	UnnavigableSpawnCount = 0;
 	bSessionActive = true;
+}
+
+void UCornucopiaTelemetrySubsystem::RecordCornucopiaManifest(const FString& InCornucopiaArchetype,
+                                                             const FString& InLootManifestHash,
+                                                             int32 InSpawnedLootCount, int32 InDroppedLootSlots,
+                                                             float InMaxLootGroundGapCm)
+{
+	CornucopiaArchetype = InCornucopiaArchetype;
+	LootManifestHash = InLootManifestHash;
+	SpawnedLootCount = InSpawnedLootCount;
+	DroppedLootSlots = InDroppedLootSlots;
+	MaxLootGroundGapCm = InMaxLootGroundGapCm;
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("Telemetry recorded Cornucopia manifest: Archetype=%s | LootManifestHash=%s | Spawned=%d | Dropped=%d "
+	            "| MaxGroundGap=%.2f cm"),
+	       *CornucopiaArchetype, *LootManifestHash, SpawnedLootCount, DroppedLootSlots, MaxLootGroundGapCm);
 }
 
 void UCornucopiaTelemetrySubsystem::RecordElimination(const FEliminationTelemetryRecord& Record)
@@ -77,6 +100,9 @@ bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(int32 WinnerTributeId,
 	Root->SetStringField(TEXT("ArenaLayoutHash"), ArenaLayoutHash);
 	Root->SetStringField(TEXT("CornucopiaArchetype"), CornucopiaArchetype);
 	Root->SetStringField(TEXT("LootManifestHash"), LootManifestHash);
+	Root->SetNumberField(TEXT("SpawnedLootCount"), SpawnedLootCount);
+	Root->SetNumberField(TEXT("DroppedLootSlots"), DroppedLootSlots);
+	Root->SetNumberField(TEXT("MaxLootGroundGapCm"), MaxLootGroundGapCm);
 	Root->SetNumberField(TEXT("WinnerTributeId"), WinnerTributeId);
 	Root->SetStringField(TEXT("WinnerToken"), EquippedTokensByTributeId.FindRef(WinnerTributeId));
 	Root->SetNumberField(TEXT("DurationSeconds"), TotalDurationSeconds);
