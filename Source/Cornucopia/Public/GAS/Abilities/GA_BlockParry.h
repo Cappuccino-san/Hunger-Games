@@ -44,6 +44,9 @@ public:
 	/** Ends an active hold-block cleanly when the player releases RMB. */
 	void ReleaseBlockInput();
 
+	/** Returns normalized [0, 1] progress through the 180 ms universal parry window (0 when inactive). */
+	float GetParryWindowProgress() const;
+
 private:
 	void EnterBlockStance();
 	void CloseParryWindow();

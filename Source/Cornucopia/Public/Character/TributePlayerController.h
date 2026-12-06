@@ -146,6 +146,9 @@ protected:
 	TObjectPtr<UInputAction> WeaponCycleAction;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
+	TObjectPtr<UInputAction> EquipSlot0Action;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
 	TObjectPtr<UInputAction> EquipSlot1Action;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Combat")
@@ -200,6 +203,7 @@ private:
 	void OnDodgeStarted(const FInputActionValue& Value);
 	void OnEquipInteractStarted(const FInputActionValue& Value);
 	void OnWeaponCycleStarted(const FInputActionValue& Value);
+	void OnEquipSlot0Started(const FInputActionValue& Value);
 	void OnEquipSlot1Started(const FInputActionValue& Value);
 	void OnEquipSlot2Started(const FInputActionValue& Value);
 	void OnEquipSlot3Started(const FInputActionValue& Value);

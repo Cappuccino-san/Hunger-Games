@@ -160,24 +160,35 @@ ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer
 		CharMesh->bEnableUpdateRateOptimizations = true;
 	}
 
-	// §2.1 Tuned CharacterMovementComponent locomotion
+	// §2.1 & [M2.03b] Tuned CharacterMovementComponent locomotion
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
 		MoveComp->bOrientRotationToMovement = true;
 		MoveComp->bUseControllerDesiredRotation = false;
-		MoveComp->RotationRate = FRotator(0.0f, 540.0f, 0.0f);
+		MoveComp->RotationRate = FRotator(0.0f, 640.0f, 0.0f);
 		MoveComp->MaxWalkSpeed = JogSpeedCmPerSec;
 		MoveComp->MaxWalkSpeedCrouched = CrouchSpeedCmPerSec;
+		MoveComp->MaxAcceleration = 2200.0f;
 		MoveComp->MaxStepHeight = 40.0f;
 		MoveComp->SetWalkableFloorAngle(44.0f);
-		MoveComp->JumpZVelocity = 480.0f;
-		MoveComp->AirControl = 0.25f;
+		MoveComp->GravityScale = DefaultGravityScale;
+		MoveComp->JumpZVelocity = DefaultJumpZVelocity;
+		MoveComp->AirControl = 0.35f;
+		MoveComp->AirControlBoostMultiplier = 1.5f;
+		MoveComp->FallingLateralFriction = 0.4f;
 		MoveComp->GroundFriction = 8.0f;
-		MoveComp->BrakingDecelerationWalking = 1200.0f;
+		MoveComp->bUseSeparateBrakingFriction = true;
+		MoveComp->BrakingFriction = 6.0f;
+		MoveComp->BrakingFrictionFactor = 1.5f;
+		MoveComp->BrakingDecelerationWalking = 1550.0f;
+		MoveComp->PerchRadiusThreshold = 12.0f;
+		MoveComp->LedgeCheckThreshold = 4.0f;
 		MoveComp->NavAgentProps.bCanCrouch = true;
 		MoveComp->SetCrouchedHalfHeight(CrouchedCapsuleHalfHeightCm);
 		MoveComp->bCanWalkOffLedgesWhenCrouching = true;
 	}
+
+	JumpMaxHoldTime = 0.08f;
 
 	// §2.1 Strictly 3rd-Person Over-The-Shoulder Camera Boom
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
@@ -290,6 +301,14 @@ void ATributeCharacter::BeginPlay()
 		    AbilitySystemComponent
 		        ->RegisterGameplayTagEvent(CornucopiaTags::State_PodiumLocked, EGameplayTagEventType::NewOrRemoved)
 		        .AddUObject(this, &ATributeCharacter::OnPodiumLockedTagChanged);
+		BlockingTagDelegateHandle =
+		    AbilitySystemComponent
+		        ->RegisterGameplayTagEvent(CornucopiaTags::State_Blocking, EGameplayTagEventType::NewOrRemoved)
+		        .AddUObject(this, &ATributeCharacter::OnCombatStrafeTagChanged);
+		BowDrawingTagDelegateHandle =
+		    AbilitySystemComponent
+		        ->RegisterGameplayTagEvent(CornucopiaTags::State_BowDrawing, EGameplayTagEventType::NewOrRemoved)
+		        .AddUObject(this, &ATributeCharacter::OnCombatStrafeTagChanged);
 		AbilitySystemComponent->StartVitalsDecayEffect();
 	}
 
@@ -322,6 +341,20 @@ void ATributeCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		    ->RegisterGameplayTagEvent(CornucopiaTags::State_PodiumLocked, EGameplayTagEventType::NewOrRemoved)
 		    .Remove(PodiumLockedTagDelegateHandle);
 		PodiumLockedTagDelegateHandle.Reset();
+	}
+	if (AbilitySystemComponent && BlockingTagDelegateHandle.IsValid())
+	{
+		AbilitySystemComponent
+		    ->RegisterGameplayTagEvent(CornucopiaTags::State_Blocking, EGameplayTagEventType::NewOrRemoved)
+		    .Remove(BlockingTagDelegateHandle);
+		BlockingTagDelegateHandle.Reset();
+	}
+	if (AbilitySystemComponent && BowDrawingTagDelegateHandle.IsValid())
+	{
+		AbilitySystemComponent
+		    ->RegisterGameplayTagEvent(CornucopiaTags::State_BowDrawing, EGameplayTagEventType::NewOrRemoved)
+		    .Remove(BowDrawingTagDelegateHandle);
+		BowDrawingTagDelegateHandle.Reset();
 	}
 
 	if (AttributeSet && OutOfHealthDelegateHandle.IsValid())
@@ -518,6 +551,47 @@ void ATributeCharacter::Tick(float DeltaSeconds)
 	{
 		SlideCooldownRemaining = FMath::Max(0.0f, SlideCooldownRemaining - DeltaSeconds);
 	}
+	if (JumpBufferRemaining > 0.0f)
+	{
+		JumpBufferRemaining = FMath::Max(0.0f, JumpBufferRemaining - DeltaSeconds);
+	}
+	if (CoyoteTimeRemaining > 0.0f)
+	{
+		CoyoteTimeRemaining = FMath::Max(0.0f, CoyoteTimeRemaining - DeltaSeconds);
+	}
+	if (CrouchBufferRemaining > 0.0f)
+	{
+		CrouchBufferRemaining = FMath::Max(0.0f, CrouchBufferRemaining - DeltaSeconds);
+	}
+	if (MoveInputFreshTimer > 0.0f)
+	{
+		MoveInputFreshTimer = FMath::Max(0.0f, MoveInputFreshTimer - DeltaSeconds);
+		if (MoveInputFreshTimer <= 0.0f)
+		{
+			LastMoveInput2D = FVector2D::ZeroVector;
+		}
+	}
+	if (BowReleaseFollowThroughRemaining > 0.0f)
+	{
+		BowReleaseFollowThroughRemaining = FMath::Max(0.0f, BowReleaseFollowThroughRemaining - DeltaSeconds);
+	}
+	if (ThrowAnimRemainingSeconds > 0.0f)
+	{
+		ThrowAnimRemainingSeconds = FMath::Max(0.0f, ThrowAnimRemainingSeconds - DeltaSeconds);
+	}
+
+	// Airborne opportunistic mantle catch when jump is held or buffered near a 60-210 cm ledge
+	if (!bIsMantling && !IsPodiumLocked() && (bJumpHeldForMantle || JumpBufferRemaining > 0.0f))
+	{
+		if (const UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+		{
+			if (MoveComp->IsFalling() && MoveComp->Velocity.Z > -380.0f && TryStartMantle())
+			{
+				JumpBufferRemaining = 0.0f;
+				bJumpHeldForMantle = false;
+			}
+		}
+	}
 
 	UpdateLocomotionAndGait(DeltaSeconds);
 	TickCombat(DeltaSeconds);
@@ -565,10 +639,26 @@ void ATributeCharacter::UpdateCameraTargets(float DeltaSeconds)
 		break;
 	}
 
-	// Lower camera socket subtly during crouch/slide for authentic OTS grounding
-	if (bIsCrouched || bIsSliding)
+	// Smooth crouch/slide capsule transition counter-offset so the camera never pops in a single frame
+	CrouchCameraHeightOffsetZ = FMath::FInterpTo(CrouchCameraHeightOffsetZ, 0.0f, DeltaSeconds, 14.0f);
+	CameraBoom->SetRelativeLocation(FVector(0.0f, 0.0f, CrouchCameraHeightOffsetZ));
+
+	// Modest additional shoulder drop during crouch / dynamic low drop during slide (capsule already drops 34 cm)
+	if (bIsSliding)
 	{
-		TargetSocketOffset.Z -= 24.0f;
+		TargetSocketOffset.Z -= 22.0f;
+		if (CameraMode != ETributeCameraMode::BowADS)
+		{
+			TargetFOV += 6.0f;
+		}
+	}
+	else if (bIsCrouched)
+	{
+		TargetSocketOffset.Z -= 8.0f;
+	}
+	else if (CurrentGait == ETributeGait::Sprint && CameraMode != ETributeCameraMode::BowADS)
+	{
+		TargetFOV += 4.0f;
 	}
 
 	CameraBoom->TargetArmLength =
@@ -577,6 +667,81 @@ void ATributeCharacter::UpdateCameraTargets(float DeltaSeconds)
 	    FMath::VInterpTo(CameraBoom->SocketOffset, TargetSocketOffset, DeltaSeconds, CameraInterpSpeed);
 	FollowCamera->SetFieldOfView(
 	    FMath::FInterpTo(FollowCamera->FieldOfView, TargetFOV, DeltaSeconds, CameraInterpSpeed));
+}
+
+void ATributeCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	// Counter-offset camera boom upward by the exact capsule shrink so world-space camera Z interpolates smoothly
+	CrouchCameraHeightOffsetZ += ScaledHalfHeightAdjust;
+	if (CameraBoom)
+	{
+		CameraBoom->SetRelativeLocation(FVector(0.0f, 0.0f, CrouchCameraHeightOffsetZ));
+	}
+}
+
+void ATributeCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	CrouchCameraHeightOffsetZ -= ScaledHalfHeightAdjust;
+	if (CameraBoom)
+	{
+		CameraBoom->SetRelativeLocation(FVector(0.0f, 0.0f, CrouchCameraHeightOffsetZ));
+	}
+}
+
+void ATributeCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode)
+{
+	Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
+
+	if (const UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		// Grant coyote-time grace only when walking/running off an edge, not after already jumping
+		if (PrevMovementMode == MOVE_Walking && MoveComp->MovementMode == MOVE_Falling && !bHasJumpedSinceGrounded)
+		{
+			CoyoteTimeRemaining = CoyoteTimeWindowSeconds;
+		}
+		else if (MoveComp->MovementMode == MOVE_Walking)
+		{
+			bHasJumpedSinceGrounded = false;
+			CoyoteTimeRemaining = 0.0f;
+		}
+	}
+}
+
+void ATributeCharacter::Landed(const FHitResult& Hit)
+{
+	Super::Landed(Hit);
+
+	bHasJumpedSinceGrounded = false;
+	CoyoteTimeRemaining = 0.0f;
+
+	if (IsPodiumLocked() || bIsDead || bIsMantling)
+	{
+		return;
+	}
+
+	// Consume buffered Jump immediately on touchdown for crisp traversal feel
+	if (JumpBufferRemaining > 0.0f)
+	{
+		JumpBufferRemaining = 0.0f;
+		if (bIsCrouched)
+		{
+			UnCrouch();
+		}
+		if (!TryStartMantle())
+		{
+			ExecuteJumpOrCoyote(/*bAllowCoyote=*/false);
+		}
+		return;
+	}
+
+	// Consume buffered Crouch / Landing-Slide on touchdown
+	if (CrouchBufferRemaining > 0.0f)
+	{
+		CrouchBufferRemaining = 0.0f;
+		HandleCrouchOrSlidePressed();
+	}
 }
 
 void ATributeCharacter::UpdateBloodTrailDecals(float /*DeltaSeconds*/)
@@ -646,13 +811,15 @@ void ATributeCharacter::SpawnBloodDecalAtGround()
 	++TotalBloodDecalsSpawned;
 }
 
-void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
+void ATributeCharacter::UpdateLocomotionAndGait(float DeltaSeconds)
 {
 	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
 	if (!MoveComp)
 	{
 		return;
 	}
+
+	RefreshMovementRotationPolicy();
 
 	if (IsPodiumLocked() || IsParryStaggered())
 	{
@@ -690,6 +857,48 @@ void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
 		EncumbranceMult = 0.85f;
 	}
 
+	// [M2.03b] Weapon-aware stance & gait handling feel (turn rate, acceleration, braking, subtle agility scaling)
+	float WeaponTurnRateYaw = 640.0f;
+	float WeaponAccel = 2200.0f;
+	float WeaponBraking = 1550.0f;
+	float WeaponSpeedMult = 1.0f;
+	switch (EquippedWeaponArchetype)
+	{
+	case ECornucopiaWeaponArchetype::CombatKnife:
+		WeaponTurnRateYaw = 690.0f;
+		WeaponAccel = 2350.0f;
+		WeaponBraking = 1650.0f;
+		WeaponSpeedMult = 1.03f;
+		break;
+	case ECornucopiaWeaponArchetype::Hatchet:
+		WeaponTurnRateYaw = 520.0f;
+		WeaponAccel = 1850.0f;
+		WeaponBraking = 1400.0f;
+		WeaponSpeedMult = 0.97f;
+		break;
+	case ECornucopiaWeaponArchetype::Spear:
+		WeaponTurnRateYaw = 480.0f;
+		WeaponAccel = 1780.0f;
+		WeaponBraking = 1380.0f;
+		WeaponSpeedMult = 0.96f;
+		break;
+	case ECornucopiaWeaponArchetype::RecurveBow:
+		WeaponTurnRateYaw = 560.0f;
+		WeaponAccel = 1950.0f;
+		WeaponBraking = 1480.0f;
+		WeaponSpeedMult = 0.98f;
+		break;
+	case ECornucopiaWeaponArchetype::ImprovisedSling:
+		WeaponTurnRateYaw = 620.0f;
+		WeaponAccel = 2100.0f;
+		WeaponBraking = 1520.0f;
+		WeaponSpeedMult = 1.00f;
+		break;
+	case ECornucopiaWeaponArchetype::Unarmed:
+	default:
+		break;
+	}
+
 	const bool bCanSprintNow = bWantsToSprint && !bIsCrouched && !bIsAiming && !bCombatSlow && !bIsExhausted &&
 	                           EncRatio < 1.0f && CurrentStamina >= UTributeAttributeSet::MinSprintStaminaThreshold;
 
@@ -713,8 +922,34 @@ void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
 		TargetWalkSpeed = WalkSpeedCmPerSec;
 	}
 
-	MoveComp->MaxWalkSpeed = TargetWalkSpeed * EncumbranceMult;
-	MoveComp->MaxWalkSpeedCrouched = CrouchSpeedCmPerSec * EncumbranceMult;
+	// Modulate turning speed naturally by movement state (crisp in BowADS/Block strafe, grounded arc in Sprint)
+	float EffectiveTurnYaw = WeaponTurnRateYaw;
+	if (IsStrafeOriented())
+	{
+		EffectiveTurnYaw = 780.0f;
+	}
+	else if (bCanSprintNow)
+	{
+		EffectiveTurnYaw = WeaponTurnRateYaw * 0.78f;
+	}
+	else if (bIsCrouched)
+	{
+		EffectiveTurnYaw = WeaponTurnRateYaw * 0.85f;
+	}
+	MoveComp->RotationRate = FRotator(0.0f, EffectiveTurnYaw, 0.0f);
+	MoveComp->MaxAcceleration = WeaponAccel;
+	MoveComp->BrakingDecelerationWalking = WeaponBraking;
+
+	const float DesiredMaxWalkSpeed = TargetWalkSpeed * EncumbranceMult * WeaponSpeedMult;
+	if (DeltaSeconds > SMALL_NUMBER)
+	{
+		MoveComp->MaxWalkSpeed = FMath::FInterpTo(MoveComp->MaxWalkSpeed, DesiredMaxWalkSpeed, DeltaSeconds, 12.0f);
+	}
+	else
+	{
+		MoveComp->MaxWalkSpeed = DesiredMaxWalkSpeed;
+	}
+	MoveComp->MaxWalkSpeedCrouched = CrouchSpeedCmPerSec * EncumbranceMult * WeaponSpeedMult;
 
 	const float Speed2D = static_cast<float>(MoveComp->Velocity.Size2D());
 	if (MoveComp->IsFalling())
@@ -729,11 +964,12 @@ void ATributeCharacter::UpdateLocomotionAndGait(float /*DeltaSeconds*/)
 	{
 		CurrentGait = ETributeGait::Idle;
 	}
-	else if (bCanSprintNow && Speed2D > (JogSpeedCmPerSec * EncumbranceMult + 40.0f))
+	else if (bCanSprintNow && Speed2D > (JogSpeedCmPerSec * EncumbranceMult * WeaponSpeedMult + 40.0f))
 	{
 		CurrentGait = ETributeGait::Sprint;
 	}
-	else if (bWalkModeToggled || bIsAiming || Speed2D <= (WalkSpeedCmPerSec * EncumbranceMult + 25.0f))
+	else if (bWalkModeToggled || bIsAiming || bCombatSlow ||
+	         Speed2D <= (WalkSpeedCmPerSec * EncumbranceMult * WeaponSpeedMult + 25.0f))
 	{
 		CurrentGait = ETributeGait::Walk;
 	}
@@ -755,11 +991,35 @@ void ATributeCharacter::UpdateSlide(float DeltaSeconds)
 	SlideElapsedSeconds += DeltaSeconds;
 	const float Alpha = FMath::Clamp(SlideElapsedSeconds / SlideDurationSeconds, 0.0f, 1.0f);
 
-	// Smoothly decay slide speed from 720 cm/s down to crouch speed (210 cm/s) over 0.65 s
-	const float CurrentSlideSpeed = FMath::Lerp(SlideSpeedCmPerSec, CrouchSpeedCmPerSec, Alpha * Alpha);
-	MoveComp->MaxWalkSpeedCrouched = CurrentSlideSpeed;
+	// Allow subtle grounded lateral steering during slide so players can curve around arena terrain
+	if (FMath::Abs(LastMoveInput2D.X) > 0.1f)
+	{
+		const float SteerYawDeg = FMath::Clamp(LastMoveInput2D.X, -1.0f, 1.0f) * SlideSteerRateDegPerSec * DeltaSeconds;
+		SlideDirection = SlideDirection.RotateAngleAxis(SteerYawDeg, FVector::UpVector).GetSafeNormal2D();
+	}
+
+	// Slope-aware feel: downhill slides hold extra momentum, uphill slides decay faster
+	float SlopeSpeedScale = 1.0f;
+	if (MoveComp->CurrentFloor.bBlockingHit)
+	{
+		const FVector FloorN = MoveComp->CurrentFloor.HitResult.ImpactNormal;
+		// Project SlideDirection onto slope plane: negative Z means downhill
+		const float DownhillDot = -FVector::DotProduct(SlideDirection, FVector(FloorN.X, FloorN.Y, 0.0f));
+		SlopeSpeedScale = FMath::Clamp(1.0f - DownhillDot * 0.45f, 0.78f, 1.18f);
+	}
+
+	// Smooth cubic ease-out decay from 720 cm/s down to crouch speed (210 cm/s) over 0.65 s
+	const float EaseAlpha = FMath::InterpEaseIn(0.0f, 1.0f, Alpha, 1.65f);
+	const float CurrentSlideSpeed = FMath::Lerp(SlideSpeedCmPerSec, CrouchSpeedCmPerSec, EaseAlpha) * SlopeSpeedScale;
+	MoveComp->MaxWalkSpeedCrouched = FMath::Max(CrouchSpeedCmPerSec, CurrentSlideSpeed);
 	MoveComp->Velocity =
 	    FVector(SlideDirection.X * CurrentSlideSpeed, SlideDirection.Y * CurrentSlideSpeed, MoveComp->Velocity.Z);
+
+	// Smoothly align facing along slide direction
+	const FRotator TargetSlideRot = SlideDirection.Rotation();
+	const FRotator NewRot =
+	    FMath::RInterpTo(GetActorRotation(), FRotator(0.0f, TargetSlideRot.Yaw, 0.0f), DeltaSeconds, 12.0f);
+	SetActorRotation(NewRot);
 
 	if (SlideElapsedSeconds >= SlideDurationSeconds || MoveComp->IsFalling())
 	{
@@ -814,7 +1074,8 @@ void ATributeCharacter::StopSlide()
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
 		MoveComp->GroundFriction = 8.0f;
-		MoveComp->BrakingDecelerationWalking = 1200.0f;
+		MoveComp->BrakingFriction = 6.0f;
+		MoveComp->BrakingDecelerationWalking = 1550.0f;
 		MoveComp->MaxWalkSpeedCrouched = CrouchSpeedCmPerSec;
 	}
 }
@@ -948,6 +1209,12 @@ void ATributeCharacter::UpdateMantle(float DeltaSeconds)
 		if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 		{
 			MoveComp->SetMovementMode(MOVE_Walking);
+			// Preserve subtle forward exit momentum when holding move input so mantling flows into running
+			if (LastMoveInput2D.Y > 0.1f)
+			{
+				const FVector Forward = GetActorForwardVector().GetSafeNormal2D();
+				MoveComp->Velocity = Forward * (WalkSpeedCmPerSec * 0.85f);
+			}
 		}
 	}
 }
@@ -967,6 +1234,9 @@ void ATributeCharacter::UpdateFallbackVisualPose(float DeltaSeconds)
 
 void ATributeCharacter::HandleMoveInput(const FVector2D& MoveAxis)
 {
+	LastMoveInput2D = MoveAxis;
+	MoveInputFreshTimer = 0.08f;
+
 	if (IsPodiumLocked() || bIsDead || bIsMantling || IsParryStaggered() || IsDodging() || !Controller)
 	{
 		return;
@@ -1010,36 +1280,83 @@ void ATributeCharacter::HandleLookInput(const FVector2D& LookAxis)
 	}
 }
 
-void ATributeCharacter::HandleJumpPressed()
+void ATributeCharacter::ExecuteJumpOrCoyote(bool bAllowCoyote)
 {
-	if (IsPodiumLocked() || bIsDead || bIsMantling)
+	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
+	if (!MoveComp)
 	{
 		return;
 	}
 
+	if (!MoveComp->IsFalling())
+	{
+		bHasJumpedSinceGrounded = true;
+		CoyoteTimeRemaining = 0.0f;
+		Jump();
+		return;
+	}
+
+	if (bAllowCoyote && CoyoteTimeRemaining > 0.0f && !bHasJumpedSinceGrounded)
+	{
+		bHasJumpedSinceGrounded = true;
+		CoyoteTimeRemaining = 0.0f;
+		LaunchCharacter(FVector(0.0f, 0.0f, MoveComp->JumpZVelocity), /*bXYOverride=*/false, /*bZOverride=*/true);
+	}
+}
+
+void ATributeCharacter::HandleJumpPressed()
+{
+	if (IsPodiumLocked() || bIsDead || bIsMantling || IsParryStaggered())
+	{
+		return;
+	}
+
+	bJumpHeldForMantle = true;
+
+	bool bCancelledSlide = false;
 	if (bIsSliding)
 	{
+		// Preserve slide momentum into a crisp Slide-Jump rather than letting stale bIsCrouched swallow the jump
 		StopSlide();
 		UnCrouch();
+		bCancelledSlide = true;
 	}
 
 	// Attempt 60-210 cm ledge mantle before standard jump
 	if (TryStartMantle())
 	{
+		JumpBufferRemaining = 0.0f;
 		return;
 	}
 
-	if (bIsCrouched)
+	const UCharacterMovementComponent* MoveComp = GetCharacterMovement();
+	const bool bIsAirborne = MoveComp && MoveComp->IsFalling();
+	const float Speed2D = MoveComp ? static_cast<float>(MoveComp->Velocity.Size2D()) : 0.0f;
+
+	if (bIsCrouched && !bCancelledSlide)
 	{
 		UnCrouch();
+		// Stationary crouch + Space stands up cleanly; moving crouch + Space transitions seamlessly into Jump
+		if (Speed2D < 40.0f)
+		{
+			return;
+		}
+	}
+
+	if (bIsAirborne && CoyoteTimeRemaining <= 0.0f)
+	{
+		// Buffer jump for 140 ms so pressing Space right before landing fires on touchdown
+		JumpBufferRemaining = JumpBufferWindowSeconds;
 		return;
 	}
 
-	Jump();
+	JumpBufferRemaining = 0.0f;
+	ExecuteJumpOrCoyote(/*bAllowCoyote=*/true);
 }
 
 void ATributeCharacter::HandleJumpReleased()
 {
+	bJumpHeldForMantle = false;
 	StopJumping();
 }
 
@@ -1093,10 +1410,17 @@ void ATributeCharacter::HandleCrouchOrSlidePressed()
 	}
 
 	const UCharacterMovementComponent* MoveComp = GetCharacterMovement();
+	if (MoveComp && MoveComp->IsFalling())
+	{
+		// Buffer crouch / landing-slide for 140 ms so pressing C right before touchdown flows cleanly
+		CrouchBufferRemaining = CrouchBufferWindowSeconds;
+		return;
+	}
+
 	const float Speed2D = MoveComp ? static_cast<float>(MoveComp->Velocity.Size2D()) : 0.0f;
 
 	// Sprinting + Crouch triggers §2.1 Prone-Slide (720 cm/s, 0.65 s, 18 stamina)
-	if (!bIsCrouched && bWantsToSprint && Speed2D >= (JogSpeedCmPerSec * 0.95f) && SlideCooldownRemaining <= 0.0f &&
+	if (!bIsCrouched && bWantsToSprint && Speed2D >= (JogSpeedCmPerSec * 0.85f) && SlideCooldownRemaining <= 0.0f &&
 	    GetLocomotionStamina() >= SlideStaminaCost)
 	{
 		StartSlide();
@@ -1188,6 +1512,11 @@ void ATributeCharacter::SetCameraMode(ETributeCameraMode NewMode)
 	OnCameraModeChanged.Broadcast(CameraMode);
 }
 
+bool ATributeCharacter::IsStrafeOriented() const
+{
+	return (CameraMode == ETributeCameraMode::BowADS) || IsBowDrawing() || IsBlocking();
+}
+
 void ATributeCharacter::RefreshMovementRotationPolicy()
 {
 	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
@@ -1196,9 +1525,17 @@ void ATributeCharacter::RefreshMovementRotationPolicy()
 		return;
 	}
 
-	const bool bStrafeOriented = (CameraMode == ETributeCameraMode::Combat || CameraMode == ETributeCameraMode::BowADS);
+	// [M2.03b] Natural orient-to-movement for Explore, Unarmed & standard Melee; reserve camera-aligned
+	// strafe-lock strictly for State.BowDrawing / ETributeCameraMode::BowADS and active State.Blocking.
+	bUseControllerRotationYaw = false;
+	const bool bStrafeOriented = IsStrafeOriented();
 	MoveComp->bOrientRotationToMovement = !bStrafeOriented;
 	MoveComp->bUseControllerDesiredRotation = bStrafeOriented;
+}
+
+void ATributeCharacter::OnCombatStrafeTagChanged(const FGameplayTag /*Tag*/, int32 /*NewCount*/)
+{
+	RefreshMovementRotationPolicy();
 }
 
 void ATributeCharacter::SetEncumbranceRatio(float InNormalizedRatio)
@@ -1231,7 +1568,7 @@ void ATributeCharacter::SetAwaitingArenaGeneration(bool bInAwaiting)
 		}
 		else
 		{
-			MoveComp->GravityScale = 1.0f;
+			MoveComp->GravityScale = DefaultGravityScale;
 			MoveComp->SetMovementMode(MOVE_Walking);
 		}
 	}
@@ -1313,7 +1650,7 @@ void ATributeCharacter::ApplyPodiumLockState(bool bLocked)
 		}
 		else if (!bIsDead && !bAwaitingArenaGeneration)
 		{
-			MoveComp->GravityScale = 1.0f;
+			MoveComp->GravityScale = DefaultGravityScale;
 			if (MoveComp->MovementMode == MOVE_None)
 			{
 				MoveComp->SetMovementMode(MOVE_Walking);
@@ -1749,6 +2086,11 @@ void ATributeCharacter::UnequipWeapon()
 	EquippedWeaponRow = FItemDataRow{};
 	EquippedWeaponArchetype = ECornucopiaWeaponArchetype::Unarmed;
 	DestroyEquippedWeaponVisual();
+	if (CameraMode == ETributeCameraMode::Combat)
+	{
+		SetCameraMode(ETributeCameraMode::Explore);
+	}
+	RefreshMovementRotationPolicy();
 	OnWeaponChanged.Broadcast(EquippedWeaponId, EquippedWeaponArchetype);
 }
 
@@ -2117,27 +2459,73 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 		EquippedWeaponMesh->RegisterComponent();
 	}
 
-	// Attach to SkeletalMesh weapon_r / hand_r socket if hydrated, else FallbackBodyMesh / RootComponent
+	// Attach to SkeletalMesh hand/weapon socket if hydrated (RecurveBow -> left bow-hand, melee/sling -> right hand)
 	USceneComponent* AttachParent = RootComponent;
 	FName AttachSocket = NAME_None;
 	FVector BaseRelLoc(32.0f, 24.0f, 24.0f);
 	FRotator BaseRelRot(0.0f, 0.0f, 0.0f);
 
+	const bool bUseLeftBowHand = (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow);
+	const FName PreferredSocket = bUseLeftBowHand ? FName(TEXT("weapon_l")) : FName(TEXT("weapon_r"));
+	const FName FallbackHandBone = bUseLeftBowHand ? FName(TEXT("hand_l")) : FName(TEXT("hand_r"));
+
 	if (USkeletalMeshComponent* SkelMesh = GetMesh())
 	{
 		if (SkelMesh->GetSkeletalMeshAsset() != nullptr)
 		{
-			if (SkelMesh->DoesSocketExist(FName(TEXT("weapon_r"))))
+			if (SkelMesh->DoesSocketExist(PreferredSocket))
 			{
 				AttachParent = SkelMesh;
-				AttachSocket = FName(TEXT("weapon_r"));
+				AttachSocket = PreferredSocket;
 				BaseRelLoc = FVector::ZeroVector;
+				BaseRelRot = FRotator::ZeroRotator;
 			}
-			else if (SkelMesh->GetBoneIndex(FName(TEXT("hand_r"))) != INDEX_NONE)
+			else if (SkelMesh->GetBoneIndex(FallbackHandBone) != INDEX_NONE)
 			{
 				AttachParent = SkelMesh;
-				AttachSocket = FName(TEXT("hand_r"));
-				BaseRelLoc = FVector(6.0f, 2.0f, 0.0f);
+				AttachSocket = FallbackHandBone;
+
+				if (bUseLeftBowHand)
+				{
+					// On UE Mannequin hand_l: +X = fingers/forward, +Y = thumb/up, +Z = outward.
+					// Align bow belly (+X) forward and vertical riser/limbs (+Z) along hand_l +Y (upright).
+					BaseRelLoc = FVector(6.0f, 0.0f, -2.0f);
+					BaseRelRot =
+					    FRotationMatrix::MakeFromXZ(FVector(1.0f, 0.0f, 0.0f), FVector(0.0f, 1.0f, 0.0f)).Rotator();
+				}
+				else
+				{
+					// On UE Mannequin hand_r: -X = fingers/forward, +Z = thumb/up, +Y = palm/inward.
+					BaseRelLoc = FVector(-6.0f, 3.0f, 1.0f);
+					if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
+					{
+						// Long spear shaft extending forward out of the grip along fingers (-X) with slight upward cant
+						BaseRelRot =
+						    FRotationMatrix::MakeFromXZ(FVector(-0.96f, 0.0f, 0.28f), FVector(0.28f, 0.0f, 0.96f))
+						        .Rotator();
+					}
+					else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Hatchet)
+					{
+						// Handle gripped upright along thumb (+Z), axe head / machete edge facing forward (-X)
+						BaseRelRot =
+						    FRotationMatrix::MakeFromXZ(FVector(-0.22f, 0.0f, 0.975f), FVector(-0.975f, 0.0f, -0.22f))
+						        .Rotator();
+					}
+					else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling)
+					{
+						// Leather sling cords & pouch trailing cleanly out of right grip
+						BaseRelRot =
+						    FRotationMatrix::MakeFromXZ(FVector(-0.85f, 0.0f, -0.52f), FVector(-0.52f, 0.0f, 0.85f))
+						        .Rotator();
+					}
+					else
+					{
+						// CombatKnife held forward-up in agile skirmish grip
+						BaseRelRot =
+						    FRotationMatrix::MakeFromXZ(FVector(-0.68f, 0.0f, 0.73f), FVector(0.73f, 0.0f, 0.68f))
+						        .Rotator();
+					}
+				}
 			}
 		}
 	}
@@ -2406,9 +2794,69 @@ void ATributeCharacter::SetLastCombatEventSummary(const FString& InSummary)
 	LastCombatEventSummary = InSummary;
 }
 
+void ATributeCharacter::NotifyBowShotReleased()
+{
+	BowReleaseFollowThroughRemaining = BowReleaseFollowThroughSeconds;
+}
+
+void ATributeCharacter::NotifyThrowWeaponStarted(float WindupSec, float RecoverySec)
+{
+	ThrowAnimTotalSeconds = FMath::Max(0.10f, WindupSec + RecoverySec);
+	ThrowAnimRemainingSeconds = ThrowAnimTotalSeconds;
+}
+
 float ATributeCharacter::GetBowDrawAlpha() const
 {
 	return ActiveBowAbility.IsValid() ? ActiveBowAbility->GetCurrentDrawAlpha() : 0.0f;
+}
+
+float ATributeCharacter::GetBowReleaseAlpha() const
+{
+	if (BowReleaseFollowThroughRemaining <= 0.0f)
+	{
+		return 0.0f;
+	}
+	return FMath::Clamp(BowReleaseFollowThroughRemaining / BowReleaseFollowThroughSeconds, 0.0f, 1.0f);
+}
+
+EMeleeAttackPhase ATributeCharacter::GetMeleeAttackPhase() const
+{
+	return ActiveMeleeAbility.IsValid() ? ActiveMeleeAbility->GetCurrentAttackPhase() : EMeleeAttackPhase::None;
+}
+
+float ATributeCharacter::GetMeleeAttackPhaseAlpha() const
+{
+	return ActiveMeleeAbility.IsValid() ? ActiveMeleeAbility->GetCurrentPhaseAlpha() : 0.0f;
+}
+
+float ATributeCharacter::GetMeleeSwingProgress() const
+{
+	return ActiveMeleeAbility.IsValid() ? ActiveMeleeAbility->GetNormalizedSwingProgress() : 0.0f;
+}
+
+bool ATributeCharacter::IsHeavyMeleeAttack() const
+{
+	return ActiveMeleeAbility.IsValid() && ActiveMeleeAbility->IsCurrentAttackHeavy();
+}
+
+EMeleeSwingDirection ATributeCharacter::GetMeleeSwingDirection() const
+{
+	return ActiveMeleeAbility.IsValid() ? ActiveMeleeAbility->GetCurrentSwingDirection()
+	                                    : EMeleeSwingDirection::LeftToRight;
+}
+
+float ATributeCharacter::GetParryWindowAlpha() const
+{
+	return ActiveBlockParryAbility.IsValid() ? ActiveBlockParryAbility->GetParryWindowProgress() : 0.0f;
+}
+
+float ATributeCharacter::GetThrowAnimationProgress() const
+{
+	if (ThrowAnimRemainingSeconds <= 0.0f || ThrowAnimTotalSeconds <= KINDA_SMALL_NUMBER)
+	{
+		return 0.0f;
+	}
+	return FMath::Clamp(1.0f - (ThrowAnimRemainingSeconds / ThrowAnimTotalSeconds), 0.0f, 1.0f);
 }
 
 bool ATributeCharacter::IsBlocking() const

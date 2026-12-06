@@ -127,6 +127,15 @@ public:
 	static constexpr float MantleMaxHeightCm = 210.0f;
 	static constexpr float MantleDurationSeconds = 0.42f;
 
+	// [M2.03b] Advanced Movement Polish Constants
+	static constexpr float DefaultGravityScale = 1.25f;
+	static constexpr float DefaultJumpZVelocity = 520.0f;
+	static constexpr float JumpBufferWindowSeconds = 0.14f;
+	static constexpr float CoyoteTimeWindowSeconds = 0.12f;
+	static constexpr float CrouchBufferWindowSeconds = 0.14f;
+	static constexpr float SlideSteerRateDegPerSec = 32.0f;
+	static constexpr float BowReleaseFollowThroughSeconds = 0.32f;
+
 	// §2.1 3P OTS Camera Constants
 	static constexpr float ExploreArmLengthCm = 240.0f;
 	static constexpr float CombatArmLengthCm = 210.0f;
@@ -150,6 +159,10 @@ public:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
+	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
+	virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode = 0) override;
+	virtual void Landed(const FHitResult& Hit) override;
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent,
 	                         class AController* EventInstigator, AActor* DamageCauser) override;
 
@@ -302,9 +315,42 @@ public:
 	void SetActiveBowAbility(UGA_RangedBow* InAbility);
 	void SetActiveDodgeAbility(UGA_Dodge* InAbility);
 	void SetLastCombatEventSummary(const FString& InSummary);
+	void NotifyBowShotReleased();
+	void NotifyThrowWeaponStarted(float WindupSec, float RecoverySec);
+	void RefreshMovementRotationPolicy();
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
 	float GetBowDrawAlpha() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	float GetBowReleaseAlpha() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	EMeleeAttackPhase GetMeleeAttackPhase() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	float GetMeleeAttackPhaseAlpha() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	float GetMeleeSwingProgress() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsHeavyMeleeAttack() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	EMeleeSwingDirection GetMeleeSwingDirection() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	float GetParryWindowAlpha() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsThrowingWeapon() const { return ThrowAnimRemainingSeconds > 0.0f; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	float GetThrowAnimationProgress() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Locomotion")
+	bool IsStrafeOriented() const;
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
 	bool IsBlocking() const;
@@ -463,7 +509,7 @@ protected:
 	FVector CameraSocketOffsetCm = FVector(0.0f, 48.0f, 62.0f);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Camera")
-	float CameraInterpSpeed = 10.0f;
+	float CameraInterpSpeed = 12.0f;
 
 private:
 	void TryHydrateCharacterMesh();
@@ -482,7 +528,8 @@ private:
 	void ClearCombatHitStop();
 	void StartSlide();
 	void StopSlide();
-	void RefreshMovementRotationPolicy();
+	void ExecuteJumpOrCoyote(bool bAllowCoyote);
+	void OnCombatStrafeTagChanged(const FGameplayTag Tag, int32 NewCount);
 	void ApplyPodiumLockState(bool bLocked);
 	void OnPodiumLockedTagChanged(const FGameplayTag Tag, int32 NewCount);
 	void HandleOutOfHealth(AActor* InstigatorActor, AActor* CauserActor, const FGameplayTag& DamageSourceTag,
@@ -557,10 +604,18 @@ private:
 	FVector MantleEndLocation = FVector::ZeroVector;
 	FTributeMantleTarget ActiveMantleTarget;
 
-	// Input intent flags
+	// Input intent & movement polish buffers ([M2.03b])
 	bool bWantsToSprint = false;
 	bool bWalkModeToggled = false;
 	bool bIsAiming = false;
+	bool bJumpHeldForMantle = false;
+	bool bHasJumpedSinceGrounded = false;
+	FVector2D LastMoveInput2D = FVector2D::ZeroVector;
+	float MoveInputFreshTimer = 0.0f;
+	float JumpBufferRemaining = 0.0f;
+	float CoyoteTimeRemaining = 0.0f;
+	float CrouchBufferRemaining = 0.0f;
+	float CrouchCameraHeightOffsetZ = 0.0f;
 
 	// Lifecycle / lock flags
 	bool bAwaitingArenaGeneration = false;
@@ -568,6 +623,8 @@ private:
 	bool bIsDead = false;
 	bool bIsTrainingDummy = false;
 	FDelegateHandle PodiumLockedTagDelegateHandle;
+	FDelegateHandle BlockingTagDelegateHandle;
+	FDelegateHandle BowDrawingTagDelegateHandle;
 	FDelegateHandle OutOfHealthDelegateHandle;
 
 	// [M2.03] Equipped weapon, ammo, visual mesh, hit-stop, and active combat abilities
@@ -597,6 +654,9 @@ private:
 	FTimerHandle HitStopTimerHandle;
 	double HitStopEndWorldTime = -1.0;
 
+	float BowReleaseFollowThroughRemaining = 0.0f;
+	float ThrowAnimRemainingSeconds = 0.0f;
+	float ThrowAnimTotalSeconds = 0.48f;
 	bool bPendingHeavyAttack = false;
 	bool bPendingTapParryOnly = false;
 	bool bRangedAimHoldStarted = false;

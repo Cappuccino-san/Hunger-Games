@@ -78,6 +78,15 @@ enum class EMeleeSwingDirection : uint8
 	Thrust UMETA(DisplayName = "Forward Thrust")
 };
 
+UENUM(BlueprintType)
+enum class EMeleeAttackPhase : uint8
+{
+	None UMETA(DisplayName = "None"),
+	Startup UMETA(DisplayName = "Startup / Windup"),
+	Active UMETA(DisplayName = "Active Sweep"),
+	Recovery UMETA(DisplayName = "Recovery / Follow-Through")
+};
+
 USTRUCT(BlueprintType)
 struct CORNUCOPIA_API FMatchConfiguration
 {

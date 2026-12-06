@@ -103,6 +103,7 @@ void UGA_ThrowWeapon::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	}
 
 	bProjectileSpawned = false;
+	Tribute->NotifyThrowWeaponStarted(ThrowWindupSeconds, ThrowRecoverySeconds);
 	Tribute->PlayWeaponThrowMontage(ThrownArchetype);
 	ASC->NotifyCombatEngagement();
 

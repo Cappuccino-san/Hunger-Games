@@ -14,9 +14,46 @@ class UPoseSearchDatabase;
 class UTributeAnimInstance;
 
 /**
+ * Smoothed procedural upper-body & posture targets evaluated in Component Space when external
+ * GASP / authored combat montages are not yet hydrated ([M2.03b]).
+ */
+USTRUCT()
+struct CORNUCOPIA_API FTributeProceduralPoseState
+{
+	GENERATED_BODY()
+
+	// Character-space (X=Forward, Y=Right, Z=Up) desired unit vectors for limbs
+	FVector UpperArmRDir = FVector(0.06f, 0.22f, -0.97f);
+	FVector LowerArmRDir = FVector(0.26f, 0.04f, -0.96f);
+	FVector HandRThumbUp = FVector(0.35f, -0.35f, 0.87f);
+
+	FVector UpperArmLDir = FVector(0.06f, -0.22f, -0.97f);
+	FVector LowerArmLDir = FVector(0.26f, -0.04f, -0.96f);
+	FVector HandLThumbUp = FVector(0.35f, 0.35f, 0.87f);
+
+	// Spine & head Component-Space angular offsets (degrees: +Pitch = lean forward, +Yaw = twist right, +Roll = tilt
+	// left)
+	float SpinePitchDeg = 0.0f;
+	float SpineYawDeg = 0.0f;
+	float SpineRollDeg = 0.0f;
+	float HeadPitchDeg = 0.0f;
+	float HeadYawDeg = 0.0f;
+
+	// Clavicle shrug/reach offsets (degrees)
+	float ClavicleRReachDeg = 0.0f;
+	float ClavicleLReachDeg = 0.0f;
+
+	// Grounded locomotion posture alphas
+	float CrouchAlpha = 0.0f;
+	float SlideAlpha = 0.0f;
+	float AirAlpha = 0.0f;
+};
+
+/**
  * AnimInstanceProxy that delegates to Blueprint AnimGraphs (e.g. GASP PoseSearch Motion Matching)
- * whenever a root graph node exists, and falls back to clean C++ idle/locomotion sequence evaluation
- * when running directly on C++ UTributeAnimInstance before external GASP content is hydrated.
+ * whenever a root graph node exists, honors active FTributeWeaponMontages via DefaultSlot evaluation,
+ * and applies clean Component-Space procedural weapon stances, melee swings, block/180 ms parry,
+ * recoil stagger, bow draw/release, and crouch/slide/jump posture when external assets are not hydrated.
  */
 USTRUCT()
 struct CORNUCOPIA_API FTributeAnimInstanceProxy : public FAnimInstanceProxy
@@ -26,7 +63,10 @@ struct CORNUCOPIA_API FTributeAnimInstanceProxy : public FAnimInstanceProxy
 	FTributeAnimInstanceProxy() = default;
 	explicit FTributeAnimInstanceProxy(UAnimInstance* InAnimInstance) : FAnimInstanceProxy(InAnimInstance) {}
 
+	virtual void Initialize(UAnimInstance* InAnimInstance) override;
 	virtual bool Evaluate(FPoseContext& Output) override;
+
+	void UpdateProceduralPoseTargets(float DeltaSeconds);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimSequenceBase> FallbackIdleSequence;
@@ -35,18 +75,56 @@ struct CORNUCOPIA_API FTributeAnimInstanceProxy : public FAnimInstanceProxy
 	TObjectPtr<UAnimSequenceBase> FallbackLocomotionSequence;
 
 	float FallbackEvalTime = 0.0f;
+	float LocomotionSwingClock = 0.0f;
+	float IdleBreathClock = 0.0f;
+	float SlingSpinClock = 0.0f;
+
 	float CachedGroundSpeed = 0.0f;
+	float CachedAimPitch = 0.0f;
+	float CachedAimYawOffset = 0.0f;
+	float CachedBowDrawAlpha = 0.0f;
+	float CachedBowReleaseAlpha = 0.0f;
+	float CachedMeleePhaseAlpha = 0.0f;
+	float CachedParryWindowAlpha = 0.0f;
+	float CachedThrowProgress = 0.0f;
+
+	ETributeGait CachedGait = ETributeGait::Idle;
+	ECornucopiaWeaponArchetype CachedWeaponArchetype = ECornucopiaWeaponArchetype::Unarmed;
+	EMeleeAttackPhase CachedMeleePhase = EMeleeAttackPhase::None;
+	EMeleeSwingDirection CachedSwingDirection = EMeleeSwingDirection::LeftToRight;
+
 	bool bCachedHasVelocity = false;
 	bool bCachedIsPodiumLocked = false;
+	bool bCachedIsDead = false;
+	bool bCachedIsCrouching = false;
+	bool bCachedIsSprinting = false;
+	bool bCachedIsSliding = false;
+	bool bCachedIsMantling = false;
+	bool bCachedIsFalling = false;
+	bool bCachedIsBlocking = false;
+	bool bCachedIsParryWindowActive = false;
+	bool bCachedIsAttacking = false;
+	bool bCachedIsHeavyAttack = false;
+	bool bCachedIsBowDrawing = false;
+	bool bCachedIsDodging = false;
+	bool bCachedIsPoiseBroken = false;
+	bool bCachedIsParryStaggered = false;
+	bool bCachedIsThrowing = false;
+	bool bCachedHasActiveMontage = false;
+
+	FTributeProceduralPoseState CurrentPoseState;
+
+private:
+	void ApplyProceduralPoseOverrides(FPoseContext& Output, float ProceduralWeight) const;
 };
 
 /**
- * C++ UAnimInstance base for Project Cornucopia ([M1.04] GASP / PoseSearch Motion Matching):
+ * C++ UAnimInstance base for Project Cornucopia ([M1.04] / [M2.03b] GASP / PoseSearch Motion Matching):
  *  - Generates UE 5.6 FTransformTrajectory history + prediction every frame via
  *    UPoseSearchTrajectoryLibrary::PoseSearchGenerateTransformTrajectory
- *  - Exposes thread-safe locomotion, gait, camera-mode, aiming, mantle, and State.PodiumLocked properties
- *  - Supports optional UPoseSearchDatabase wiring once Content/External/GASP/ is hydrated, while providing
- *    an animated C++ fallback proxy with zero missing references when external GASP content is absent
+ *  - Exposes thread-safe locomotion, gait, camera-mode, aiming, mantle, and combat properties
+ *  - Supports optional UPoseSearchDatabase & FTributeWeaponMontages overrides once external content is hydrated,
+ *    while providing clean Component-Space procedural weapon stances & combat animations when unhydrated
  */
 UCLASS()
 class CORNUCOPIA_API UTributeAnimInstance : public UAnimInstance
@@ -125,6 +203,9 @@ protected:
 	ETributeCameraMode CurrentCameraMode = ETributeCameraMode::Explore;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Locomotion")
+	bool bIsStrafeOriented = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Locomotion")
 	bool bHasVelocity = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Locomotion")
@@ -155,10 +236,25 @@ protected:
 	ECornucopiaWeaponArchetype EquippedWeaponArchetype = ECornucopiaWeaponArchetype::Unarmed;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	EMeleeAttackPhase MeleeAttackPhase = EMeleeAttackPhase::None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	float MeleeAttackPhaseAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	EMeleeSwingDirection MeleeSwingDirection = EMeleeSwingDirection::LeftToRight;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bIsHeavyAttack = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
 	bool bIsBlocking = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
 	bool bIsParryWindowActive = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	float ParryWindowAlpha = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
 	bool bIsAttacking = false;
@@ -170,6 +266,15 @@ protected:
 	float BowDrawAlpha = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	float BowReleaseAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bIsThrowingWeapon = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	float ThrowAnimationProgress = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
 	bool bIsDodging = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
@@ -177,6 +282,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
 	bool bIsParryStaggered = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bHasActiveMontage = false;
 
 private:
 	void TryBindFallbackSequences();

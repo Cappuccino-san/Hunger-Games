@@ -87,6 +87,7 @@ void UGA_RangedBow::ActivateAbility(const FGameplayAbilitySpecHandle Handle, con
 
 	Tribute->SetActiveBowAbility(this);
 	Tribute->SetCameraMode(ETributeCameraMode::BowADS);
+	Tribute->RefreshMovementRotationPolicy();
 	Tribute->PlayWeaponDrawMontage(ActiveArchetype, /*bRelease=*/false);
 }
 
@@ -242,6 +243,7 @@ void UGA_RangedBow::FireBallisticProjectile(ATributeCharacter* Tribute)
 	}
 
 	Tribute->PlayWeaponDrawMontage(ActiveArchetype, /*bRelease=*/true);
+	Tribute->NotifyBowShotReleased();
 	if (UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent())
 	{
 		ASC->NotifyCombatEngagement();
@@ -290,6 +292,7 @@ void UGA_RangedBow::EndAbility(const FGameplayAbilitySpecHandle Handle, const FG
 		{
 			Tribute->HandleAimCompleted();
 		}
+		Tribute->RefreshMovementRotationPolicy();
 	}
 
 	CachedTrajectoryPreview.Reset();

@@ -66,6 +66,8 @@ public:
 	bool IsInActiveSweepWindow() const { return bInActiveWindow; }
 	bool IsCurrentAttackHeavy() const { return bIsHeavySwing; }
 	EMeleeSwingDirection GetCurrentSwingDirection() const { return ActiveSwingDirection; }
+	EMeleeAttackPhase GetCurrentAttackPhase() const { return CurrentAttackPhase; }
+	float GetCurrentPhaseAlpha() const;
 	float GetNormalizedSwingProgress() const;
 
 private:
@@ -86,6 +88,7 @@ private:
 	FName ActiveWeaponId = NAME_None;
 	ECornucopiaWeaponArchetype ActiveArchetype = ECornucopiaWeaponArchetype::Unarmed;
 	EMeleeSwingDirection ActiveSwingDirection = EMeleeSwingDirection::LeftToRight;
+	EMeleeAttackPhase CurrentAttackPhase = EMeleeAttackPhase::None;
 
 	bool bIsHeavySwing = false;
 	bool bInActiveWindow = false;
@@ -94,6 +97,7 @@ private:
 	float WindupDuration = LightWindupSeconds;
 	float ActiveDuration = LightActiveSeconds;
 	float RecoveryDuration = LightRecoverySeconds;
+	float PhaseElapsedSeconds = 0.0f;
 	float ActiveElapsedSeconds = 0.0f;
 	float TotalSwingElapsedSeconds = 0.0f;
 

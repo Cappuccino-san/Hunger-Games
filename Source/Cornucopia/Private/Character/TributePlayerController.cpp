@@ -189,6 +189,7 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 	MakeAction(DodgeAction, TEXT("IA_Dodge_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(EquipInteractAction, TEXT("IA_EquipInteract_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(WeaponCycleAction, TEXT("IA_WeaponCycle_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipSlot0Action, TEXT("IA_EquipSlot0_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(EquipSlot1Action, TEXT("IA_EquipSlot1_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(EquipSlot2Action, TEXT("IA_EquipSlot2_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(EquipSlot3Action, TEXT("IA_EquipSlot3_Runtime"), EInputActionValueType::Boolean);
@@ -216,6 +217,7 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 		CombatMappingContext->MapKey(EquipInteractAction, EKeys::E);
 		CombatMappingContext->MapKey(EquipInteractAction, EKeys::Gamepad_FaceButton_Left);
 		CombatMappingContext->MapKey(WeaponCycleAction, EKeys::Tab);
+		CombatMappingContext->MapKey(EquipSlot0Action, EKeys::Zero);
 		CombatMappingContext->MapKey(EquipSlot1Action, EKeys::One);
 		CombatMappingContext->MapKey(EquipSlot2Action, EKeys::Two);
 		CombatMappingContext->MapKey(EquipSlot3Action, EKeys::Three);
@@ -388,6 +390,11 @@ void ATributePlayerController::SetupInputComponent()
 			EnhancedInput->BindAction(WeaponCycleAction, ETriggerEvent::Started, this,
 			                          &ATributePlayerController::OnWeaponCycleStarted);
 		}
+		if (EquipSlot0Action)
+		{
+			EnhancedInput->BindAction(EquipSlot0Action, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipSlot0Started);
+		}
 		if (EquipSlot1Action)
 		{
 			EnhancedInput->BindAction(EquipSlot1Action, ETriggerEvent::Started, this,
@@ -449,9 +456,10 @@ void ATributePlayerController::Tick(float DeltaSeconds)
 				GEngine->AddOnScreenDebugMessage(
 				    4100, 0.0f, FColor::Green,
 				    FString::Printf(
-				        TEXT("[CORNUCOPIA] T+%.1f s | Gait: %s | Speed: %.0f cm/s | Stamina: %.0f | Cam: %s | "
-				             "WASD/Shift/C/Alt/Space/RMB/V"),
+				        TEXT(
+				            "[CORNUCOPIA] T+%.1f s | Gait: %s | Speed: %.0f cm/s | Loco: %s | Stamina: %.0f | Cam: %s"),
 				        GS->GetMatchClockSeconds(), GaitToString(Tribute->GetCurrentGait()), Speed2D,
+				        Tribute->IsStrafeOriented() ? TEXT("Strafe-Lock") : TEXT("Orient-Move"),
 				        Tribute->GetLocomotionStamina(), CameraModeToString(Tribute->GetCameraMode())));
 			}
 			else
@@ -473,8 +481,9 @@ void ATributePlayerController::Tick(float DeltaSeconds)
 			}
 			GEngine->AddOnScreenDebugMessage(
 			    4103, 0.0f, FColor::Cyan,
-			    FString::Printf(TEXT("[COMBAT] %s | Keys: LMB/RMB/R(Heavy)/Q(Parry)/G(Throw)/X(Dodge)/E(Equip)/1-5"),
-			                    *Tribute->FormatCombatSummary()));
+			    FString::Printf(
+			        TEXT("[COMBAT] %s | Keys: LMB/RMB/R(Heavy)/Q(Parry)/G(Throw)/X(Dodge)/E(Equip)/0(Unarmed)/1-5"),
+			        *Tribute->FormatCombatSummary()));
 		}
 	}
 #endif
@@ -637,6 +646,14 @@ void ATributePlayerController::OnWeaponCycleStarted(const FInputActionValue& /*V
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
 		Tribute->HandleCycleWeaponPressed(1);
+	}
+}
+
+void ATributePlayerController::OnEquipSlot0Started(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->UnequipWeapon();
 	}
 }
 

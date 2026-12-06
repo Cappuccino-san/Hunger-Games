@@ -84,6 +84,20 @@ void UGA_BlockParry::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	}
 }
 
+float UGA_BlockParry::GetParryWindowProgress() const
+{
+	if (!bParryWindowTagApplied)
+	{
+		return 0.0f;
+	}
+	if (const UWorld* World = GetWorld())
+	{
+		const float Elapsed = static_cast<float>(World->GetTimeSeconds() - LastParryWindowStartWorldTime);
+		return FMath::Clamp(Elapsed / UniversalParryWindowSeconds, 0.0f, 1.0f);
+	}
+	return 0.0f;
+}
+
 void UGA_BlockParry::EnterBlockStance()
 {
 	if (!IsActive() || bTapParryOnly)
@@ -98,6 +112,11 @@ void UGA_BlockParry::EnterBlockStance()
 			ASC->AddLooseGameplayTag(CornucopiaTags::State_Blocking);
 		}
 		bBlockingTagApplied = true;
+	}
+
+	if (ATributeCharacter* Tribute = Cast<ATributeCharacter>(GetAvatarActorFromActorInfo()))
+	{
+		Tribute->RefreshMovementRotationPolicy();
 	}
 }
 
@@ -170,6 +189,7 @@ void UGA_BlockParry::EndAbility(const FGameplayAbilitySpecHandle Handle, const F
 	if (ATributeCharacter* Tribute = ActorInfo ? Cast<ATributeCharacter>(ActorInfo->AvatarActor.Get()) : nullptr)
 	{
 		Tribute->SetActiveBlockParryAbility(nullptr);
+		Tribute->RefreshMovementRotationPolicy();
 	}
 
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);

@@ -163,6 +163,8 @@ void UGA_MeleeAttack::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 
 	bInActiveWindow = false;
 	bHasPreviousSweepSample = false;
+	CurrentAttackPhase = EMeleeAttackPhase::Startup;
+	PhaseElapsedSeconds = 0.0f;
 	ActiveElapsedSeconds = 0.0f;
 	TotalSwingElapsedSeconds = 0.0f;
 	HitActorsThisSwing.Reset();
@@ -192,6 +194,8 @@ void UGA_MeleeAttack::EnterActiveSweepWindow()
 	}
 
 	bInActiveWindow = true;
+	CurrentAttackPhase = EMeleeAttackPhase::Active;
+	PhaseElapsedSeconds = 0.0f;
 	ActiveElapsedSeconds = 0.0f;
 	ComputeCurrentWeaponSegment(Tribute, 0.0f, PrevWeaponBase, PrevWeaponTip);
 	bHasPreviousSweepSample = true;
@@ -207,6 +211,8 @@ void UGA_MeleeAttack::ExitActiveSweepWindow()
 {
 	bInActiveWindow = false;
 	bHasPreviousSweepSample = false;
+	CurrentAttackPhase = EMeleeAttackPhase::Recovery;
+	PhaseElapsedSeconds = 0.0f;
 
 	if (!IsActive())
 	{
@@ -238,6 +244,8 @@ void UGA_MeleeAttack::EndAbility(const FGameplayAbilitySpecHandle Handle, const 
 {
 	bInActiveWindow = false;
 	bHasPreviousSweepSample = false;
+	CurrentAttackPhase = EMeleeAttackPhase::None;
+	PhaseElapsedSeconds = 0.0f;
 
 	if (UWorld* World = GetWorld())
 	{
@@ -253,6 +261,27 @@ void UGA_MeleeAttack::EndAbility(const FGameplayAbilitySpecHandle Handle, const 
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
 }
 
+float UGA_MeleeAttack::GetCurrentPhaseAlpha() const
+{
+	float PhaseDuration = 0.01f;
+	switch (CurrentAttackPhase)
+	{
+	case EMeleeAttackPhase::Startup:
+		PhaseDuration = FMath::Max(0.01f, WindupDuration);
+		break;
+	case EMeleeAttackPhase::Active:
+		PhaseDuration = FMath::Max(0.01f, ActiveDuration);
+		break;
+	case EMeleeAttackPhase::Recovery:
+		PhaseDuration = FMath::Max(0.01f, RecoveryDuration);
+		break;
+	case EMeleeAttackPhase::None:
+	default:
+		return 0.0f;
+	}
+	return FMath::Clamp(PhaseElapsedSeconds / PhaseDuration, 0.0f, 1.0f);
+}
+
 float UGA_MeleeAttack::GetNormalizedSwingProgress() const
 {
 	const float Total = FMath::Max(0.01f, WindupDuration + ActiveDuration + RecoveryDuration);
@@ -262,6 +291,7 @@ float UGA_MeleeAttack::GetNormalizedSwingProgress() const
 void UGA_MeleeAttack::TickActiveSwing(float DeltaSeconds)
 {
 	TotalSwingElapsedSeconds += DeltaSeconds;
+	PhaseElapsedSeconds += DeltaSeconds;
 
 	if (!bInActiveWindow || !IsActive())
 	{
