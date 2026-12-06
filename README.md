@@ -1,5 +1,12 @@
 # Hunger Games (`Cornucopia`)
 
+[![CI](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml)
+![Unreal Engine](https://img.shields.io/badge/Unreal_Engine-5.6.1-0E1128?logo=unrealengine&logoColor=white)
+![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
+![clang-format](https://img.shields.io/badge/clang--format-21.1.6-262D3A?logo=llvm&logoColor=white)
+![Git LFS](https://img.shields.io/badge/Git_LFS-Enabled-F05032?logo=git&logoColor=white)
+![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white)
+
 Procedural 24- and 48-tribute survival arena prototype built in **Unreal Engine 5.6.1 (C++20)**, structured around a 6-milestone vertical-slice build plan ([ENGINEERING_BUILD_PLAN.md](docs/ENGINEERING_BUILD_PLAN.md)).
 
 ## Tech Stack & Prerequisites
