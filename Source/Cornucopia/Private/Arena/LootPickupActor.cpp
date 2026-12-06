@@ -49,20 +49,21 @@ void AppendBoxToMesh(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Center,
 		const int32 CC = Colors->AppendElement(Color);
 		const int32 CD = Colors->AppendElement(Color);
 
-		const int32 T0 = Mesh.AppendTriangle(A, B, C);
+		// UE left-handed outward winding: GeometryCore VectorUtil::Normal(v0, v1, v2) = (v2 - v0) x (v1 - v0).
+		const int32 T0 = Mesh.AppendTriangle(A, C, B);
 		if (T0 >= 0)
 		{
-			Normals->SetTriangle(T0, UE::Geometry::FIndex3i(NA, NB, NC));
-			UVs->SetTriangle(T0, UE::Geometry::FIndex3i(UA, UB, UC));
-			Colors->SetTriangle(T0, UE::Geometry::FIndex3i(CA, CB, CC));
+			Normals->SetTriangle(T0, UE::Geometry::FIndex3i(NA, NC, NB));
+			UVs->SetTriangle(T0, UE::Geometry::FIndex3i(UA, UC, UB));
+			Colors->SetTriangle(T0, UE::Geometry::FIndex3i(CA, CC, CB));
 		}
 
-		const int32 T1 = Mesh.AppendTriangle(A, C, D);
+		const int32 T1 = Mesh.AppendTriangle(A, D, C);
 		if (T1 >= 0)
 		{
-			Normals->SetTriangle(T1, UE::Geometry::FIndex3i(NA, NC, ND));
-			UVs->SetTriangle(T1, UE::Geometry::FIndex3i(UA, UC, UD));
-			Colors->SetTriangle(T1, UE::Geometry::FIndex3i(CA, CC, CD));
+			Normals->SetTriangle(T1, UE::Geometry::FIndex3i(NA, ND, NC));
+			UVs->SetTriangle(T1, UE::Geometry::FIndex3i(UA, UD, UC));
+			Colors->SetTriangle(T1, UE::Geometry::FIndex3i(CA, CD, CC));
 		}
 	};
 

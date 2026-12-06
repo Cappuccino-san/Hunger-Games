@@ -17,7 +17,9 @@ AArenaTerrainChunk::AArenaTerrainChunk()
 	DynamicMeshComponent->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 	DynamicMeshComponent->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	DynamicMeshComponent->SetCollisionObjectType(ECC_WorldStatic);
+	DynamicMeshComponent->SetCollisionResponseToAllChannels(ECR_Block);
 	DynamicMeshComponent->SetCanEverAffectNavigation(true);
+	DynamicMeshComponent->SetComplexAsSimpleCollisionEnabled(true, /*bImmediateUpdate=*/false);
 	DynamicMeshComponent->CollisionType = ECollisionTraceFlag::CTF_UseComplexAsSimple;
 	DynamicMeshComponent->bUseAsyncCooking = true;
 	DynamicMeshComponent->bEnableComplexCollision = true;
@@ -48,7 +50,13 @@ void AArenaTerrainChunk::InitializeChunkMesh(const FIntPoint& InChunkCoord, UE::
 
 	DynamicMeshComponent->SetMesh(MoveTemp(InMesh));
 
-	// Re-assert async complex-as-simple Chaos collision settings and kick off async cook.
+	// Re-assert async complex-as-simple Chaos collision settings (ECC_WorldStatic, BlockAll, QueryAndPhysics)
+	// and kick off async cook explicitly.
+	DynamicMeshComponent->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	DynamicMeshComponent->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	DynamicMeshComponent->SetCollisionObjectType(ECC_WorldStatic);
+	DynamicMeshComponent->SetCollisionResponseToAllChannels(ECR_Block);
+	DynamicMeshComponent->SetComplexAsSimpleCollisionEnabled(true, /*bImmediateUpdate=*/false);
 	DynamicMeshComponent->CollisionType = ECollisionTraceFlag::CTF_UseComplexAsSimple;
 	DynamicMeshComponent->bUseAsyncCooking = true;
 	DynamicMeshComponent->bEnableComplexCollision = true;
@@ -71,7 +79,8 @@ bool AArenaTerrainChunk::IsCollisionCooked() const
 	}
 
 	const UBodySetup* CurrentBodySetup = DynamicMeshComponent->GetBodySetup();
-	if (!CurrentBodySetup || !CurrentBodySetup->bCreatedPhysicsMeshes)
+	if (!CurrentBodySetup || !CurrentBodySetup->bCreatedPhysicsMeshes ||
+	    CurrentBodySetup->bFailedToCreatePhysicsMeshes || CurrentBodySetup->TriMeshGeometries.IsEmpty())
 	{
 		return false;
 	}
@@ -84,7 +93,8 @@ bool AArenaTerrainChunk::IsCollisionCooked() const
 		return false;
 	}
 
-	return DynamicMeshComponent->IsPhysicsStateCreated();
+	return DynamicMeshComponent->IsPhysicsStateCreated() &&
+	       DynamicMeshComponent->GetCollisionEnabled() == ECollisionEnabled::QueryAndPhysics;
 }
 
 bool AArenaTerrainChunk::PollCollisionCookCompletion()

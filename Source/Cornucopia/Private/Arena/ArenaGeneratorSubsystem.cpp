@@ -428,9 +428,22 @@ void UArenaGeneratorSubsystem::FinalizePostCollisionCook()
 	bArenaReadyForSpawns = bGraphValid;
 
 	const double TotalMs = (FPlatformTime::Seconds() - GenerationStartTimeSec) * 1000.0;
+	if (!bGraphValid)
+	{
+		UE_LOG(LogCornucopia, Error,
+		       TEXT("UArenaGeneratorSubsystem FAILED post-collision validation (%d/%d chunks cooked) in %.2f ms | "
+		            "TraceHits=%d/%d | ReachableNodes=%d/%d | Hash=%s"),
+		       CookedChunkCount, TotalChunks, TotalMs, WaypointGraph->GetPhysicsTraceHitCount(),
+		       WaypointGraph->GetNodes().Num(), WaypointGraph->GetReachableNodeCount(),
+		       WaypointGraph->GetTotalWalkableNodeCount(), *ArenaLayoutHash);
+		return;
+	}
+
 	UE_LOG(LogCornucopia, Log,
-	       TEXT("UArenaGeneratorSubsystem READY (all %d/%d chunks cooked) in %.2f ms | ReachableNodes=%d/%d | Hash=%s"),
-	       CookedChunkCount, TotalChunks, TotalMs, WaypointGraph->GetReachableNodeCount(),
+	       TEXT("UArenaGeneratorSubsystem READY (all %d/%d chunks cooked) in %.2f ms | TraceHits=%d/%d | "
+	            "ReachableNodes=%d/%d | Hash=%s"),
+	       CookedChunkCount, TotalChunks, TotalMs, WaypointGraph->GetPhysicsTraceHitCount(),
+	       WaypointGraph->GetNodes().Num(), WaypointGraph->GetReachableNodeCount(),
 	       WaypointGraph->GetTotalWalkableNodeCount(), *ArenaLayoutHash);
 
 	OnArenaReady.Broadcast(ArenaLayoutHash, WaypointGraph);
@@ -1217,7 +1230,11 @@ void UArenaGeneratorSubsystem::BuildAndSpawnAllChunks()
 			    }
 		    }
 
-		    // Append 64 x 64 x 2 = 8192 triangles per chunk with CW-upward (+Z) winding.
+		    // Append 64 x 64 x 2 = 8192 triangles per chunk with UE left-handed outward (+Z) winding:
+		    // GeometryCore VectorUtil::Normal(A, B, C) = Normalize((C - A) x (B - A)).
+		    // For I00=(x,y), I10=(x+1,y), I01=(x,y+1), I11=(x+1,y+1):
+		    //   T0=(I00, I11, I10) -> (+X,0,0) x (+X,+Y,0) = +Z
+		    //   T1=(I00, I01, I11) -> (+X,+Y,0) x (0,+Y,0) = +Z
 		    for (int32 QY = 0; QY < QuadsPerChunkAxis; ++QY)
 		    {
 			    for (int32 QX = 0; QX < QuadsPerChunkAxis; ++QX)
@@ -1227,24 +1244,24 @@ void UArenaGeneratorSubsystem::BuildAndSpawnAllChunks()
 				    const int32 I01 = (QY + 1) * VertsPerChunkAxis + QX;
 				    const int32 I11 = I01 + 1;
 
-				    const int32 T0 = Mesh.AppendTriangle(VertIds[I00], VertIds[I10], VertIds[I11]);
+				    const int32 T0 = Mesh.AppendTriangle(VertIds[I00], VertIds[I11], VertIds[I10]);
 				    if (T0 >= 0)
 				    {
 					    NormalOverlay->SetTriangle(T0,
-					                               UE::Geometry::FIndex3i(NormIds[I00], NormIds[I10], NormIds[I11]));
-					    UVOverlay->SetTriangle(T0, UE::Geometry::FIndex3i(UVIds[I00], UVIds[I10], UVIds[I11]));
+					                               UE::Geometry::FIndex3i(NormIds[I00], NormIds[I11], NormIds[I10]));
+					    UVOverlay->SetTriangle(T0, UE::Geometry::FIndex3i(UVIds[I00], UVIds[I11], UVIds[I10]));
 					    ColorOverlay->SetTriangle(T0,
-					                              UE::Geometry::FIndex3i(ColorIds[I00], ColorIds[I10], ColorIds[I11]));
+					                              UE::Geometry::FIndex3i(ColorIds[I00], ColorIds[I11], ColorIds[I10]));
 				    }
 
-				    const int32 T1 = Mesh.AppendTriangle(VertIds[I00], VertIds[I11], VertIds[I01]);
+				    const int32 T1 = Mesh.AppendTriangle(VertIds[I00], VertIds[I01], VertIds[I11]);
 				    if (T1 >= 0)
 				    {
 					    NormalOverlay->SetTriangle(T1,
-					                               UE::Geometry::FIndex3i(NormIds[I00], NormIds[I11], NormIds[I01]));
-					    UVOverlay->SetTriangle(T1, UE::Geometry::FIndex3i(UVIds[I00], UVIds[I11], UVIds[I01]));
+					                               UE::Geometry::FIndex3i(NormIds[I00], NormIds[I01], NormIds[I11]));
+					    UVOverlay->SetTriangle(T1, UE::Geometry::FIndex3i(UVIds[I00], UVIds[I01], UVIds[I11]));
 					    ColorOverlay->SetTriangle(T1,
-					                              UE::Geometry::FIndex3i(ColorIds[I00], ColorIds[I11], ColorIds[I01]));
+					                              UE::Geometry::FIndex3i(ColorIds[I00], ColorIds[I01], ColorIds[I11]));
 				    }
 			    }
 		    }

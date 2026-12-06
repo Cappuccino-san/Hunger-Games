@@ -94,6 +94,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena|Navigation")
 	int32 GetUnreachableIslandNodeCount() const { return TotalWalkableNodes - ReachableNodeCount; }
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena|Navigation")
+	int32 GetPhysicsTraceHitCount() const { return PhysicsTraceHitCount; }
+
 	const TArray<FArenaWaypointNode>& GetNodes() const { return Nodes; }
 
 	static FIntPoint WorldToGridCoord(const FVector& WorldLocation);
@@ -107,5 +110,6 @@ private:
 	int32 CenterNodeIndex = INDEX_NONE;
 	int32 TotalWalkableNodes = 0;
 	int32 ReachableNodeCount = 0;
+	int32 PhysicsTraceHitCount = 0;
 	bool bIsValidated = false;
 };

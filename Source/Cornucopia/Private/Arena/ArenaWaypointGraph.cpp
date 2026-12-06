@@ -64,11 +64,13 @@ bool UArenaWaypointGraph::BuildAndValidatePostCollisionCook(UWorld* World, const
 	Nodes.SetNum(GraphResolution * GraphResolution);
 	TotalWalkableNodes = 0;
 	ReachableNodeCount = 0;
+	PhysicsTraceHitCount = 0;
 	bIsValidated = false;
 
 	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CornucopiaWaypointBake), /*bTraceComplex=*/true);
 	TraceParams.bReturnPhysicalMaterial = false;
 
+	const bool bHasPhysicsWorld = (World != nullptr && World->GetPhysicsScene() != nullptr);
 	int32 PhysicsTraceHits = 0;
 
 	// Step 1: Sample all 32x32 nodes against cooked Chaos terrain collision (ECC_WorldStatic).
@@ -127,6 +129,29 @@ bool UArenaWaypointGraph::BuildAndValidatePostCollisionCook(UWorld* World, const
 				++TotalWalkableNodes;
 			}
 		}
+	}
+
+	PhysicsTraceHitCount = PhysicsTraceHits;
+
+	// If a live physics scene exists, 0 ECC_WorldStatic hits indicates broken terrain collision or inverted winding;
+	// refuse to mask the defect behind the analytical heightfield fallback.
+	if (bHasPhysicsWorld && PhysicsTraceHits == 0)
+	{
+		const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeSec) * 1000.0;
+		UE_LOG(LogCornucopia, Error,
+		       TEXT("UArenaWaypointGraph validation FAILED in %.2f ms: TraceHits=0/%d against ECC_WorldStatic! "
+		            "Terrain collision is missing, disabled, or triangle winding is inverted. Refusing analytical "
+		            "fallback."),
+		       ElapsedMs, Nodes.Num());
+		bIsValidated = false;
+		return false;
+	}
+
+	if (bHasPhysicsWorld && PhysicsTraceHits < Nodes.Num())
+	{
+		UE_LOG(LogCornucopia, Warning,
+		       TEXT("UArenaWaypointGraph partial collision hits: TraceHits=%d/%d (missing %d nodes)"), PhysicsTraceHits,
+		       Nodes.Num(), Nodes.Num() - PhysicsTraceHits);
 	}
 
 	// Step 2: Connect 8-way walkable neighbors with edge slope validation.

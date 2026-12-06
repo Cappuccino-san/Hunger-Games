@@ -116,11 +116,14 @@ void ACornucopiaGameMode::HandleArenaReady(const FString& ArenaLayoutHash, UAren
 			CenterZ = ArenaGen->SampleHeightAtWorldXY(0.0f, 0.0f);
 		}
 
-		FActorSpawnParameters SpawnParams;
-		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		CornucopiaGenerator = World->SpawnActor<ACornucopiaGenerator>(
-		    ACornucopiaGenerator::StaticClass(), FTransform(FRotator::ZeroRotator, FVector(0.0f, 0.0f, CenterZ)),
-		    SpawnParams);
+		const FTransform SpawnTransform(FRotator::ZeroRotator, FVector(0.0f, 0.0f, CenterZ));
+		CornucopiaGenerator =
+		    World->SpawnActorDeferred<ACornucopiaGenerator>(ACornucopiaGenerator::StaticClass(), SpawnTransform, this,
+		                                                    nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (IsValid(CornucopiaGenerator))
+		{
+			CornucopiaGenerator->FinishSpawning(SpawnTransform);
+		}
 	}
 
 	if (IsValid(CornucopiaGenerator))

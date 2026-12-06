@@ -208,20 +208,22 @@ void AppendQuadWithAttributes(UE::Geometry::FDynamicMesh3& Mesh, int32 A, int32 
 	const int32 CC = Colors->AppendElement(Color);
 	const int32 CD = Colors->AppendElement(Color);
 
-	const int32 T0 = Mesh.AppendTriangle(A, B, C);
+	// UE left-handed outward winding: GeometryCore VectorUtil::Normal(v0, v1, v2) = (v2 - v0) x (v1 - v0).
+	// Given quad corners (A, B, C, D) ordered so (B - A) x (C - A) == +Normal, emit (A, C, B) and (A, D, C).
+	const int32 T0 = Mesh.AppendTriangle(A, C, B);
 	if (T0 >= 0)
 	{
-		Normals->SetTriangle(T0, UE::Geometry::FIndex3i(NA, NB, NC));
-		UVs->SetTriangle(T0, UE::Geometry::FIndex3i(UA, UB, UC));
-		Colors->SetTriangle(T0, UE::Geometry::FIndex3i(CA, CB, CC));
+		Normals->SetTriangle(T0, UE::Geometry::FIndex3i(NA, NC, NB));
+		UVs->SetTriangle(T0, UE::Geometry::FIndex3i(UA, UC, UB));
+		Colors->SetTriangle(T0, UE::Geometry::FIndex3i(CA, CC, CB));
 	}
 
-	const int32 T1 = Mesh.AppendTriangle(A, C, D);
+	const int32 T1 = Mesh.AppendTriangle(A, D, C);
 	if (T1 >= 0)
 	{
-		Normals->SetTriangle(T1, UE::Geometry::FIndex3i(NA, NC, ND));
-		UVs->SetTriangle(T1, UE::Geometry::FIndex3i(UA, UC, UD));
-		Colors->SetTriangle(T1, UE::Geometry::FIndex3i(CA, CC, CD));
+		Normals->SetTriangle(T1, UE::Geometry::FIndex3i(NA, ND, NC));
+		UVs->SetTriangle(T1, UE::Geometry::FIndex3i(UA, UD, UC));
+		Colors->SetTriangle(T1, UE::Geometry::FIndex3i(CA, CD, CC));
 	}
 }
 
@@ -300,8 +302,8 @@ void AppendFrustum(UE::Geometry::FDynamicMesh3& Mesh, const FVector& BaseCenter,
 		AppendQuadWithAttributes(Mesh, BotVerts[i], BotVerts[Next], TopVerts[Next], TopVerts[i], SideNormal, Color,
 		                         1.0f, FMath::Max(1.0f, Height / 200.0f));
 
-		// Top cap (+Z)
-		const int32 TopTri = Mesh.AppendTriangle(TopCenterV, TopVerts[i], TopVerts[Next]);
+		// Top cap (+Z outward normal via (V[i] - Center) x (V[Next] - Center) = +Z)
+		const int32 TopTri = Mesh.AppendTriangle(TopCenterV, TopVerts[Next], TopVerts[i]);
 		if (TopTri >= 0)
 		{
 			const int32 N0 = Normals->AppendElement(FVector3f(0.0f, 0.0f, 1.0f));
@@ -318,8 +320,8 @@ void AppendFrustum(UE::Geometry::FDynamicMesh3& Mesh, const FVector& BaseCenter,
 			Colors->SetTriangle(TopTri, UE::Geometry::FIndex3i(C0, C1, C2));
 		}
 
-		// Bottom cap (-Z)
-		const int32 BotTri = Mesh.AppendTriangle(BotCenterV, BotVerts[Next], BotVerts[i]);
+		// Bottom cap (-Z outward normal via (V[Next] - Center) x (V[i] - Center) = -Z)
+		const int32 BotTri = Mesh.AppendTriangle(BotCenterV, BotVerts[i], BotVerts[Next]);
 		if (BotTri >= 0)
 		{
 			const int32 N0 = Normals->AppendElement(FVector3f(0.0f, 0.0f, -1.0f));
@@ -338,17 +340,19 @@ void AppendFrustum(UE::Geometry::FDynamicMesh3& Mesh, const FVector& BaseCenter,
 	}
 }
 
-void ConfigureStaticDynamicMeshCollision(UDynamicMeshComponent* MeshComp)
+void ConfigureCornucopiaDynamicMeshCollision(UDynamicMeshComponent* MeshComp)
 {
 	if (!MeshComp)
 	{
 		return;
 	}
-	MeshComp->SetMobility(EComponentMobility::Static);
+	MeshComp->SetMobility(EComponentMobility::Movable);
 	MeshComp->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 	MeshComp->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	MeshComp->SetCollisionObjectType(ECC_WorldStatic);
+	MeshComp->SetCollisionResponseToAllChannels(ECR_Block);
 	MeshComp->SetCanEverAffectNavigation(true);
+	MeshComp->SetComplexAsSimpleCollisionEnabled(true, /*bImmediateUpdate=*/false);
 	MeshComp->CollisionType = ECollisionTraceFlag::CTF_UseComplexAsSimple;
 	// Synchronous cook for the compact Cornucopia shelter & pedestals so downward ECC_WorldStatic
 	// ground-snap raycasts and overlap checks immediately hit pedestals and shelter walls on the same frame.
@@ -365,29 +369,33 @@ ACornucopiaGenerator::ACornucopiaGenerator()
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
-	SceneRoot->SetMobility(EComponentMobility::Static);
+	SceneRoot->SetMobility(EComponentMobility::Movable);
 
 	StructureMeshComponent = CreateDefaultSubobject<UDynamicMeshComponent>(TEXT("StructureMeshComponent"));
 	StructureMeshComponent->SetupAttachment(SceneRoot);
-	ConfigureStaticDynamicMeshCollision(StructureMeshComponent);
+	ConfigureCornucopiaDynamicMeshCollision(StructureMeshComponent);
 
 	CoverAndPedestalsMeshComponent =
 	    CreateDefaultSubobject<UDynamicMeshComponent>(TEXT("CoverAndPedestalsMeshComponent"));
 	CoverAndPedestalsMeshComponent->SetupAttachment(SceneRoot);
-	ConfigureStaticDynamicMeshCollision(CoverAndPedestalsMeshComponent);
+	ConfigureCornucopiaDynamicMeshCollision(CoverAndPedestalsMeshComponent);
 
 	CoverISMComponent = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("CoverISMComponent"));
 	CoverISMComponent->SetupAttachment(SceneRoot);
-	CoverISMComponent->SetMobility(EComponentMobility::Static);
+	CoverISMComponent->SetMobility(EComponentMobility::Movable);
 	CoverISMComponent->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	CoverISMComponent->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	CoverISMComponent->SetCollisionObjectType(ECC_WorldStatic);
+	CoverISMComponent->SetCollisionResponseToAllChannels(ECR_Block);
 	CoverISMComponent->SetCanEverAffectNavigation(true);
 
 	PedestalISMComponent = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("PedestalISMComponent"));
 	PedestalISMComponent->SetupAttachment(SceneRoot);
-	PedestalISMComponent->SetMobility(EComponentMobility::Static);
+	PedestalISMComponent->SetMobility(EComponentMobility::Movable);
 	PedestalISMComponent->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	PedestalISMComponent->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	PedestalISMComponent->SetCollisionObjectType(ECC_WorldStatic);
+	PedestalISMComponent->SetCollisionResponseToAllChannels(ECR_Block);
 	PedestalISMComponent->SetCanEverAffectNavigation(true);
 }
 
@@ -642,9 +650,22 @@ bool ACornucopiaGenerator::GenerateStructure(const FCornucopiaArchetypeRow& Arch
 		}
 	}
 
-	// Anchor generator cleanly at arena center (0, 0, GroundZ) when using default origin.
-	const float CenterGroundZ = SampleTerrainHeightOrZero(GetActorLocation().X, GetActorLocation().Y);
-	SetActorLocation(FVector(GetActorLocation().X, GetActorLocation().Y, CenterGroundZ));
+	// Anchor generator flush on the clearing terrain surface (preferring cooked ECC_WorldStatic hit).
+	const FVector CurrentLoc = GetActorLocation();
+	float CenterGroundZ = SampleTerrainHeightOrZero(CurrentLoc.X, CurrentLoc.Y);
+	{
+		FCollisionQueryParams GroundTraceParams(SCENE_QUERY_STAT(CornucopiaCenterSnap), /*bTraceComplex=*/true);
+		GroundTraceParams.AddIgnoredActor(this);
+		FHitResult GroundHit;
+		if (World->LineTraceSingleByChannel(GroundHit, FVector(CurrentLoc.X, CurrentLoc.Y, CenterGroundZ + 2000.0f),
+		                                    FVector(CurrentLoc.X, CurrentLoc.Y, CenterGroundZ - 2000.0f),
+		                                    ECC_WorldStatic, GroundTraceParams) &&
+		    !GroundHit.bStartPenetrating)
+		{
+			CenterGroundZ = GroundHit.ImpactPoint.Z;
+		}
+	}
+	SetActorLocationAndRotation(FVector(CurrentLoc.X, CurrentLoc.Y, CenterGroundZ), FRotator::ZeroRotator);
 
 	// Stage 2A: Build procedural archetype shelter + cover modules & pedestals with immediate collision.
 	ActiveStructureYawDeg = FMath::RoundToFloat(CornucopiaRng->FRandRange(0.0f, 360.0f) * 10.0f) * 0.1f;
