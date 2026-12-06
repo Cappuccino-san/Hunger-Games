@@ -7,6 +7,7 @@
 
 class UBoxComponent;
 class UDynamicMeshComponent;
+class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class ALootPickupActor;
 
@@ -85,12 +86,16 @@ public:
 
 private:
 	void BuildProceduralItemVisual(UMaterialInterface* InVisualMaterial);
+	void ApplyLootMaterials(UMaterialInterface* InVisualMaterial);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UBoxComponent> PickupBounds;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UDynamicMeshComponent> VisualMeshComponent;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> ProceduralMaterials;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot", meta = (AllowPrivateAccess = "true"))
 	FName ItemID = NAME_None;

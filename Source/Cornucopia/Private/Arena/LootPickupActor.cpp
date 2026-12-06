@@ -3,17 +3,76 @@
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 
 namespace
 {
-void AppendBoxToMesh(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Center, const FVector3d& HalfExtent,
-                     const FVector4f& Color)
+constexpr int32 LootMat_Primary = 0;
+constexpr int32 LootMat_Accent = 1;
+constexpr int32 LootMat_TierHighlight = 2;
+constexpr int32 NumLootMaterialSlots = 3;
+
+void AppendLootTriOutward(UE::Geometry::FDynamicMesh3& Mesh, int32 V0, int32 V1, int32 V2, const FVector3d& OutwardHint,
+                          const FVector4f& Color, int32 MaterialID)
 {
+	const FVector3d P0 = Mesh.GetVertex(V0);
+	const FVector3d P1 = Mesh.GetVertex(V1);
+	const FVector3d P2 = Mesh.GetVertex(V2);
+
+	FVector3d GeomNormal = (P2 - P0).Cross(P1 - P0);
+	if (GeomNormal.SquaredLength() <= UE_DOUBLE_SMALL_NUMBER)
+	{
+		return;
+	}
+
+	int32 A = V0;
+	int32 B = V1;
+	int32 C = V2;
+	if (GeomNormal.Dot(OutwardHint) < 0.0)
+	{
+		Swap(B, C);
+		GeomNormal = -GeomNormal;
+	}
+	GeomNormal.Normalize();
+
+	const int32 Tri = Mesh.AppendTriangle(A, B, C);
+	if (Tri < 0)
+	{
+		return;
+	}
+
 	UE::Geometry::FDynamicMeshNormalOverlay* Normals = Mesh.Attributes()->PrimaryNormals();
 	UE::Geometry::FDynamicMeshUVOverlay* UVs = Mesh.Attributes()->PrimaryUV();
 	UE::Geometry::FDynamicMeshColorOverlay* Colors = Mesh.Attributes()->PrimaryColors();
+	UE::Geometry::FDynamicMeshMaterialAttribute* MatAttr = Mesh.Attributes()->GetMaterialID();
 
+	const FVector3f FaceN(static_cast<float>(GeomNormal.X), static_cast<float>(GeomNormal.Y),
+	                      static_cast<float>(GeomNormal.Z));
+	const int32 N0 = Normals->AppendElement(FaceN);
+	const int32 N1 = Normals->AppendElement(FaceN);
+	const int32 N2 = Normals->AppendElement(FaceN);
+	Normals->SetTriangle(Tri, UE::Geometry::FIndex3i(N0, N1, N2));
+
+	const int32 U0 = UVs->AppendElement(FVector2f(0.0f, 0.0f));
+	const int32 U1 = UVs->AppendElement(FVector2f(1.0f, 0.0f));
+	const int32 U2 = UVs->AppendElement(FVector2f(1.0f, 1.0f));
+	UVs->SetTriangle(Tri, UE::Geometry::FIndex3i(U0, U1, U2));
+
+	const int32 C0 = Colors->AppendElement(Color);
+	const int32 C1 = Colors->AppendElement(Color);
+	const int32 C2 = Colors->AppendElement(Color);
+	Colors->SetTriangle(Tri, UE::Geometry::FIndex3i(C0, C1, C2));
+
+	if (MatAttr)
+	{
+		MatAttr->SetValue(Tri, MaterialID);
+	}
+}
+
+void AppendLootBox(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Center, const FVector3d& HalfExtent,
+                   const FVector4f& Color, int32 MaterialID)
+{
 	const double X0 = Center.X - HalfExtent.X;
 	const double X1 = Center.X + HalfExtent.X;
 	const double Y0 = Center.Y - HalfExtent.Y;
@@ -32,78 +91,92 @@ void AppendBoxToMesh(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Center,
 		V[i] = Mesh.AppendVertex(Corners[i]);
 	}
 
-	auto AddQuad = [&](int32 A, int32 B, int32 C, int32 D, const FVector3f& N)
+	auto AddFace = [&](int32 A, int32 B, int32 C, int32 D, const FVector3d& Hint)
 	{
-		const int32 NA = Normals->AppendElement(N);
-		const int32 NB = Normals->AppendElement(N);
-		const int32 NC = Normals->AppendElement(N);
-		const int32 ND = Normals->AppendElement(N);
-
-		const int32 UA = UVs->AppendElement(FVector2f(0.0f, 0.0f));
-		const int32 UB = UVs->AppendElement(FVector2f(1.0f, 0.0f));
-		const int32 UC = UVs->AppendElement(FVector2f(1.0f, 1.0f));
-		const int32 UD = UVs->AppendElement(FVector2f(0.0f, 1.0f));
-
-		const int32 CA = Colors->AppendElement(Color);
-		const int32 CB = Colors->AppendElement(Color);
-		const int32 CC = Colors->AppendElement(Color);
-		const int32 CD = Colors->AppendElement(Color);
-
-		// UE left-handed outward winding: GeometryCore VectorUtil::Normal(v0, v1, v2) = (v2 - v0) x (v1 - v0).
-		const int32 T0 = Mesh.AppendTriangle(A, C, B);
-		if (T0 >= 0)
-		{
-			Normals->SetTriangle(T0, UE::Geometry::FIndex3i(NA, NC, NB));
-			UVs->SetTriangle(T0, UE::Geometry::FIndex3i(UA, UC, UB));
-			Colors->SetTriangle(T0, UE::Geometry::FIndex3i(CA, CC, CB));
-		}
-
-		const int32 T1 = Mesh.AppendTriangle(A, D, C);
-		if (T1 >= 0)
-		{
-			Normals->SetTriangle(T1, UE::Geometry::FIndex3i(NA, ND, NC));
-			UVs->SetTriangle(T1, UE::Geometry::FIndex3i(UA, UD, UC));
-			Colors->SetTriangle(T1, UE::Geometry::FIndex3i(CA, CD, CC));
-		}
+		AppendLootTriOutward(Mesh, A, B, C, Hint, Color, MaterialID);
+		AppendLootTriOutward(Mesh, A, C, D, Hint, Color, MaterialID);
 	};
 
-	// Outward-facing winding matching Unreal left-handed coordinates.
-	AddQuad(V[4], V[5], V[6], V[7], FVector3f(0.0f, 0.0f, 1.0f));  // +Z Top
-	AddQuad(V[3], V[2], V[1], V[0], FVector3f(0.0f, 0.0f, -1.0f)); // -Z Bottom
-	AddQuad(V[1], V[2], V[6], V[5], FVector3f(1.0f, 0.0f, 0.0f));  // +X Front
-	AddQuad(V[3], V[0], V[4], V[7], FVector3f(-1.0f, 0.0f, 0.0f)); // -X Back
-	AddQuad(V[2], V[3], V[7], V[6], FVector3f(0.0f, 1.0f, 0.0f));  // +Y Right
-	AddQuad(V[0], V[1], V[5], V[4], FVector3f(0.0f, -1.0f, 0.0f)); // -Y Left
+	AddFace(V[4], V[5], V[6], V[7], FVector3d(0.0, 0.0, 1.0));  // +Z
+	AddFace(V[3], V[2], V[1], V[0], FVector3d(0.0, 0.0, -1.0)); // -Z
+	AddFace(V[1], V[2], V[6], V[5], FVector3d(1.0, 0.0, 0.0));  // +X
+	AddFace(V[3], V[0], V[4], V[7], FVector3d(-1.0, 0.0, 0.0)); // -X
+	AddFace(V[2], V[3], V[7], V[6], FVector3d(0.0, 1.0, 0.0));  // +Y
+	AddFace(V[0], V[1], V[5], V[4], FVector3d(0.0, -1.0, 0.0)); // -Y
 }
 
-FVector4f GetColorForCategory(FName Category, FName LootTier)
+struct FLootVisualPalette
 {
+	FLinearColor Primary;
+	FLinearColor Accent;
+	FLinearColor TierHighlight;
+	float PrimaryRoughness = 0.42f;
+};
+
+FLootVisualPalette GetPaletteForItem(FName Category, FName LootTier)
+{
+	FLootVisualPalette P;
+
+	// Tier highlight collar / trim band for instant floor & plinth readability.
+	if (LootTier == FName(TEXT("Center")))
+	{
+		P.TierHighlight = FLinearColor(0.95f, 0.72f, 0.16f, 1.0f); // Bright Capitol Gold
+	}
+	else if (LootTier == FName(TEXT("Mid")))
+	{
+		P.TierHighlight = FLinearColor(0.18f, 0.78f, 0.92f, 1.0f); // Crisp Cyan-Teal
+	}
+	else
+	{
+		P.TierHighlight = FLinearColor(0.84f, 0.48f, 0.22f, 1.0f); // Warm Copper-Amber
+	}
+
 	if (Category == FName(TEXT("Weapon")))
 	{
-		return LootTier == FName(TEXT("Center")) ? FVector4f(0.78f, 0.62f, 0.26f, 1.0f)
-		                                         : FVector4f(0.55f, 0.58f, 0.62f, 1.0f);
+		P.Primary = (LootTier == FName(TEXT("Center"))) ? FLinearColor(0.84f, 0.86f, 0.90f, 1.0f)
+		                                                : FLinearColor(0.56f, 0.60f, 0.66f, 1.0f);
+		P.Accent = FLinearColor(0.32f, 0.18f, 0.09f, 1.0f); // Rich dark walnut handle/shaft
+		P.PrimaryRoughness = 0.22f;
 	}
-	if (Category == FName(TEXT("Medical")))
+	else if (Category == FName(TEXT("Medical")))
 	{
-		return FVector4f(0.82f, 0.22f, 0.22f, 1.0f);
+		P.Primary = FLinearColor(0.94f, 0.94f, 0.96f, 1.0f); // Crisp medical white case
+		P.Accent = FLinearColor(0.90f, 0.10f, 0.12f, 1.0f);  // Bold crimson cross
+		P.PrimaryRoughness = 0.35f;
 	}
-	if (Category == FName(TEXT("Consumable")))
+	else if (Category == FName(TEXT("Consumable")))
 	{
-		return FVector4f(0.24f, 0.56f, 0.78f, 1.0f);
+		P.Primary = FLinearColor(0.14f, 0.56f, 0.86f, 1.0f); // High-visibility canteen blue
+		P.Accent = FLinearColor(0.16f, 0.20f, 0.24f, 1.0f);  // Dark cap & strap
+		P.PrimaryRoughness = 0.30f;
 	}
-	if (Category == FName(TEXT("Gear")))
+	else if (Category == FName(TEXT("Gear")))
 	{
-		return FVector4f(0.26f, 0.34f, 0.24f, 1.0f);
+		P.Primary = FLinearColor(0.20f, 0.34f, 0.18f, 1.0f); // Tactical field olive backpack
+		P.Accent = FLinearColor(0.12f, 0.13f, 0.14f, 1.0f);  // Heavy dark straps & pockets
+		P.PrimaryRoughness = 0.65f;
 	}
-	if (Category == FName(TEXT("Ammo")))
+	else if (Category == FName(TEXT("Ammo")))
 	{
-		return FVector4f(0.68f, 0.48f, 0.22f, 1.0f);
+		P.Primary = FLinearColor(0.68f, 0.44f, 0.16f, 1.0f); // Warm timber shafts / quiver
+		P.Accent = FLinearColor(0.88f, 0.24f, 0.16f, 1.0f);  // Bright fletching feathers
+		P.PrimaryRoughness = 0.48f;
 	}
-	if (Category == FName(TEXT("Trap")))
+	else if (Category == FName(TEXT("Trap")))
 	{
-		return FVector4f(0.35f, 0.35f, 0.38f, 1.0f);
+		P.Primary = FLinearColor(0.28f, 0.30f, 0.34f, 1.0f); // Forged steel snare frame
+		P.Accent = FLinearColor(0.82f, 0.52f, 0.14f, 1.0f);  // Brass trigger pan
+		P.PrimaryRoughness = 0.30f;
 	}
-	return FVector4f(0.52f, 0.44f, 0.34f, 1.0f); // Material
+	else
+	{
+		// Crafting materials & supply crates: warm russet timber + dark cordage tie.
+		P.Primary = FLinearColor(0.58f, 0.38f, 0.22f, 1.0f);
+		P.Accent = FLinearColor(0.24f, 0.20f, 0.16f, 1.0f);
+		P.PrimaryRoughness = 0.68f;
+	}
+
+	return P;
 }
 } // namespace
 
@@ -137,41 +210,45 @@ FVector ALootPickupActor::ComputeHalfExtentForItem(const FItemDataRow& ItemRow)
 	{
 		if (ItemRow.WeaponArchetype == FName(TEXT("Spear")))
 		{
-			return FVector(58.0f, 8.0f, 6.0f);
+			return FVector(62.0f, 10.0f, 8.0f);
 		}
 		if (ItemRow.WeaponArchetype == FName(TEXT("RecurveBow")))
 		{
-			return FVector(46.0f, 16.0f, 6.0f);
+			return FVector(50.0f, 20.0f, 8.0f);
 		}
 		if (ItemRow.WeaponArchetype == FName(TEXT("Hatchet")))
 		{
-			return FVector(26.0f, 11.0f, 6.0f);
+			return FVector(30.0f, 15.0f, 8.0f);
 		}
 		if (ItemRow.WeaponArchetype == FName(TEXT("CombatKnife")))
 		{
-			return FVector(18.0f, 7.0f, 5.0f);
+			return FVector(22.0f, 10.0f, 7.0f);
 		}
-		return FVector(16.0f, 12.0f, 5.0f); // ImprovisedSling
+		return FVector(22.0f, 16.0f, 8.0f); // ImprovisedSling
 	}
 
 	if (ItemRow.Category == FName(TEXT("Gear")))
 	{
-		return FVector(24.0f, 18.0f, 14.0f);
+		return FVector(30.0f, 24.0f, 18.0f);
 	}
 	if (ItemRow.Category == FName(TEXT("Ammo")))
 	{
-		return FVector(22.0f, 10.0f, 6.0f);
+		return FVector(28.0f, 14.0f, 9.0f);
 	}
 	if (ItemRow.Category == FName(TEXT("Trap")))
 	{
-		return FVector(20.0f, 20.0f, 7.0f);
+		return FVector(24.0f, 24.0f, 10.0f);
 	}
-	if (ItemRow.Category == FName(TEXT("Consumable")) || ItemRow.Category == FName(TEXT("Medical")))
+	if (ItemRow.Category == FName(TEXT("Medical")))
 	{
-		return FVector(14.0f, 12.0f, 10.0f);
+		return FVector(22.0f, 18.0f, 12.0f);
+	}
+	if (ItemRow.Category == FName(TEXT("Consumable")))
+	{
+		return FVector(20.0f, 16.0f, 14.0f);
 	}
 
-	return FVector(15.0f, 13.0f, 7.0f); // Material
+	return FVector(22.0f, 18.0f, 11.0f); // Material supply crate/bundle
 }
 
 void ALootPickupActor::InitializeFromItemRow(FName InItemID, const FItemDataRow& InItemRow, int32 InQuantity,
@@ -219,6 +296,46 @@ bool ALootPickupActor::ConsumePickup(AActor* CollectorActor)
 	return true;
 }
 
+void ALootPickupActor::ApplyLootMaterials(UMaterialInterface* InVisualMaterial)
+{
+	if (!VisualMeshComponent)
+	{
+		return;
+	}
+
+	if (InVisualMaterial)
+	{
+		for (int32 Slot = 0; Slot < NumLootMaterialSlots; ++Slot)
+		{
+			VisualMeshComponent->SetMaterial(Slot, InVisualMaterial);
+		}
+		return;
+	}
+
+	const FLootVisualPalette Palette = GetPaletteForItem(Category, LootTier);
+	UMaterialInterface* BaseMat =
+	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+
+	ProceduralMaterials.Reset();
+	const FLinearColor SlotColors[NumLootMaterialSlots] = {Palette.Primary, Palette.Accent, Palette.TierHighlight};
+	const float SlotRoughness[NumLootMaterialSlots] = {Palette.PrimaryRoughness, 0.55f, 0.22f};
+
+	for (int32 Slot = 0; Slot < NumLootMaterialSlots; ++Slot)
+	{
+		UMaterialInstanceDynamic* MID = BaseMat ? UMaterialInstanceDynamic::Create(BaseMat, this) : nullptr;
+		if (MID)
+		{
+			MID->SetVectorParameterValue(FName(TEXT("Color")), SlotColors[Slot]);
+			MID->SetScalarParameterValue(FName(TEXT("Roughness")), SlotRoughness[Slot]);
+		}
+		ProceduralMaterials.Add(MID);
+		if (MID)
+		{
+			VisualMeshComponent->SetMaterial(Slot, MID);
+		}
+	}
+}
+
 void ALootPickupActor::BuildProceduralItemVisual(UMaterialInterface* InVisualMaterial)
 {
 	if (!VisualMeshComponent)
@@ -229,53 +346,114 @@ void ALootPickupActor::BuildProceduralItemVisual(UMaterialInterface* InVisualMat
 	UE::Geometry::FDynamicMesh3 Mesh;
 	Mesh.EnableAttributes();
 	Mesh.Attributes()->EnablePrimaryColors();
+	Mesh.Attributes()->EnableMaterialID();
 
-	const FVector4f PrimaryColor = GetColorForCategory(Category, LootTier);
-	const FVector4f AccentColor(0.22f, 0.18f, 0.14f, 1.0f);
+	const FLootVisualPalette Palette = GetPaletteForItem(Category, LootTier);
+	const FVector4f PrimaryC(Palette.Primary.R, Palette.Primary.G, Palette.Primary.B, 1.0f);
+	const FVector4f AccentC(Palette.Accent.R, Palette.Accent.G, Palette.Accent.B, 1.0f);
+	const FVector4f TierC(Palette.TierHighlight.R, Palette.TierHighlight.G, Palette.TierHighlight.B, 1.0f);
 
 	const FVector3d Ext(ItemHalfExtentCm.X, ItemHalfExtentCm.Y, ItemHalfExtentCm.Z);
 
 	if (Category == FName(TEXT("Weapon")) && WeaponArchetype == FName(TEXT("Spear")))
 	{
-		// Wooden shaft + metallic spearhead silhouette.
-		AppendBoxToMesh(Mesh, FVector3d(-Ext.X * 0.15, 0.0, 0.0), FVector3d(Ext.X * 0.78, Ext.Y * 0.35, Ext.Z * 0.45),
-		                AccentColor);
-		AppendBoxToMesh(Mesh, FVector3d(Ext.X * 0.78, 0.0, 0.0), FVector3d(Ext.X * 0.22, Ext.Y * 0.85, Ext.Z * 0.55),
-		                PrimaryColor);
+		// Long hardwood shaft + gold ferrule collar + broad steel spearhead.
+		AppendLootBox(Mesh, FVector3d(-Ext.X * 0.20, 0.0, 0.0), FVector3d(Ext.X * 0.72, Ext.Y * 0.34, Ext.Z * 0.42),
+		              AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(Ext.X * 0.52, 0.0, 0.0), FVector3d(Ext.X * 0.06, Ext.Y * 0.55, Ext.Z * 0.62),
+		              TierC, LootMat_TierHighlight);
+		AppendLootBox(Mesh, FVector3d(Ext.X * 0.76, 0.0, 0.0), FVector3d(Ext.X * 0.22, Ext.Y * 0.90, Ext.Z * 0.50),
+		              PrimaryC, LootMat_Primary);
 	}
 	else if (Category == FName(TEXT("Weapon")) && WeaponArchetype == FName(TEXT("RecurveBow")))
 	{
-		// Curved limb silhouette approximation + central riser.
-		AppendBoxToMesh(Mesh, FVector3d(0.0, -Ext.Y * 0.35, 0.0), FVector3d(Ext.X * 0.92, Ext.Y * 0.22, Ext.Z * 0.55),
-		                PrimaryColor);
-		AppendBoxToMesh(Mesh, FVector3d(0.0, Ext.Y * 0.35, 0.0), FVector3d(Ext.X * 0.85, Ext.Y * 0.08, Ext.Z * 0.20),
-		                AccentColor);
+		// Sculpted curved limbs + central grip riser + taut bowstring.
+		AppendLootBox(Mesh, FVector3d(0.0, -Ext.Y * 0.45, 0.0), FVector3d(Ext.X * 0.24, Ext.Y * 0.28, Ext.Z * 0.70),
+		              TierC, LootMat_TierHighlight);
+		AppendLootBox(Mesh, FVector3d(-Ext.X * 0.52, -Ext.Y * 0.16, 0.0),
+		              FVector3d(Ext.X * 0.40, Ext.Y * 0.18, Ext.Z * 0.52), AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(+Ext.X * 0.52, -Ext.Y * 0.16, 0.0),
+		              FVector3d(Ext.X * 0.40, Ext.Y * 0.18, Ext.Z * 0.52), AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(0.0, +Ext.Y * 0.36, 0.0), FVector3d(Ext.X * 0.88, Ext.Y * 0.08, Ext.Z * 0.22),
+		              PrimaryC, LootMat_Primary);
 	}
 	else if (Category == FName(TEXT("Weapon")) && WeaponArchetype == FName(TEXT("Hatchet")))
 	{
-		AppendBoxToMesh(Mesh, FVector3d(-Ext.X * 0.20, 0.0, 0.0), FVector3d(Ext.X * 0.75, Ext.Y * 0.28, Ext.Z * 0.50),
-		                AccentColor);
-		AppendBoxToMesh(Mesh, FVector3d(Ext.X * 0.52, Ext.Y * 0.28, 0.0),
-		                FVector3d(Ext.X * 0.36, Ext.Y * 0.65, Ext.Z * 0.65), PrimaryColor);
+		// Hardwood handle + steel axe head / machete blade + tier collar.
+		AppendLootBox(Mesh, FVector3d(-Ext.X * 0.24, 0.0, 0.0), FVector3d(Ext.X * 0.70, Ext.Y * 0.26, Ext.Z * 0.48),
+		              AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(Ext.X * 0.48, Ext.Y * 0.26, 0.0),
+		              FVector3d(Ext.X * 0.42, Ext.Y * 0.70, Ext.Z * 0.65), PrimaryC, LootMat_Primary);
+		AppendLootBox(Mesh, FVector3d(Ext.X * 0.20, 0.0, 0.0), FVector3d(Ext.X * 0.09, Ext.Y * 0.38, Ext.Z * 0.60),
+		              TierC, LootMat_TierHighlight);
+	}
+	else if (Category == FName(TEXT("Weapon")) && WeaponArchetype == FName(TEXT("CombatKnife")))
+	{
+		// Grip + gold crossguard + bright steel blade.
+		AppendLootBox(Mesh, FVector3d(-Ext.X * 0.50, 0.0, 0.0), FVector3d(Ext.X * 0.40, Ext.Y * 0.35, Ext.Z * 0.55),
+		              AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(-Ext.X * 0.08, 0.0, 0.0), FVector3d(Ext.X * 0.08, Ext.Y * 0.85, Ext.Z * 0.72),
+		              TierC, LootMat_TierHighlight);
+		AppendLootBox(Mesh, FVector3d(Ext.X * 0.46, 0.0, 0.0), FVector3d(Ext.X * 0.48, Ext.Y * 0.46, Ext.Z * 0.36),
+		              PrimaryC, LootMat_Primary);
 	}
 	else if (Category == FName(TEXT("Gear")))
 	{
-		// Expedition pack body + top flap.
-		AppendBoxToMesh(Mesh, FVector3d(0.0, 0.0, -Ext.Z * 0.08), FVector3d(Ext.X * 0.95, Ext.Y * 0.95, Ext.Z * 0.85),
-		                PrimaryColor);
-		AppendBoxToMesh(Mesh, FVector3d(0.0, 0.0, Ext.Z * 0.75), FVector3d(Ext.X * 0.82, Ext.Y * 0.82, Ext.Z * 0.22),
-		                AccentColor);
+		// Expedition tactical backpack: main rucksack + top lid + twin side pouches + gold clasp straps.
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, -Ext.Z * 0.12), FVector3d(Ext.X * 0.78, Ext.Y * 0.76, Ext.Z * 0.84),
+		              PrimaryC, LootMat_Primary);
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, +Ext.Z * 0.76), FVector3d(Ext.X * 0.74, Ext.Y * 0.72, Ext.Z * 0.22),
+		              AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(0.0, -Ext.Y * 0.86, -Ext.Z * 0.18),
+		              FVector3d(Ext.X * 0.42, Ext.Y * 0.16, Ext.Z * 0.52), AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(0.0, +Ext.Y * 0.86, -Ext.Z * 0.18),
+		              FVector3d(Ext.X * 0.42, Ext.Y * 0.16, Ext.Z * 0.52), AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(Ext.X * 0.80, 0.0, +Ext.Z * 0.20),
+		              FVector3d(Ext.X * 0.12, Ext.Y * 0.48, Ext.Z * 0.24), TierC, LootMat_TierHighlight);
+	}
+	else if (Category == FName(TEXT("Medical")))
+	{
+		// Crisp white medical kit case + bold raised crimson red cross on top face + tier trim rim.
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, -Ext.Z * 0.08), FVector3d(Ext.X * 0.94, Ext.Y * 0.94, Ext.Z * 0.82),
+		              PrimaryC, LootMat_Primary);
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, +Ext.Z * 0.82), FVector3d(Ext.X * 0.56, Ext.Y * 0.18, Ext.Z * 0.16),
+		              AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, +Ext.Z * 0.82), FVector3d(Ext.X * 0.18, Ext.Y * 0.56, Ext.Z * 0.16),
+		              AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, -Ext.Z * 0.82), FVector3d(Ext.X * 0.98, Ext.Y * 0.98, Ext.Z * 0.16),
+		              TierC, LootMat_TierHighlight);
+	}
+	else if (Category == FName(TEXT("Consumable")))
+	{
+		// High-visibility blue canteen / sealed Capitol ration box with cap & gold/cyan band.
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, -Ext.Z * 0.12), FVector3d(Ext.X * 0.86, Ext.Y * 0.86, Ext.Z * 0.78),
+		              PrimaryC, LootMat_Primary);
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, +Ext.Z * 0.76), FVector3d(Ext.X * 0.36, Ext.Y * 0.36, Ext.Z * 0.22),
+		              AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, +Ext.Z * 0.12), FVector3d(Ext.X * 0.92, Ext.Y * 0.92, Ext.Z * 0.16),
+		              TierC, LootMat_TierHighlight);
+	}
+	else if (Category == FName(TEXT("Ammo")))
+	{
+		// Bundled arrow quiver / stone pouch with bright red fletching & steel tips.
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, 0.0), FVector3d(Ext.X * 0.66, Ext.Y * 0.68, Ext.Z * 0.78), PrimaryC,
+		              LootMat_Primary);
+		AppendLootBox(Mesh, FVector3d(-Ext.X * 0.78, 0.0, 0.0), FVector3d(Ext.X * 0.20, Ext.Y * 0.88, Ext.Z * 0.88),
+		              AccentC, LootMat_Accent);
+		AppendLootBox(Mesh, FVector3d(+Ext.X * 0.78, 0.0, 0.0), FVector3d(Ext.X * 0.18, Ext.Y * 0.58, Ext.Z * 0.58),
+		              TierC, LootMat_TierHighlight);
 	}
 	else
 	{
-		// Compact supply crate / pouch / blade silhouette matching collision bounds cleanly.
-		AppendBoxToMesh(Mesh, FVector3d::ZeroVector, FVector3d(Ext.X * 0.95, Ext.Y * 0.95, Ext.Z * 0.95), PrimaryColor);
-	}
-
-	if (InVisualMaterial)
-	{
-		VisualMeshComponent->SetMaterial(0, InVisualMaterial);
+		// Readable supply crate / snare frame / crafting bundle with base + cross-straps + tier lid highlight.
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, -Ext.Z * 0.10), FVector3d(Ext.X * 0.92, Ext.Y * 0.92, Ext.Z * 0.82),
+		              PrimaryC, LootMat_Primary);
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, +Ext.Z * 0.78), FVector3d(Ext.X * 0.96, Ext.Y * 0.96, Ext.Z * 0.18),
+		              TierC, LootMat_TierHighlight);
+		AppendLootBox(Mesh, FVector3d(0.0, 0.0, 0.0), FVector3d(Ext.X * 0.98, Ext.Y * 0.22, Ext.Z * 0.92), AccentC,
+		              LootMat_Accent);
 	}
 
 	VisualMeshComponent->SetMesh(MoveTemp(Mesh));
+	ApplyLootMaterials(InVisualMaterial);
 }

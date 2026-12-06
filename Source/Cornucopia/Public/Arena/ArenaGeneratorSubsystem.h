@@ -126,6 +126,13 @@ public:
 	float GetClearingRadiusCm() const { return ActiveClearingRadiusCm; }
 
 	/**
+	 * Deterministic local Hermite flattening pad (default 4 m radius, 0 deg slope, above water table)
+	 * invoked by Stage 3 podium placement if a podium coordinate fails slope/water validation (§1.4).
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	bool FlattenLocalTerrainPad(const FVector2D& CenterWorldXY, float PadRadiusCm = 400.0f);
+
+	/**
 	 * Strict spawn gate for podiums, loot anchors, and biome pockets:
 	 * returns true ONLY if all 64 chunks have finished collision cooking, UArenaWaypointGraph
 	 * confirms BFS reachability from Cornucopia center (0,0), slope <= MaxSlopeDeg, and water depth <= 0.

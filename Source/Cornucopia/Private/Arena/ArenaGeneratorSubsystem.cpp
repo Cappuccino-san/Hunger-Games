@@ -4,6 +4,7 @@
 #include "Core/CornucopiaModule.h"
 #include "Core/CornucopiaRNGSubsystem.h"
 #include "Async/ParallelFor.h"
+#include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/DataTable.h"
@@ -1408,4 +1409,153 @@ EBiomeArchetype UArenaGeneratorSubsystem::SampleBiomeAtWorldXY(float WorldX, flo
 	const int32 CY =
 	    FMath::Clamp(FMath::FloorToInt((WorldY + ArenaHalfExtentCm) / VertexSpacingCm), 0, MetaGridDim - 1);
 	return static_cast<EBiomeArchetype>(BiomeGrid512[CY * MetaGridDim + CX]);
+}
+
+bool UArenaGeneratorSubsystem::FlattenLocalTerrainPad(const FVector2D& CenterWorldXY, float PadRadiusCm)
+{
+	if (GlobalHeightCm513.Num() != GlobalGridDim * GlobalGridDim || TerrainChunks.Num() != TotalChunks)
+	{
+		return false;
+	}
+
+	const float OuterRadiusCm = PadRadiusCm + 250.0f;
+	const float TargetZ = FMath::Max(SampleHeightAtWorldXY(CenterWorldXY.X, CenterWorldXY.Y), WaterTableZCm + 60.0f);
+
+	const int32 MinGX =
+	    FMath::Clamp(FMath::FloorToInt((CenterWorldXY.X - OuterRadiusCm + ArenaHalfExtentCm) / VertexSpacingCm), 0,
+	                 GlobalGridDim - 1);
+	const int32 MaxGX =
+	    FMath::Clamp(FMath::CeilToInt((CenterWorldXY.X + OuterRadiusCm + ArenaHalfExtentCm) / VertexSpacingCm), 0,
+	                 GlobalGridDim - 1);
+	const int32 MinGY =
+	    FMath::Clamp(FMath::FloorToInt((CenterWorldXY.Y - OuterRadiusCm + ArenaHalfExtentCm) / VertexSpacingCm), 0,
+	                 GlobalGridDim - 1);
+	const int32 MaxGY =
+	    FMath::Clamp(FMath::CeilToInt((CenterWorldXY.Y + OuterRadiusCm + ArenaHalfExtentCm) / VertexSpacingCm), 0,
+	                 GlobalGridDim - 1);
+
+	TSet<int32> DirtyChunks;
+	for (int32 GY = MinGY; GY <= MaxGY; ++GY)
+	{
+		const float WY = -ArenaHalfExtentCm + static_cast<float>(GY) * VertexSpacingCm;
+		for (int32 GX = MinGX; GX <= MaxGX; ++GX)
+		{
+			const float WX = -ArenaHalfExtentCm + static_cast<float>(GX) * VertexSpacingCm;
+			const float Dist = FMath::Sqrt(FMath::Square(WX - CenterWorldXY.X) + FMath::Square(WY - CenterWorldXY.Y));
+			if (Dist > OuterRadiusCm)
+			{
+				continue;
+			}
+
+			const float Alpha = SmoothStepRange(PadRadiusCm, OuterRadiusCm, Dist);
+			const int32 VIdx = GY * GlobalGridDim + GX;
+			GlobalHeightCm513[VIdx] = FMath::Lerp(TargetZ, GlobalHeightCm513[VIdx], Alpha);
+
+			const int32 CX0 = FMath::Clamp(GX / QuadsPerChunkAxis, 0, ChunksPerAxis - 1);
+			const int32 CY0 = FMath::Clamp(GY / QuadsPerChunkAxis, 0, ChunksPerAxis - 1);
+			DirtyChunks.Add(CY0 * ChunksPerAxis + CX0);
+			if (GX > 0 && (GX % QuadsPerChunkAxis) == 0)
+			{
+				DirtyChunks.Add(CY0 * ChunksPerAxis + (CX0 - 1));
+			}
+			if (GY > 0 && (GY % QuadsPerChunkAxis) == 0)
+			{
+				DirtyChunks.Add((CY0 - 1) * ChunksPerAxis + CX0);
+			}
+		}
+	}
+
+	if (DirtyChunks.IsEmpty())
+	{
+		return false;
+	}
+
+	RebuildWalkabilityAndWaterMetadata();
+	ComputeGlobalStitchedNormals();
+
+	constexpr float UVTileScale = 1.0f / 800.0f;
+	for (const int32 ChunkIdx : DirtyChunks)
+	{
+		AArenaTerrainChunk* ChunkActor = TerrainChunks.IsValidIndex(ChunkIdx) ? TerrainChunks[ChunkIdx] : nullptr;
+		if (!IsValid(ChunkActor))
+		{
+			continue;
+		}
+
+		const int32 ChunkX = ChunkIdx % ChunksPerAxis;
+		const int32 ChunkY = ChunkIdx / ChunksPerAxis;
+		const int32 BaseGX = ChunkX * QuadsPerChunkAxis;
+		const int32 BaseGY = ChunkY * QuadsPerChunkAxis;
+
+		UE::Geometry::FDynamicMesh3 Mesh;
+		Mesh.EnableAttributes();
+		Mesh.Attributes()->EnablePrimaryColors();
+		UE::Geometry::FDynamicMeshNormalOverlay* NormalOverlay = Mesh.Attributes()->PrimaryNormals();
+		UE::Geometry::FDynamicMeshUVOverlay* UVOverlay = Mesh.Attributes()->PrimaryUV();
+		UE::Geometry::FDynamicMeshColorOverlay* ColorOverlay = Mesh.Attributes()->PrimaryColors();
+
+		constexpr int32 ChunkVertCount = VertsPerChunkAxis * VertsPerChunkAxis;
+		TArray<int32> VertIds, NormIds, UVIds, ColorIds;
+		VertIds.SetNumUninitialized(ChunkVertCount);
+		NormIds.SetNumUninitialized(ChunkVertCount);
+		UVIds.SetNumUninitialized(ChunkVertCount);
+		ColorIds.SetNumUninitialized(ChunkVertCount);
+
+		for (int32 LY = 0; LY < VertsPerChunkAxis; ++LY)
+		{
+			const int32 GY = BaseGY + LY;
+			const float LocalY = static_cast<float>(LY) * VertexSpacingCm;
+			const float WorldY = -ArenaHalfExtentCm + static_cast<float>(GY) * VertexSpacingCm;
+			for (int32 LX = 0; LX < VertsPerChunkAxis; ++LX)
+			{
+				const int32 GX = BaseGX + LX;
+				const float LocalX = static_cast<float>(LX) * VertexSpacingCm;
+				const float WorldX = -ArenaHalfExtentCm + static_cast<float>(GX) * VertexSpacingCm;
+				const int32 GlobalIdx = GY * GlobalGridDim + GX;
+				const int32 LocalIdx = LY * VertsPerChunkAxis + LX;
+
+				VertIds[LocalIdx] = Mesh.AppendVertex(FVector3d(LocalX, LocalY, GlobalHeightCm513[GlobalIdx]));
+				NormIds[LocalIdx] = NormalOverlay->AppendElement(GlobalNormals513[GlobalIdx]);
+				UVIds[LocalIdx] = UVOverlay->AppendElement(FVector2f(WorldX * UVTileScale, WorldY * UVTileScale));
+				ColorIds[LocalIdx] = ColorOverlay->AppendElement(GlobalSplatRGBA513[GlobalIdx]);
+			}
+		}
+
+		for (int32 QY = 0; QY < QuadsPerChunkAxis; ++QY)
+		{
+			for (int32 QX = 0; QX < QuadsPerChunkAxis; ++QX)
+			{
+				const int32 I00 = QY * VertsPerChunkAxis + QX;
+				const int32 I10 = I00 + 1;
+				const int32 I01 = (QY + 1) * VertsPerChunkAxis + QX;
+				const int32 I11 = I01 + 1;
+
+				const int32 T0 = Mesh.AppendTriangle(VertIds[I00], VertIds[I11], VertIds[I10]);
+				if (T0 >= 0)
+				{
+					NormalOverlay->SetTriangle(T0, UE::Geometry::FIndex3i(NormIds[I00], NormIds[I11], NormIds[I10]));
+					UVOverlay->SetTriangle(T0, UE::Geometry::FIndex3i(UVIds[I00], UVIds[I11], UVIds[I10]));
+					ColorOverlay->SetTriangle(T0, UE::Geometry::FIndex3i(ColorIds[I00], ColorIds[I11], ColorIds[I10]));
+				}
+
+				const int32 T1 = Mesh.AppendTriangle(VertIds[I00], VertIds[I01], VertIds[I11]);
+				if (T1 >= 0)
+				{
+					NormalOverlay->SetTriangle(T1, UE::Geometry::FIndex3i(NormIds[I00], NormIds[I01], NormIds[I11]));
+					UVOverlay->SetTriangle(T1, UE::Geometry::FIndex3i(UVIds[I00], UVIds[I01], UVIds[I11]));
+					ColorOverlay->SetTriangle(T1, UE::Geometry::FIndex3i(ColorIds[I00], ColorIds[I01], ColorIds[I11]));
+				}
+			}
+		}
+
+		// Re-cook synchronously on the locally flattened pad chunk so immediate podium raycasts see the flattened Z.
+		if (UDynamicMeshComponent* DMC = ChunkActor->GetDynamicMeshComponent())
+		{
+			DMC->bUseAsyncCooking = false;
+			DMC->SetMesh(MoveTemp(Mesh));
+			DMC->UpdateCollision(false);
+		}
+	}
+
+	return true;
 }

@@ -212,6 +212,7 @@ private:
 		FVector HalfExtent = FVector(60.0f, 60.0f, 50.0f);
 		float YawDegrees = 0.0f;
 		FVector4f Color = FVector4f(0.42f, 0.40f, 0.36f, 1.0f);
+		int32 MaterialSlot = 4;
 		bool bIsPedestal = false;
 	};
 
@@ -221,6 +222,10 @@ private:
 	void UnbindFromArenaReady();
 	bool IsTerrainCollisionReadyGateSatisfied() const;
 	float SampleTerrainHeightOrZero(float WorldX, float WorldY) const;
+	bool TraceTerrainGroundZ(float WorldX, float WorldY, float FallbackZ, float& OutGroundZ) const;
+	float SampleMinGroundZOverFootprint(const FVector2D& CenterWorldXY, float HalfExtentX, float HalfExtentY,
+	                                    float YawDeg, float FallbackZ) const;
+	void ApplyProceduralMaterialsToMesh(UDynamicMeshComponent* MeshComp, UMaterialInterface* OverrideMaterial);
 	void EnsureDataTablesLoaded();
 	void LoadArchetypeEntries(TArray<FNamedArchetypeEntry>& OutEntries) const;
 	void LoadItemEntries(TArray<FNamedItemEntry>& OutEntries) const;
@@ -284,6 +289,9 @@ private:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Visuals", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UStaticMesh> PedestalStaticMesh;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> ProceduralMaterials;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ALootPickupActor>> SpawnedLootActors;

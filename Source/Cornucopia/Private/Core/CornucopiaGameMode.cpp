@@ -1,6 +1,8 @@
 #include "Core/CornucopiaGameMode.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/CornucopiaGenerator.h"
+#include "Arena/PodiumActor.h"
+#include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaModule.h"
 #include "Core/CornucopiaRNGSubsystem.h"
 #include "Core/CornucopiaTelemetrySubsystem.h"
@@ -14,6 +16,7 @@
 ACornucopiaGameMode::ACornucopiaGameMode()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	GameStateClass = ACornucopiaGameState::StaticClass();
 }
 
 void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
@@ -137,6 +140,9 @@ void ACornucopiaGameMode::HandleArenaReady(const FString& ArenaLayoutHash, UAren
 void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowName, const FString& LootManifestHash,
                                                     int32 SpawnedLootCount)
 {
+	CachedArchetypeRowName = ArchetypeRowName;
+	CachedLootManifestHash = LootManifestHash;
+
 	if (UWorld* World = GetWorld())
 	{
 		if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
@@ -150,6 +156,234 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 	UE_LOG(LogCornucopia, Log,
 	       TEXT("ACornucopiaGameMode Stage 2 complete: Archetype=%s | SpawnedLoot=%d | LootManifestHash=%s"),
 	       *ArchetypeRowName, SpawnedLootCount, *LootManifestHash);
+
+	// Stage 3: Place 24 (Standard24) or 48 (QuarterQuell48) radial podium blocks & start 60 s countdown.
+	PlacePodiums();
+
+	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+	{
+		GS->InitializeMatchState(MatchConfig, CachedArenaLayoutHash, CachedArchetypeRowName, CachedLootManifestHash);
+		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
+		GS->OnPodiumCountdownReleased.AddDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
+		GS->BeginPodiumCountdown(ACornucopiaGameState::DefaultCountdownSeconds);
+	}
+}
+
+void ACornucopiaGameMode::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+	{
+		GS->AdvanceMatchClock(DeltaSeconds);
+	}
+}
+
+void ACornucopiaGameMode::HandleCountdownReleased()
+{
+	for (TObjectPtr<APodiumActor>& Podium : SpawnedPodiums)
+	{
+		if (IsValid(Podium))
+		{
+			Podium->ReleasePodiumLock();
+		}
+	}
+
+	UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameMode released %d podium locks at T=0.0 s."), SpawnedPodiums.Num());
+}
+
+void ACornucopiaGameMode::ClearPodiums()
+{
+	for (TObjectPtr<APodiumActor>& Podium : SpawnedPodiums)
+	{
+		if (IsValid(Podium))
+		{
+			Podium->Destroy();
+		}
+	}
+	SpawnedPodiums.Reset();
+}
+
+APodiumActor* ACornucopiaGameMode::GetPodiumForTribute(int32 TributeIndex) const
+{
+	return SpawnedPodiums.IsValidIndex(TributeIndex) ? SpawnedPodiums[TributeIndex].Get() : nullptr;
+}
+
+int32 ACornucopiaGameMode::PlacePodiums()
+{
+	ClearPodiums();
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0;
+	}
+
+	UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>();
+	UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>();
+
+	// Obtain isolated Podiums RNG channel for deterministic ring phase offset.
+	FRandomStream LocalPodiumRng(
+	    UCornucopiaRNGSubsystem::DeriveChannelSeed(MatchConfig.MatchSeed, ECornucopiaRNGChannel::Podiums));
+	FRandomStream* PodiumRng = &LocalPodiumRng;
+	if (UGameInstance* GI = GetGameInstance())
+	{
+		if (UCornucopiaRNGSubsystem* RNG = GI->GetSubsystem<UCornucopiaRNGSubsystem>())
+		{
+			PodiumRng = &RNG->GetStream(ECornucopiaRNGChannel::Podiums);
+			PodiumRng->Initialize(
+			    UCornucopiaRNGSubsystem::DeriveChannelSeed(MatchConfig.MatchSeed, ECornucopiaRNGChannel::Podiums));
+		}
+	}
+
+	const bool bIsQuarterQuell = (MatchConfig.MatchMode == EMatchMode::QuarterQuell48);
+	const int32 TotalPodiums = MatchConfig.GetTotalTributeCount();
+	const float InnerRadiusCm = MatchConfig.GetPodiumInnerRadiusMeters() * 100.0f; // 4500 cm or 6800 cm
+	const float OuterRadiusCm = MatchConfig.GetPodiumOuterRadiusMeters() * 100.0f; // 4500 cm or 7500 cm
+	const float BaseAngleOffsetDeg = FMath::RoundToFloat(PodiumRng->FRandRange(0.0f, 360.0f) * 10.0f) * 0.1f;
+
+	const FVector ArenaCenter =
+	    IsValid(CornucopiaGenerator) ? CornucopiaGenerator->GetActorLocation() : FVector::ZeroVector;
+	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CornucopiaPodiumSnap), /*bTraceComplex=*/true);
+	TraceParams.bReturnPhysicalMaterial = false;
+
+	SpawnedPodiums.Reserve(TotalPodiums);
+
+	float MaxMeasuredSlopeDeg = 0.0f;
+	int32 FlattenedPadCount = 0;
+	int32 WaterViolationCount = 0;
+
+	auto TraceGroundAtXY = [&](float WX, float WY, float FallbackZ, FHitResult& OutHit) -> bool
+	{
+		return World->LineTraceSingleByChannel(OutHit, FVector(WX, WY, FallbackZ + 3500.0f),
+		                                       FVector(WX, WY, FallbackZ - 3500.0f), ECC_WorldStatic, TraceParams) &&
+		       !OutHit.bStartPenetrating;
+	};
+
+	for (int32 Idx = 0; Idx < TotalPodiums; ++Idx)
+	{
+		int32 RingTier = 0;
+		float RadiusCm = InnerRadiusCm;
+		float AngleDeg = BaseAngleOffsetDeg;
+
+		if (bIsQuarterQuell)
+		{
+			// 48 tributes: staggered dual-arc ring (24 inner @ 68 m + 24 outer @ 75 m offset by +7.5 deg -> >=11.67 m).
+			RingTier = (Idx >= 24) ? 1 : 0;
+			const int32 ArcSlot = Idx % 24;
+			RadiusCm = (RingTier == 0) ? InnerRadiusCm : OuterRadiusCm;
+			AngleDeg = BaseAngleOffsetDeg + static_cast<float>(ArcSlot) * 15.0f + ((RingTier == 1) ? 7.5f : 0.0f);
+		}
+		else
+		{
+			// 24 tributes: single 45 m circle (~11.78 m chord spacing).
+			AngleDeg = BaseAngleOffsetDeg + static_cast<float>(Idx) * 15.0f;
+		}
+
+		const float AngleRad = FMath::DegreesToRadians(AngleDeg);
+		const float WorldX = ArenaCenter.X + FMath::Cos(AngleRad) * RadiusCm;
+		const float WorldY = ArenaCenter.Y + FMath::Sin(AngleRad) * RadiusCm;
+
+		const float AnalyticZ = ArenaGen ? ArenaGen->SampleHeightAtWorldXY(WorldX, WorldY) : ArenaCenter.Z;
+		FHitResult CenterHit;
+		bool bHitGround = TraceGroundAtXY(WorldX, WorldY, AnalyticZ, CenterHit);
+
+		float SurfaceZ = bHitGround ? CenterHit.ImpactPoint.Z : AnalyticZ;
+		float SlopeDeg = 0.0f;
+		if (bHitGround)
+		{
+			const float UpDot = static_cast<float>(FMath::Clamp(
+			    FVector::DotProduct(CenterHit.ImpactNormal.GetSafeNormal(), FVector::UpVector), -1.0, 1.0));
+			SlopeDeg = FMath::RadiansToDegrees(FMath::Acos(UpDot));
+		}
+		else if (ArenaGen)
+		{
+			SlopeDeg = ArenaGen->SampleSlopeDegreesAtWorldXY(WorldX, WorldY);
+		}
+
+		float WaterDepthCm = ArenaGen ? ArenaGen->SampleWaterDepthAtWorldXY(WorldX, WorldY) : 0.0f;
+
+		// §1.4 Stage 3: if slope > 22 deg or water > 0 m, apply deterministic local 4 m terrain flattening pad.
+		if (ArenaGen && (SlopeDeg > APodiumActor::MaxAllowedSlopeDegrees || WaterDepthCm > 0.0f))
+		{
+			if (ArenaGen->FlattenLocalTerrainPad(FVector2D(WorldX, WorldY), 400.0f))
+			{
+				++FlattenedPadCount;
+				const float NewAnalyticZ = ArenaGen->SampleHeightAtWorldXY(WorldX, WorldY);
+				bHitGround = TraceGroundAtXY(WorldX, WorldY, NewAnalyticZ, CenterHit);
+				SurfaceZ = bHitGround ? CenterHit.ImpactPoint.Z : NewAnalyticZ;
+				SlopeDeg = bHitGround
+				               ? FMath::RadiansToDegrees(FMath::Acos(static_cast<float>(FMath::Clamp(
+				                     FVector::DotProduct(CenterHit.ImpactNormal.GetSafeNormal(), FVector::UpVector),
+				                     -1.0, 1.0))))
+				               : ArenaGen->SampleSlopeDegreesAtWorldXY(WorldX, WorldY);
+				WaterDepthCm = ArenaGen->SampleWaterDepthAtWorldXY(WorldX, WorldY);
+			}
+		}
+
+		if (WaterDepthCm > 0.0f)
+		{
+			++WaterViolationCount;
+			if (Telemetry)
+			{
+				Telemetry->RecordUnnavigableSpawn(Idx, FVector(WorldX, WorldY, SurfaceZ));
+			}
+		}
+
+		// Sample 8 perimeter points around the podium base so the buried skirt always extends >= -85 cm below the
+		// lowest terrain corner beneath the pedestal.
+		float MinPerimeterDeltaZ = 0.0f;
+		constexpr int32 RimSamples = 8;
+		for (int32 s = 0; s < RimSamples; ++s)
+		{
+			const float SA = (static_cast<float>(s) / static_cast<float>(RimSamples)) * UE_TWO_PI;
+			const float RX = WorldX + FMath::Cos(SA) * APodiumActor::PedestalRimRadiusCm;
+			const float RY = WorldY + FMath::Sin(SA) * APodiumActor::PedestalRimRadiusCm;
+			FHitResult RimHit;
+			const float RimAnalytic = ArenaGen ? ArenaGen->SampleHeightAtWorldXY(RX, RY) : SurfaceZ;
+			const float RimZ = TraceGroundAtXY(RX, RY, RimAnalytic, RimHit) ? RimHit.ImpactPoint.Z : RimAnalytic;
+			MinPerimeterDeltaZ = FMath::Min(MinPerimeterDeltaZ, RimZ - SurfaceZ);
+		}
+
+		// Face strictly inward toward the Cornucopia center (0, 0).
+		const FVector ToCenter = (ArenaCenter - FVector(WorldX, WorldY, SurfaceZ)).GetSafeNormal2D();
+		const FRotator InwardRot = ToCenter.Rotation();
+		const FTransform PodiumTransform(InwardRot, FVector(WorldX, WorldY, SurfaceZ));
+
+		APodiumActor* Podium =
+		    World->SpawnActorDeferred<APodiumActor>(APodiumActor::StaticClass(), PodiumTransform, this, nullptr,
+		                                            ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (IsValid(Podium))
+		{
+			Podium->FinishSpawning(PodiumTransform);
+			Podium->InitializePodium(Idx, RingTier, MinPerimeterDeltaZ, SlopeDeg);
+			SpawnedPodiums.Add(Podium);
+		}
+
+		MaxMeasuredSlopeDeg = FMath::Max(MaxMeasuredSlopeDeg, SlopeDeg);
+	}
+
+	// Compute verified minimum pairwise inter-tribute spacing across all placed podiums (must be >= 10.2 m).
+	float MinSpacingCm = TNumericLimits<float>::Max();
+	for (int32 i = 0; i < SpawnedPodiums.Num(); ++i)
+	{
+		for (int32 j = i + 1; j < SpawnedPodiums.Num(); ++j)
+		{
+			const float D = static_cast<float>(
+			    FVector::Dist2D(SpawnedPodiums[i]->GetActorLocation(), SpawnedPodiums[j]->GetActorLocation()));
+			MinSpacingCm = FMath::Min(MinSpacingCm, D);
+		}
+	}
+	const float MinSpacingM = (SpawnedPodiums.Num() >= 2) ? (MinSpacingCm * 0.01f) : 0.0f;
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("ACornucopiaGameMode::PlacePodiums READY | Mode=%s | Podiums=%d/%d | MinSpacing=%.2f m | MaxSlope=%.2f "
+	            "deg | WaterViolations=%d | FlattenedPads=%d"),
+	       bIsQuarterQuell ? TEXT("QuarterQuell48") : TEXT("Standard24"), SpawnedPodiums.Num(), TotalPodiums,
+	       MinSpacingM, MaxMeasuredSlopeDeg, WaterViolationCount, FlattenedPadCount);
+
+	OnPodiumsPlaced.Broadcast(SpawnedPodiums.Num());
+	return SpawnedPodiums.Num();
 }
 
 void ACornucopiaGameMode::ApplyRenderTierPreset(ERenderTierPreset TierPreset)

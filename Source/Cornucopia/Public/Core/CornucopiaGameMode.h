@@ -6,7 +6,10 @@
 #include "CornucopiaGameMode.generated.h"
 
 class ACornucopiaGenerator;
+class APodiumActor;
 class UArenaWaypointGraph;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnPodiumsPlaced, int32, PodiumCount);
 
 UCLASS()
 class CORNUCOPIA_API ACornucopiaGameMode : public AGameModeBase
@@ -18,6 +21,18 @@ public:
 
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
 	virtual void StartPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	/**
+	 * Stage 3 (§1.4 / [M1.03]): places 24 podiums on a 45 m ring (Standard24) or 48 podiums on a
+	 * staggered 68 m / 75 m dual-arc ring (QuarterQuell48), validating slope (<= 22 deg), water (= 0 m),
+	 * inter-tribute spacing (>= 10.2 m), and ground-snapping each pedestal with a buried skirt.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	int32 PlacePodiums();
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	void ClearPodiums();
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
 	const FMatchConfiguration& GetMatchConfig() const { return MatchConfig; }
@@ -25,8 +40,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
 	ACornucopiaGenerator* GetCornucopiaGenerator() const { return CornucopiaGenerator; }
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	APodiumActor* GetPodiumForTribute(int32 TributeIndex) const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	int32 GetSpawnedPodiumCount() const { return SpawnedPodiums.Num(); }
+
+	const TArray<TObjectPtr<APodiumActor>>& GetSpawnedPodiums() const { return SpawnedPodiums; }
+
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Rendering")
 	void ApplyRenderTierPreset(ERenderTierPreset TierPreset);
+
+	UPROPERTY(BlueprintAssignable, Category = "Cornucopia|Arena")
+	FOnPodiumsPlaced OnPodiumsPlaced;
 
 private:
 	UFUNCTION()
@@ -36,10 +62,18 @@ private:
 	void HandleCornucopiaGenerated(const FString& ArchetypeRowName, const FString& LootManifestHash,
 	                               int32 SpawnedLootCount);
 
+	UFUNCTION()
+	void HandleCountdownReleased();
+
 	FMatchConfiguration MatchConfig;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ACornucopiaGenerator> CornucopiaGenerator;
 
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<APodiumActor>> SpawnedPodiums;
+
 	FString CachedArenaLayoutHash;
+	FString CachedArchetypeRowName;
+	FString CachedLootManifestHash;
 };

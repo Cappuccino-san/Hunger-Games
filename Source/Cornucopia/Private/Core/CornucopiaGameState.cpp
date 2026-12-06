@@ -1,0 +1,97 @@
+#include "Core/CornucopiaGameState.h"
+#include "Core/CornucopiaModule.h"
+
+ACornucopiaGameState::ACornucopiaGameState()
+{
+	PrimaryActorTick.bCanEverTick = false;
+}
+
+void ACornucopiaGameState::InitializeMatchState(const FMatchConfiguration& InConfig, const FString& InArenaLayoutHash,
+                                                const FString& InCornucopiaArchetype, const FString& InLootManifestHash)
+{
+	MatchMode = InConfig.MatchMode;
+	MatchSeed = InConfig.MatchSeed;
+	TotalTributeCount = InConfig.GetTotalTributeCount();
+	AliveTributeCount = TotalTributeCount;
+	ActiveZonePhaseIndex = 0;
+	ArenaLayoutHash = InArenaLayoutHash;
+	CornucopiaArchetype = InCornucopiaArchetype;
+	LootManifestHash = InLootManifestHash;
+	WinnerTributeId = INDEX_NONE;
+
+	OnAliveTributeCountChanged.Broadcast(AliveTributeCount, TotalTributeCount);
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("ACornucopiaGameState initialized: Seed=%d Mode=%s Tributes=%d | Archetype=%s | ArenaHash=%s | "
+	            "LootHash=%s"),
+	       MatchSeed, MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
+	       TotalTributeCount, *CornucopiaArchetype, *ArenaLayoutHash, *LootManifestHash);
+}
+
+void ACornucopiaGameState::BeginPodiumCountdown(float DurationSeconds)
+{
+	const float ClampedDuration = FMath::Max(0.0f, DurationSeconds);
+	MatchClockSeconds = -ClampedDuration;
+	ActiveZonePhaseIndex = 0;
+
+	if (ClampedDuration > 0.0f)
+	{
+		SetMatchPhaseInternal(EMatchPhase::PodiumCountdown);
+		UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameState: Podium countdown started (%.1f s -> T=0.0 s release)"),
+		       ClampedDuration);
+	}
+	else
+	{
+		SetMatchPhaseInternal(EMatchPhase::ActiveMatch);
+		OnPodiumCountdownReleased.Broadcast();
+	}
+}
+
+void ACornucopiaGameState::AdvanceMatchClock(float DeltaSeconds)
+{
+	if (DeltaSeconds <= 0.0f || MatchPhase == EMatchPhase::Initializing || MatchPhase == EMatchPhase::MatchEnded)
+	{
+		return;
+	}
+
+	const float PreviousClock = MatchClockSeconds;
+	MatchClockSeconds += DeltaSeconds;
+
+	if (MatchPhase == EMatchPhase::PodiumCountdown && PreviousClock < 0.0f && MatchClockSeconds >= 0.0f)
+	{
+		MatchClockSeconds = FMath::Max(0.0f, MatchClockSeconds);
+		ActiveZonePhaseIndex = 1;
+		SetMatchPhaseInternal(EMatchPhase::ActiveMatch);
+		UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameState: Countdown reached T=0.0 s — podium locks released!"));
+		OnPodiumCountdownReleased.Broadcast();
+	}
+}
+
+void ACornucopiaGameState::SetActiveZonePhaseIndex(int32 NewPhaseIndex)
+{
+	ActiveZonePhaseIndex = FMath::Clamp(NewPhaseIndex, 0, 5);
+}
+
+void ACornucopiaGameState::RecordTributeEliminated()
+{
+	if (AliveTributeCount > 0)
+	{
+		--AliveTributeCount;
+		OnAliveTributeCountChanged.Broadcast(AliveTributeCount, TotalTributeCount);
+	}
+}
+
+void ACornucopiaGameState::MarkMatchEnded(int32 InWinnerTributeId)
+{
+	WinnerTributeId = InWinnerTributeId;
+	SetMatchPhaseInternal(EMatchPhase::MatchEnded);
+}
+
+void ACornucopiaGameState::SetMatchPhaseInternal(EMatchPhase NewPhase)
+{
+	if (MatchPhase != NewPhase)
+	{
+		MatchPhase = NewPhase;
+		OnMatchPhaseChanged.Broadcast(MatchPhase);
+	}
+}

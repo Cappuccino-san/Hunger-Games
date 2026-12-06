@@ -14,10 +14,25 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "HAL/PlatformTime.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 
 namespace
 {
+// Material slot IDs shared across procedural Cornucopia meshes (driven by BasicShapeMaterial MIDs):
+constexpr int32 MatSlot_SilverExterior = 0; // Bright faceted silver/white metallic spire exterior
+constexpr int32 MatSlot_PlumInterior = 1;   // Deep plum / dark gunmetal concave chamber interior
+constexpr int32 MatSlot_CapitolGold = 2;    // Brushed gold plinth foundation skirt & bevel accents
+constexpr int32 MatSlot_WhiteTrim = 3;      // Crisp white top trim band, stash deck & entry steps
+constexpr int32 MatSlot_DarkStone = 4;      // Dark slate/basalt cover bases & structural plinths
+constexpr int32 NumProceduralMaterialSlots = 5;
+
+const FVector4f Color_SilverExterior(0.86f, 0.88f, 0.91f, 1.0f);
+const FVector4f Color_PlumInterior(0.14f, 0.08f, 0.17f, 1.0f);
+const FVector4f Color_CapitolGold(0.78f, 0.58f, 0.18f, 1.0f);
+const FVector4f Color_WhiteTrim(0.92f, 0.91f, 0.88f, 1.0f);
+const FVector4f Color_DarkStone(0.16f, 0.17f, 0.19f, 1.0f);
+
 // Self-contained FIPS 180-4 SHA-256 implementation for deterministic LootManifestHash.
 class FCornucopiaLootSHA256
 {
@@ -186,49 +201,95 @@ FString CanonicalRowNameForArchetype(ECornucopiaArchetype Archetype)
 	}
 }
 
-void AppendQuadWithAttributes(UE::Geometry::FDynamicMesh3& Mesh, int32 A, int32 B, int32 C, int32 D,
-                              const FVector3f& Normal, const FVector4f& Color, float UScale = 1.0f, float VScale = 1.0f)
+void InitializeMeshWithMaterialAttributes(UE::Geometry::FDynamicMesh3& Mesh)
 {
+	Mesh.EnableAttributes();
+	Mesh.Attributes()->EnablePrimaryColors();
+	Mesh.Attributes()->EnableMaterialID();
+}
+
+/**
+ * Emits a single triangle guaranteed to face along OutwardHint in UE 5.6's left-handed FDynamicMesh3
+ * convention where GeometryCore VectorUtil::Normal(V0, V1, V2) = Normalize((V2 - V0) x (V1 - V0)).
+ * Automatically enforces outward winding so neither rendering nor Chaos complex collision can invert.
+ */
+void AppendTriangleOutward(UE::Geometry::FDynamicMesh3& Mesh, int32 V0, int32 V1, int32 V2,
+                           const FVector3d& OutwardHint, const FVector4f& Color, int32 MaterialID,
+                           const FVector2f& UV0 = FVector2f(0.0f, 0.0f), const FVector2f& UV1 = FVector2f(1.0f, 0.0f),
+                           const FVector2f& UV2 = FVector2f(1.0f, 1.0f))
+{
+	const FVector3d P0 = Mesh.GetVertex(V0);
+	const FVector3d P1 = Mesh.GetVertex(V1);
+	const FVector3d P2 = Mesh.GetVertex(V2);
+
+	FVector3d GeomNormal = (P2 - P0).Cross(P1 - P0);
+	if (GeomNormal.SquaredLength() <= UE_DOUBLE_SMALL_NUMBER)
+	{
+		return;
+	}
+
+	int32 A = V0;
+	int32 B = V1;
+	int32 C = V2;
+	FVector2f UA = UV0;
+	FVector2f UB = UV1;
+	FVector2f UC = UV2;
+
+	if (GeomNormal.Dot(OutwardHint) < 0.0)
+	{
+		Swap(B, C);
+		Swap(UB, UC);
+		GeomNormal = -GeomNormal;
+	}
+
+	GeomNormal.Normalize();
+	const FVector3f FaceN(static_cast<float>(GeomNormal.X), static_cast<float>(GeomNormal.Y),
+	                      static_cast<float>(GeomNormal.Z));
+
+	const int32 Tri = Mesh.AppendTriangle(A, B, C);
+	if (Tri < 0)
+	{
+		return;
+	}
+
 	UE::Geometry::FDynamicMeshNormalOverlay* Normals = Mesh.Attributes()->PrimaryNormals();
 	UE::Geometry::FDynamicMeshUVOverlay* UVs = Mesh.Attributes()->PrimaryUV();
 	UE::Geometry::FDynamicMeshColorOverlay* Colors = Mesh.Attributes()->PrimaryColors();
+	UE::Geometry::FDynamicMeshMaterialAttribute* MatAttr = Mesh.Attributes()->GetMaterialID();
 
-	const int32 NA = Normals->AppendElement(Normal);
-	const int32 NB = Normals->AppendElement(Normal);
-	const int32 NC = Normals->AppendElement(Normal);
-	const int32 ND = Normals->AppendElement(Normal);
+	const int32 NA = Normals->AppendElement(FaceN);
+	const int32 NB = Normals->AppendElement(FaceN);
+	const int32 NC = Normals->AppendElement(FaceN);
+	Normals->SetTriangle(Tri, UE::Geometry::FIndex3i(NA, NB, NC));
 
-	const int32 UA = UVs->AppendElement(FVector2f(0.0f, 0.0f));
-	const int32 UB = UVs->AppendElement(FVector2f(UScale, 0.0f));
-	const int32 UC = UVs->AppendElement(FVector2f(UScale, VScale));
-	const int32 UD = UVs->AppendElement(FVector2f(0.0f, VScale));
+	const int32 U0Id = UVs->AppendElement(UA);
+	const int32 U1Id = UVs->AppendElement(UB);
+	const int32 U2Id = UVs->AppendElement(UC);
+	UVs->SetTriangle(Tri, UE::Geometry::FIndex3i(U0Id, U1Id, U2Id));
 
 	const int32 CA = Colors->AppendElement(Color);
 	const int32 CB = Colors->AppendElement(Color);
 	const int32 CC = Colors->AppendElement(Color);
-	const int32 CD = Colors->AppendElement(Color);
+	Colors->SetTriangle(Tri, UE::Geometry::FIndex3i(CA, CB, CC));
 
-	// UE left-handed outward winding: GeometryCore VectorUtil::Normal(v0, v1, v2) = (v2 - v0) x (v1 - v0).
-	// Given quad corners (A, B, C, D) ordered so (B - A) x (C - A) == +Normal, emit (A, C, B) and (A, D, C).
-	const int32 T0 = Mesh.AppendTriangle(A, C, B);
-	if (T0 >= 0)
+	if (MatAttr)
 	{
-		Normals->SetTriangle(T0, UE::Geometry::FIndex3i(NA, NC, NB));
-		UVs->SetTriangle(T0, UE::Geometry::FIndex3i(UA, UC, UB));
-		Colors->SetTriangle(T0, UE::Geometry::FIndex3i(CA, CC, CB));
-	}
-
-	const int32 T1 = Mesh.AppendTriangle(A, D, C);
-	if (T1 >= 0)
-	{
-		Normals->SetTriangle(T1, UE::Geometry::FIndex3i(NA, ND, NC));
-		UVs->SetTriangle(T1, UE::Geometry::FIndex3i(UA, UD, UC));
-		Colors->SetTriangle(T1, UE::Geometry::FIndex3i(CA, CD, CC));
+		MatAttr->SetValue(Tri, MaterialID);
 	}
 }
 
+void AppendQuadOutward(UE::Geometry::FDynamicMesh3& Mesh, int32 V0, int32 V1, int32 V2, int32 V3,
+                       const FVector3d& OutwardHint, const FVector4f& Color, int32 MaterialID, float UScale = 1.0f,
+                       float VScale = 1.0f)
+{
+	AppendTriangleOutward(Mesh, V0, V1, V2, OutwardHint, Color, MaterialID, FVector2f(0.0f, 0.0f),
+	                      FVector2f(UScale, 0.0f), FVector2f(UScale, VScale));
+	AppendTriangleOutward(Mesh, V0, V2, V3, OutwardHint, Color, MaterialID, FVector2f(0.0f, 0.0f),
+	                      FVector2f(UScale, VScale), FVector2f(0.0f, VScale));
+}
+
 void AppendOrientedBox(UE::Geometry::FDynamicMesh3& Mesh, const FVector& Center, const FVector& HalfExtent,
-                       const FRotator& Rotation, const FVector4f& Color)
+                       const FRotator& Rotation, const FVector4f& Color, int32 MaterialID)
 {
 	const FQuat Quat = Rotation.Quaternion();
 	const FVector LocalCorners[8] = {
@@ -245,99 +306,244 @@ void AppendOrientedBox(UE::Geometry::FDynamicMesh3& Mesh, const FVector& Center,
 		V[i] = Mesh.AppendVertex(FVector3d(P.X, P.Y, P.Z));
 	}
 
-	auto RotNormal = [&Quat](const FVector& N) -> FVector3f
+	auto RotNormal = [&Quat](const FVector& N) -> FVector3d
 	{
 		const FVector RN = Quat.RotateVector(N).GetSafeNormal();
-		return FVector3f(static_cast<float>(RN.X), static_cast<float>(RN.Y), static_cast<float>(RN.Z));
+		return FVector3d(RN.X, RN.Y, RN.Z);
 	};
 
 	const float UVX = FMath::Max(1.0f, static_cast<float>(HalfExtent.X) / 100.0f);
 	const float UVY = FMath::Max(1.0f, static_cast<float>(HalfExtent.Y) / 100.0f);
 	const float UVZ = FMath::Max(1.0f, static_cast<float>(HalfExtent.Z) / 100.0f);
 
-	AppendQuadWithAttributes(Mesh, V[4], V[5], V[6], V[7], RotNormal(FVector::UpVector), Color, UVX, UVY);
-	AppendQuadWithAttributes(Mesh, V[3], V[2], V[1], V[0], RotNormal(FVector::DownVector), Color, UVX, UVY);
-	AppendQuadWithAttributes(Mesh, V[1], V[2], V[6], V[5], RotNormal(FVector::ForwardVector), Color, UVY, UVZ);
-	AppendQuadWithAttributes(Mesh, V[3], V[0], V[4], V[7], RotNormal(FVector::BackwardVector), Color, UVY, UVZ);
-	AppendQuadWithAttributes(Mesh, V[2], V[3], V[7], V[6], RotNormal(FVector::RightVector), Color, UVX, UVZ);
-	AppendQuadWithAttributes(Mesh, V[0], V[1], V[5], V[4], RotNormal(FVector::LeftVector), Color, UVX, UVZ);
+	AppendQuadOutward(Mesh, V[4], V[5], V[6], V[7], RotNormal(FVector::UpVector), Color, MaterialID, UVX, UVY);
+	AppendQuadOutward(Mesh, V[3], V[2], V[1], V[0], RotNormal(FVector::DownVector), Color, MaterialID, UVX, UVY);
+	AppendQuadOutward(Mesh, V[1], V[2], V[6], V[5], RotNormal(FVector::ForwardVector), Color, MaterialID, UVY, UVZ);
+	AppendQuadOutward(Mesh, V[3], V[0], V[4], V[7], RotNormal(FVector::BackwardVector), Color, MaterialID, UVY, UVZ);
+	AppendQuadOutward(Mesh, V[2], V[3], V[7], V[6], RotNormal(FVector::RightVector), Color, MaterialID, UVX, UVZ);
+	AppendQuadOutward(Mesh, V[0], V[1], V[5], V[4], RotNormal(FVector::LeftVector), Color, MaterialID, UVX, UVZ);
 }
 
-void AppendFrustum(UE::Geometry::FDynamicMesh3& Mesh, const FVector& BaseCenter, float BottomRadius, float TopRadius,
-                   float Height, int32 Sides, float YawOffsetDeg, const FVector4f& Color)
+/**
+ * Extrudes an arbitrary 2D star/polygonal ring into a solid closed prism with guaranteed outward winding.
+ */
+void AppendExtrudedPolygon(UE::Geometry::FDynamicMesh3& Mesh, const TArray<FVector2D>& RingLocalXY, float BottomZ,
+                           float TopZ, const FQuat& StructureQuat, const FVector4f& SideColor, int32 SideMatID,
+                           const FVector4f& TopColor, int32 TopMatID)
 {
-	const int32 N = FMath::Max(4, Sides);
-	const float YawOffsetRad = FMath::DegreesToRadians(YawOffsetDeg);
-
-	UE::Geometry::FDynamicMeshNormalOverlay* Normals = Mesh.Attributes()->PrimaryNormals();
-	UE::Geometry::FDynamicMeshUVOverlay* UVs = Mesh.Attributes()->PrimaryUV();
-	UE::Geometry::FDynamicMeshColorOverlay* Colors = Mesh.Attributes()->PrimaryColors();
-
-	TArray<int32> BotVerts;
-	TArray<int32> TopVerts;
-	BotVerts.SetNumUninitialized(N);
-	TopVerts.SetNumUninitialized(N);
-
-	for (int32 i = 0; i < N; ++i)
+	const int32 N = RingLocalXY.Num();
+	if (N < 3 || TopZ <= BottomZ + KINDA_SMALL_NUMBER)
 	{
-		const float Angle = YawOffsetRad + (static_cast<float>(i) / static_cast<float>(N)) * UE_TWO_PI;
-		const float CosA = FMath::Cos(Angle);
-		const float SinA = FMath::Sin(Angle);
-		BotVerts[i] = Mesh.AppendVertex(
-		    FVector3d(BaseCenter.X + CosA * BottomRadius, BaseCenter.Y + SinA * BottomRadius, BaseCenter.Z));
-		TopVerts[i] = Mesh.AppendVertex(
-		    FVector3d(BaseCenter.X + CosA * TopRadius, BaseCenter.Y + SinA * TopRadius, BaseCenter.Z + Height));
+		return;
 	}
 
-	const int32 BotCenterV = Mesh.AppendVertex(FVector3d(BaseCenter.X, BaseCenter.Y, BaseCenter.Z));
-	const int32 TopCenterV = Mesh.AppendVertex(FVector3d(BaseCenter.X, BaseCenter.Y, BaseCenter.Z + Height));
+	TArray<int32> BotV;
+	TArray<int32> TopV;
+	BotV.SetNumUninitialized(N);
+	TopV.SetNumUninitialized(N);
 
-	const float SlopeZ = (BottomRadius - TopRadius) / FMath::Max(1.0f, Height);
+	FVector2D Centroid(0.0, 0.0);
+	for (int32 i = 0; i < N; ++i)
+	{
+		Centroid += RingLocalXY[i];
+		const FVector PB = StructureQuat.RotateVector(FVector(RingLocalXY[i].X, RingLocalXY[i].Y, BottomZ));
+		const FVector PT = StructureQuat.RotateVector(FVector(RingLocalXY[i].X, RingLocalXY[i].Y, TopZ));
+		BotV[i] = Mesh.AppendVertex(FVector3d(PB.X, PB.Y, PB.Z));
+		TopV[i] = Mesh.AppendVertex(FVector3d(PT.X, PT.Y, PT.Z));
+	}
+	Centroid /= static_cast<double>(N);
+
+	const FVector TopCenterPos = StructureQuat.RotateVector(FVector(Centroid.X, Centroid.Y, TopZ));
+	const FVector BotCenterPos = StructureQuat.RotateVector(FVector(Centroid.X, Centroid.Y, BottomZ));
+	const int32 TopCenterV = Mesh.AppendVertex(FVector3d(TopCenterPos.X, TopCenterPos.Y, TopCenterPos.Z));
+	const int32 BotCenterV = Mesh.AppendVertex(FVector3d(BotCenterPos.X, BotCenterPos.Y, BotCenterPos.Z));
+
+	const float HeightUV = FMath::Max(1.0f, (TopZ - BottomZ) / 150.0f);
+
 	for (int32 i = 0; i < N; ++i)
 	{
 		const int32 Next = (i + 1) % N;
-		const float MidAngle = YawOffsetRad + ((static_cast<float>(i) + 0.5f) / static_cast<float>(N)) * UE_TWO_PI;
-		const FVector3f SideNormal = FVector3f(FMath::Cos(MidAngle), FMath::Sin(MidAngle), SlopeZ).GetSafeNormal();
-
-		AppendQuadWithAttributes(Mesh, BotVerts[i], BotVerts[Next], TopVerts[Next], TopVerts[i], SideNormal, Color,
-		                         1.0f, FMath::Max(1.0f, Height / 200.0f));
-
-		// Top cap (+Z outward normal via (V[i] - Center) x (V[Next] - Center) = +Z)
-		const int32 TopTri = Mesh.AppendTriangle(TopCenterV, TopVerts[Next], TopVerts[i]);
-		if (TopTri >= 0)
+		const FVector2D Edge = RingLocalXY[Next] - RingLocalXY[i];
+		// Outward horizontal normal for CCW-ordered 2D polygon: (Edge.Y, -Edge.X)
+		FVector2D Out2D(Edge.Y, -Edge.X);
+		if (Out2D.Normalize())
 		{
-			const int32 N0 = Normals->AppendElement(FVector3f(0.0f, 0.0f, 1.0f));
-			const int32 N1 = Normals->AppendElement(FVector3f(0.0f, 0.0f, 1.0f));
-			const int32 N2 = Normals->AppendElement(FVector3f(0.0f, 0.0f, 1.0f));
-			const int32 U0 = UVs->AppendElement(FVector2f(0.5f, 0.5f));
-			const int32 U1 = UVs->AppendElement(FVector2f(1.0f, 0.5f));
-			const int32 U2 = UVs->AppendElement(FVector2f(0.5f, 1.0f));
-			const int32 C0 = Colors->AppendElement(Color);
-			const int32 C1 = Colors->AppendElement(Color);
-			const int32 C2 = Colors->AppendElement(Color);
-			Normals->SetTriangle(TopTri, UE::Geometry::FIndex3i(N0, N1, N2));
-			UVs->SetTriangle(TopTri, UE::Geometry::FIndex3i(U0, U1, U2));
-			Colors->SetTriangle(TopTri, UE::Geometry::FIndex3i(C0, C1, C2));
+			const FVector MidLocal = FVector(0.5 * (RingLocalXY[i].X + RingLocalXY[Next].X),
+			                                 0.5 * (RingLocalXY[i].Y + RingLocalXY[Next].Y), 0.0);
+			if (FVector2D::DotProduct(Out2D, FVector2D(MidLocal.X - Centroid.X, MidLocal.Y - Centroid.Y)) < 0.0)
+			{
+				Out2D = -Out2D;
+			}
 		}
-
-		// Bottom cap (-Z outward normal via (V[Next] - Center) x (V[i] - Center) = -Z)
-		const int32 BotTri = Mesh.AppendTriangle(BotCenterV, BotVerts[i], BotVerts[Next]);
-		if (BotTri >= 0)
+		else
 		{
-			const int32 N0 = Normals->AppendElement(FVector3f(0.0f, 0.0f, -1.0f));
-			const int32 N1 = Normals->AppendElement(FVector3f(0.0f, 0.0f, -1.0f));
-			const int32 N2 = Normals->AppendElement(FVector3f(0.0f, 0.0f, -1.0f));
-			const int32 U0 = UVs->AppendElement(FVector2f(0.5f, 0.5f));
-			const int32 U1 = UVs->AppendElement(FVector2f(1.0f, 0.5f));
-			const int32 U2 = UVs->AppendElement(FVector2f(0.5f, 1.0f));
-			const int32 C0 = Colors->AppendElement(Color);
-			const int32 C1 = Colors->AppendElement(Color);
-			const int32 C2 = Colors->AppendElement(Color);
-			Normals->SetTriangle(BotTri, UE::Geometry::FIndex3i(N0, N1, N2));
-			UVs->SetTriangle(BotTri, UE::Geometry::FIndex3i(U0, U1, U2));
-			Colors->SetTriangle(BotTri, UE::Geometry::FIndex3i(C0, C1, C2));
+			Out2D = FVector2D(1.0, 0.0);
+		}
+		const FVector WorldOut = StructureQuat.RotateVector(FVector(Out2D.X, Out2D.Y, 0.0)).GetSafeNormal();
+		const float EdgeUV = FMath::Max(1.0f, static_cast<float>(Edge.Size()) / 200.0f);
+
+		AppendQuadOutward(Mesh, BotV[i], BotV[Next], TopV[Next], TopV[i], FVector3d(WorldOut.X, WorldOut.Y, WorldOut.Z),
+		                  SideColor, SideMatID, EdgeUV, HeightUV);
+
+		AppendTriangleOutward(Mesh, TopCenterV, TopV[i], TopV[Next], FVector3d(0.0, 0.0, 1.0), TopColor, TopMatID);
+		AppendTriangleOutward(Mesh, BotCenterV, BotV[i], BotV[Next], FVector3d(0.0, 0.0, -1.0), SideColor, SideMatID);
+	}
+}
+
+/**
+ * Builds the iconic multi-pointed Star Plinth with:
+ *   - Buried brushed-gold foundation skirt extending to SkirtBottomZ (<= MinTerrainZ - 200 cm)
+ *   - Overhanging crisp architectural white top trim band & walkable stash deck at PlinthDeckZ
+ *   - Recessed deep-plum metallic inlay pad at the center of the hollow chamber
+ */
+void AppendStarPlinth(UE::Geometry::FDynamicMesh3& Mesh, int32 NumStarPoints, float OuterPointRadiusCm,
+                      float InnerValleyRadiusCm, float PlinthDeckZ, float SkirtBottomZ, float BaseAngleOffsetRad,
+                      const FQuat& StructureQuat)
+{
+	const int32 TotalVerts = FMath::Max(6, NumStarPoints * 2);
+	TArray<FVector2D> SkirtPoly;
+	TArray<FVector2D> TrimPoly;
+	TArray<FVector2D> InlayPoly;
+	SkirtPoly.Reserve(TotalVerts);
+	TrimPoly.Reserve(TotalVerts);
+	InlayPoly.Reserve(NumStarPoints);
+
+	for (int32 i = 0; i < TotalVerts; ++i)
+	{
+		const float Angle = BaseAngleOffsetRad + (static_cast<float>(i) / static_cast<float>(TotalVerts)) * UE_TWO_PI;
+		const bool bIsOuterPoint = (i % 2 == 0);
+		const float BaseR = bIsOuterPoint ? OuterPointRadiusCm : InnerValleyRadiusCm;
+		const float TrimR = BaseR + (bIsOuterPoint ? 18.0f : 12.0f); // Crisp architectural white overhang reveal
+
+		const float C = FMath::Cos(Angle);
+		const float S = FMath::Sin(Angle);
+		SkirtPoly.Add(FVector2D(C * BaseR, S * BaseR));
+		TrimPoly.Add(FVector2D(C * TrimR, S * TrimR));
+
+		if (bIsOuterPoint)
+		{
+			const float InlayR = InnerValleyRadiusCm * 0.56f;
+			InlayPoly.Add(FVector2D(C * InlayR, S * InlayR));
 		}
 	}
+
+	const float TrimBandThickness = FMath::Clamp(PlinthDeckZ * 0.34f, 16.0f, 28.0f);
+	const float TrimBottomZ = PlinthDeckZ - TrimBandThickness;
+
+	// 1. Gold foundation skirt sunk deep below lowest terrain height (zero floating gaps under any slope).
+	AppendExtrudedPolygon(Mesh, SkirtPoly, SkirtBottomZ, TrimBottomZ + 2.0f, StructureQuat, Color_CapitolGold,
+	                      MatSlot_CapitolGold, Color_CapitolGold, MatSlot_CapitolGold);
+
+	// 2. Crisp white upper trim band & flat walkable stash deck.
+	AppendExtrudedPolygon(Mesh, TrimPoly, TrimBottomZ, PlinthDeckZ, StructureQuat, Color_WhiteTrim, MatSlot_WhiteTrim,
+	                      Color_WhiteTrim, MatSlot_WhiteTrim);
+
+	// 3. Subtle dark-plum flush central chamber inlay (+2 cm above deck so loot stays within 2 cm flatness).
+	AppendExtrudedPolygon(Mesh, InlayPoly, PlinthDeckZ - 4.0f, PlinthDeckZ + 2.0f, StructureQuat, Color_PlumInterior,
+	                      MatSlot_PlumInterior, Color_PlumInterior, MatSlot_PlumInterior);
+}
+
+/**
+ * Builds a tall, sweeping, concave triangular metallic spire/petal rising from one star point:
+ *   - Faceted bright silver/white exterior faces with crisp central ridge crest
+ *   - Concave dark metallic / deep plum interior walls facing the hollow central chamber
+ *   - Crisp white beveled side edges framing the vertical entryways between spires
+ *   - Deeply rooted base extending -65 cm into the star plinth
+ */
+void AppendSweepingConcaveSpire(UE::Geometry::FDynamicMesh3& Mesh, float AngleRad, float OuterBaseR, float InnerBaseR,
+                                float TipR, float BaseZ, float TipZ, float BaseHalfWidthCm, float TruncationAlpha,
+                                float TangentialLeanCm, const FQuat& StructureQuat)
+{
+	constexpr int32 NumRings = 7;
+	const float MaxT = FMath::Clamp(TruncationAlpha, 0.35f, 1.0f);
+	const FVector RadialLocal(FMath::Cos(AngleRad), FMath::Sin(AngleRad), 0.0f);
+	const FVector TangentLocal(-FMath::Sin(AngleRad), FMath::Cos(AngleRad), 0.0f);
+
+	// 5 cross-section vertices per ring: [0]=OuterRidge, [1]=OuterRight, [2]=InnerRight, [3]=InnerLeft, [4]=OuterLeft
+	int32 RingV[NumRings][5];
+
+	for (int32 r = 0; r < NumRings; ++r)
+	{
+		const float Alpha = static_cast<float>(r) / static_cast<float>(NumRings - 1);
+		const float T = Alpha * MaxT;
+		const float OneMinusT = FMath::Clamp(1.0f - T, 0.0f, 1.0f);
+
+		// Concave sweeping exterior flare + vaulted interior curve.
+		const float ConcaveOuter = FMath::Pow(OneMinusT, 1.85f);
+		const float ConcaveInner = FMath::Pow(OneMinusT, 1.35f);
+		const float WidthScale = FMath::Pow(OneMinusT, 1.12f);
+
+		const float ROuterShoulder = FMath::Lerp(TipR + 12.0f, OuterBaseR, ConcaveOuter);
+		const float RidgeProtrusion = FMath::Lerp(14.0f, 75.0f, ConcaveOuter);
+		const float ROuterRidge = ROuterShoulder + RidgeProtrusion;
+		const float RInner = FMath::Lerp(TipR - 22.0f, InnerBaseR, ConcaveInner);
+
+		const float HalfWOuter = FMath::Max(10.0f, BaseHalfWidthCm * WidthScale);
+		const float HalfWInner = FMath::Max(8.0f, BaseHalfWidthCm * 0.78f * WidthScale);
+
+		// Ring 0 roots -65 cm down into the star plinth; upper rings sweep smoothly to TipZ.
+		const float Z = (r == 0) ? (BaseZ - 65.0f) : FMath::Lerp(BaseZ, TipZ, T);
+		const float LeanOffset = TangentialLeanCm * T * T;
+
+		const FVector LocalPts[5] = {
+		    RadialLocal * ROuterRidge + TangentLocal * LeanOffset + FVector(0.0f, 0.0f, Z),
+		    RadialLocal * ROuterShoulder + TangentLocal * (HalfWOuter + LeanOffset) + FVector(0.0f, 0.0f, Z),
+		    RadialLocal * RInner + TangentLocal * (HalfWInner + LeanOffset) + FVector(0.0f, 0.0f, Z),
+		    RadialLocal * RInner + TangentLocal * (-HalfWInner + LeanOffset) + FVector(0.0f, 0.0f, Z),
+		    RadialLocal * ROuterShoulder + TangentLocal * (-HalfWOuter + LeanOffset) + FVector(0.0f, 0.0f, Z),
+		};
+
+		for (int32 k = 0; k < 5; ++k)
+		{
+			const FVector W = StructureQuat.RotateVector(LocalPts[k]);
+			RingV[r][k] = Mesh.AppendVertex(FVector3d(W.X, W.Y, W.Z));
+		}
+	}
+
+	const FVector WorldRad = StructureQuat.RotateVector(RadialLocal).GetSafeNormal();
+	const FVector WorldTan = StructureQuat.RotateVector(TangentLocal).GetSafeNormal();
+
+	const FVector3d OutRightHint = FVector3d(WorldRad.X + 0.45 * WorldTan.X, WorldRad.Y + 0.45 * WorldTan.Y, 0.35);
+	const FVector3d OutLeftHint = FVector3d(WorldRad.X - 0.45 * WorldTan.X, WorldRad.Y - 0.45 * WorldTan.Y, 0.35);
+	const FVector3d SideRightHint = FVector3d(WorldTan.X, WorldTan.Y, 0.05);
+	const FVector3d SideLeftHint = FVector3d(-WorldTan.X, -WorldTan.Y, 0.05);
+	const FVector3d InnerChamberHint = FVector3d(-WorldRad.X, -WorldRad.Y, -0.15);
+
+	for (int32 r = 0; r < NumRings - 1; ++r)
+	{
+		// Faceted bright silver/white exterior left & right planes meeting at crisp central crest.
+		AppendQuadOutward(Mesh, RingV[r][0], RingV[r][1], RingV[r + 1][1], RingV[r + 1][0], OutRightHint,
+		                  Color_SilverExterior, MatSlot_SilverExterior, 1.5f, 1.5f);
+		AppendQuadOutward(Mesh, RingV[r][4], RingV[r][0], RingV[r + 1][0], RingV[r + 1][4], OutLeftHint,
+		                  Color_SilverExterior, MatSlot_SilverExterior, 1.5f, 1.5f);
+
+		// Crisp white beveled side edges flanking the vertical entryways.
+		AppendQuadOutward(Mesh, RingV[r][1], RingV[r][2], RingV[r + 1][2], RingV[r + 1][1], SideRightHint,
+		                  Color_WhiteTrim, MatSlot_WhiteTrim, 0.6f, 1.5f);
+		AppendQuadOutward(Mesh, RingV[r][3], RingV[r][4], RingV[r + 1][4], RingV[r + 1][3], SideLeftHint,
+		                  Color_WhiteTrim, MatSlot_WhiteTrim, 0.6f, 1.5f);
+
+		// Concave deep plum / dark metallic interior wall facing the hollow stash chamber.
+		AppendQuadOutward(Mesh, RingV[r][2], RingV[r][3], RingV[r + 1][3], RingV[r + 1][2], InnerChamberHint,
+		                  Color_PlumInterior, MatSlot_PlumInterior, 1.5f, 1.5f);
+	}
+
+	// Close top apex / fractured cap cleanly (+Z outward).
+	const int32 TopR = NumRings - 1;
+	AppendTriangleOutward(Mesh, RingV[TopR][0], RingV[TopR][1], RingV[TopR][2], FVector3d(0.0, 0.0, 1.0),
+	                      Color_SilverExterior, MatSlot_SilverExterior);
+	AppendTriangleOutward(Mesh, RingV[TopR][0], RingV[TopR][2], RingV[TopR][3], FVector3d(0.0, 0.0, 1.0),
+	                      Color_SilverExterior, MatSlot_SilverExterior);
+	AppendTriangleOutward(Mesh, RingV[TopR][0], RingV[TopR][3], RingV[TopR][4], FVector3d(0.0, 0.0, 1.0),
+	                      Color_SilverExterior, MatSlot_SilverExterior);
+
+	// Close buried bottom cap (-Z outward).
+	AppendTriangleOutward(Mesh, RingV[0][0], RingV[0][2], RingV[0][1], FVector3d(0.0, 0.0, -1.0), Color_CapitolGold,
+	                      MatSlot_CapitolGold);
+	AppendTriangleOutward(Mesh, RingV[0][0], RingV[0][3], RingV[0][2], FVector3d(0.0, 0.0, -1.0), Color_CapitolGold,
+	                      MatSlot_CapitolGold);
+	AppendTriangleOutward(Mesh, RingV[0][0], RingV[0][4], RingV[0][3], FVector3d(0.0, 0.0, -1.0), Color_CapitolGold,
+	                      MatSlot_CapitolGold);
 }
 
 void ConfigureCornucopiaDynamicMeshCollision(UDynamicMeshComponent* MeshComp)
@@ -487,6 +693,124 @@ float ACornucopiaGenerator::SampleTerrainHeightOrZero(float WorldX, float WorldY
 		}
 	}
 	return GetActorLocation().Z;
+}
+
+bool ACornucopiaGenerator::TraceTerrainGroundZ(float WorldX, float WorldY, float FallbackZ, float& OutGroundZ) const
+{
+	OutGroundZ = FallbackZ;
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaGroundSnap), /*bTraceComplex=*/true);
+	Params.AddIgnoredActor(this);
+	FHitResult Hit;
+	if (World->LineTraceSingleByChannel(Hit, FVector(WorldX, WorldY, FallbackZ + 3500.0f),
+	                                    FVector(WorldX, WorldY, FallbackZ - 3500.0f), ECC_WorldStatic, Params) &&
+	    !Hit.bStartPenetrating)
+	{
+		OutGroundZ = Hit.ImpactPoint.Z;
+		return true;
+	}
+	return false;
+}
+
+float ACornucopiaGenerator::SampleMinGroundZOverFootprint(const FVector2D& CenterWorldXY, float HalfExtentX,
+                                                          float HalfExtentY, float YawDeg, float FallbackZ) const
+{
+	float MinZ = FallbackZ;
+	float CenterZ = FallbackZ;
+	if (TraceTerrainGroundZ(CenterWorldXY.X, CenterWorldXY.Y, FallbackZ, CenterZ))
+	{
+		MinZ = FMath::Min(MinZ, CenterZ);
+	}
+	else
+	{
+		MinZ = FMath::Min(MinZ, SampleTerrainHeightOrZero(CenterWorldXY.X, CenterWorldXY.Y));
+	}
+
+	const float Rad = FMath::DegreesToRadians(YawDeg);
+	const float CosY = FMath::Cos(Rad);
+	const float SinY = FMath::Sin(Rad);
+
+	const FVector2D Offsets[4] = {
+	    FVector2D(-HalfExtentX, -HalfExtentY),
+	    FVector2D(+HalfExtentX, -HalfExtentY),
+	    FVector2D(+HalfExtentX, +HalfExtentY),
+	    FVector2D(-HalfExtentX, +HalfExtentY),
+	};
+
+	for (const FVector2D& Off : Offsets)
+	{
+		const float WX = CenterWorldXY.X + Off.X * CosY - Off.Y * SinY;
+		const float WY = CenterWorldXY.Y + Off.X * SinY + Off.Y * CosY;
+		const float AnalyticZ = SampleTerrainHeightOrZero(WX, WY);
+		float TracedZ = AnalyticZ;
+		TraceTerrainGroundZ(WX, WY, AnalyticZ, TracedZ);
+		MinZ = FMath::Min(MinZ, FMath::Min(TracedZ, AnalyticZ));
+	}
+
+	return MinZ;
+}
+
+void ACornucopiaGenerator::ApplyProceduralMaterialsToMesh(UDynamicMeshComponent* MeshComp,
+                                                          UMaterialInterface* OverrideMaterial)
+{
+	if (!MeshComp)
+	{
+		return;
+	}
+
+	if (OverrideMaterial)
+	{
+		for (int32 Slot = 0; Slot < NumProceduralMaterialSlots; ++Slot)
+		{
+			MeshComp->SetMaterial(Slot, OverrideMaterial);
+		}
+		return;
+	}
+
+	if (ProceduralMaterials.Num() < NumProceduralMaterialSlots)
+	{
+		ProceduralMaterials.Reset();
+		UMaterialInterface* BaseMat =
+		    LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+
+		struct FPaletteSpec
+		{
+			FLinearColor Color;
+			float Roughness;
+		};
+
+		const FPaletteSpec Palette[NumProceduralMaterialSlots] = {
+		    {FLinearColor(0.86f, 0.88f, 0.91f, 1.0f), 0.24f}, // 0: Faceted Silver/White Metallic Exterior
+		    {FLinearColor(0.12f, 0.06f, 0.16f, 1.0f), 0.34f}, // 1: Deep Plum / Dark Gunmetal Interior
+		    {FLinearColor(0.76f, 0.56f, 0.16f, 1.0f), 0.28f}, // 2: Brushed Capitol Gold Skirt & Trim
+		    {FLinearColor(0.92f, 0.91f, 0.88f, 1.0f), 0.42f}, // 3: Crisp Architectural White Deck & Steps
+		    {FLinearColor(0.14f, 0.15f, 0.17f, 1.0f), 0.64f}, // 4: Dark Stone / Slate Bases & Cover
+		};
+
+		for (int32 Slot = 0; Slot < NumProceduralMaterialSlots; ++Slot)
+		{
+			UMaterialInstanceDynamic* MID = BaseMat ? UMaterialInstanceDynamic::Create(BaseMat, this) : nullptr;
+			if (MID)
+			{
+				MID->SetVectorParameterValue(FName(TEXT("Color")), Palette[Slot].Color);
+				MID->SetScalarParameterValue(FName(TEXT("Roughness")), Palette[Slot].Roughness);
+			}
+			ProceduralMaterials.Add(MID);
+		}
+	}
+
+	for (int32 Slot = 0; Slot < ProceduralMaterials.Num(); ++Slot)
+	{
+		if (ProceduralMaterials[Slot])
+		{
+			MeshComp->SetMaterial(Slot, ProceduralMaterials[Slot]);
+		}
+	}
 }
 
 void ACornucopiaGenerator::UnbindFromArenaReady()
@@ -652,22 +976,12 @@ bool ACornucopiaGenerator::GenerateStructure(const FCornucopiaArchetypeRow& Arch
 
 	// Anchor generator flush on the clearing terrain surface (preferring cooked ECC_WorldStatic hit).
 	const FVector CurrentLoc = GetActorLocation();
-	float CenterGroundZ = SampleTerrainHeightOrZero(CurrentLoc.X, CurrentLoc.Y);
-	{
-		FCollisionQueryParams GroundTraceParams(SCENE_QUERY_STAT(CornucopiaCenterSnap), /*bTraceComplex=*/true);
-		GroundTraceParams.AddIgnoredActor(this);
-		FHitResult GroundHit;
-		if (World->LineTraceSingleByChannel(GroundHit, FVector(CurrentLoc.X, CurrentLoc.Y, CenterGroundZ + 2000.0f),
-		                                    FVector(CurrentLoc.X, CurrentLoc.Y, CenterGroundZ - 2000.0f),
-		                                    ECC_WorldStatic, GroundTraceParams) &&
-		    !GroundHit.bStartPenetrating)
-		{
-			CenterGroundZ = GroundHit.ImpactPoint.Z;
-		}
-	}
+	const float AnalyticCenterZ = SampleTerrainHeightOrZero(CurrentLoc.X, CurrentLoc.Y);
+	float CenterGroundZ = AnalyticCenterZ;
+	TraceTerrainGroundZ(CurrentLoc.X, CurrentLoc.Y, AnalyticCenterZ, CenterGroundZ);
 	SetActorLocationAndRotation(FVector(CurrentLoc.X, CurrentLoc.Y, CenterGroundZ), FRotator::ZeroRotator);
 
-	// Stage 2A: Build procedural archetype shelter + cover modules & pedestals with immediate collision.
+	// Stage 2A: Build procedural Star-Spire shelter + grounded cover modules & pedestals with immediate collision.
 	ActiveStructureYawDeg = FMath::RoundToFloat(CornucopiaRng->FRandRange(0.0f, 360.0f) * 10.0f) * 0.1f;
 	TArray<FVector2D> PedestalAnchorsWorldXY;
 	BuildProceduralArchetypeGeometry(ArchetypeRow, Mode, ActiveStructureYawDeg, *CornucopiaRng, PedestalAnchorsWorldXY);
@@ -901,14 +1215,12 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 	OutPedestalAnchorsWorldXY.Reset();
 
 	UE::Geometry::FDynamicMesh3 StructureMesh;
-	StructureMesh.EnableAttributes();
-	StructureMesh.Attributes()->EnablePrimaryColors();
+	InitializeMeshWithMaterialAttributes(StructureMesh);
 
 	UE::Geometry::FDynamicMesh3 CoverMesh;
-	CoverMesh.EnableAttributes();
-	CoverMesh.Attributes()->EnablePrimaryColors();
+	InitializeMeshWithMaterialAttributes(CoverMesh);
 
-	const float FootprintRadiusCm = FMath::Clamp(ArchetypeRow.StructureFootprintM * 50.0f, 900.0f, 1800.0f);
+	const float FootprintRadiusCm = FMath::Clamp(ArchetypeRow.StructureFootprintM * 50.0f, 950.0f, 1650.0f);
 	const float StructureYawRad = FMath::DegreesToRadians(StructureYawDeg);
 	const FQuat StructureQuat(FVector::UpVector, StructureYawRad);
 	const FVector ActorOrigin = GetActorLocation();
@@ -919,319 +1231,384 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 		return FVector2D(WorldPos.X, WorldPos.Y);
 	};
 
-	auto AddLocalStructureBox =
-	    [&](const FVector& LocalCenter, const FVector& HalfExtent, const FRotator& LocalRot, const FVector4f& Color)
+	auto AddLocalStructureBox = [&](const FVector& LocalCenter, const FVector& HalfExtent, const FRotator& LocalRot,
+	                                const FVector4f& Color, int32 MatID)
 	{
 		const FVector RotatedCenter = StructureQuat.RotateVector(LocalCenter);
 		const FRotator WorldRelRot = (StructureQuat * LocalRot.Quaternion()).Rotator();
-		AppendOrientedBox(StructureMesh, RotatedCenter, HalfExtent, WorldRelRot, Color);
+		AppendOrientedBox(StructureMesh, RotatedCenter, HalfExtent, WorldRelRot, Color, MatID);
 	};
 
-	auto AddLocalStructureFrustum = [&](const FVector& LocalBase, float BottomR, float TopR, float Height, int32 Sides,
-	                                    float LocalYawDeg, const FVector4f& Color)
+	// Sample lowest clearing terrain Z across the entire central Star Plinth footprint so the buried
+	// foundation skirt extends >= -220 cm beneath the lowest terrain point (eliminating all hover gaps).
+	float MinPlinthFootprintWorldZ = ActorOrigin.Z;
+	for (int32 Ring = 1; Ring <= 3; ++Ring)
 	{
-		const FVector RotatedBase = StructureQuat.RotateVector(LocalBase);
-		AppendFrustum(StructureMesh, RotatedBase, BottomR, TopR, Height, Sides, StructureYawDeg + LocalYawDeg, Color);
+		const float SampleR = FootprintRadiusCm * (0.45f * static_cast<float>(Ring));
+		constexpr int32 AngularSamples = 16;
+		for (int32 a = 0; a < AngularSamples; ++a)
+		{
+			const float Ang = (static_cast<float>(a) / static_cast<float>(AngularSamples)) * UE_TWO_PI;
+			const float WX = ActorOrigin.X + FMath::Cos(Ang) * SampleR;
+			const float WY = ActorOrigin.Y + FMath::Sin(Ang) * SampleR;
+			const float AnalyticZ = SampleTerrainHeightOrZero(WX, WY);
+			float TracedZ = AnalyticZ;
+			TraceTerrainGroundZ(WX, WY, AnalyticZ, TracedZ);
+			MinPlinthFootprintWorldZ = FMath::Min(MinPlinthFootprintWorldZ, FMath::Min(TracedZ, AnalyticZ));
+		}
+	}
+	const float PlinthSkirtBottomLocalZ = (MinPlinthFootprintWorldZ - ActorOrigin.Z) - 240.0f;
+
+	// Helper to place a recessed stepped entry staircase in a star valley, individually ground-traced and skirted.
+	auto AddGroundedValleyStaircase = [&](float ValleyAngleRad, float StartRadiusCm, float PlinthDeckZ, float WidthCm)
+	{
+		constexpr int32 NumSteps = 4;
+		constexpr float StepRunCm = 52.0f;
+		const float StepRiseCm = PlinthDeckZ / static_cast<float>(NumSteps);
+		const float ValleyDeg = FMath::RadiansToDegrees(ValleyAngleRad);
+		const FVector RadDir(FMath::Cos(ValleyAngleRad), FMath::Sin(ValleyAngleRad), 0.0f);
+		const FVector TanDir(-FMath::Sin(ValleyAngleRad), FMath::Cos(ValleyAngleRad), 0.0f);
+
+		const FVector2D StairCenterW = LocalToWorldXY(RadDir * (StartRadiusCm + StepRunCm * 2.0f));
+		const float StairMinWorldZ = SampleMinGroundZOverFootprint(StairCenterW, StepRunCm * 2.4f, WidthCm * 0.55f,
+		                                                           StructureYawDeg + ValleyDeg, ActorOrigin.Z);
+		const float StairSkirtBottomZ = (StairMinWorldZ - ActorOrigin.Z) - 120.0f;
+
+		for (int32 s = 0; s < NumSteps; ++s)
+		{
+			const float StepTopZ = PlinthDeckZ - StepRiseCm * static_cast<float>(s + 1);
+			const float StepR = StartRadiusCm + StepRunCm * (static_cast<float>(s) + 0.5f);
+			const float FullHeight = FMath::Max(24.0f, StepTopZ - StairSkirtBottomZ);
+			const float CenterZ = StairSkirtBottomZ + FullHeight * 0.5f;
+
+			AddLocalStructureBox(RadDir * StepR + FVector(0.0f, 0.0f, CenterZ),
+			                     FVector(StepRunCm * 0.56f, WidthCm * 0.5f, FullHeight * 0.5f),
+			                     FRotator(0.0f, ValleyDeg, 0.0f), Color_WhiteTrim, MatSlot_WhiteTrim);
+		}
+
+		// Low brushed-gold cheek walls framing the recessed entry staircase (sunk to StairSkirtBottomZ).
+		const float CheekLen = StepRunCm * static_cast<float>(NumSteps) * 0.52f;
+		const float CheekTopZ = PlinthDeckZ + 8.0f;
+		const float CheekH = FMath::Max(40.0f, CheekTopZ - StairSkirtBottomZ);
+		for (int32 Side = -1; Side <= 1; Side += 2)
+		{
+			const FVector CheekCenter = RadDir * (StartRadiusCm + CheekLen) +
+			                            TanDir * (static_cast<float>(Side) * (WidthCm * 0.5f + 22.0f)) +
+			                            FVector(0.0f, 0.0f, StairSkirtBottomZ + CheekH * 0.5f);
+			AddLocalStructureBox(CheekCenter, FVector(CheekLen + 14.0f, 22.0f, CheekH * 0.5f),
+			                     FRotator(0.0f, ValleyDeg, 0.0f), Color_CapitolGold, MatSlot_CapitolGold);
+		}
 	};
 
-	TArray<FCoverBoxPlacement> CoverPlacements;
-
-	// Build 1 of 5 distinct parameterized shelter structures in UDynamicMeshComponent.
+	// Build 1 of 5 distinct Star-Spire Pavilion archetypes in UDynamicMeshComponent.
 	switch (ArchetypeRow.Archetype)
 	{
 	case ECornucopiaArchetype::ClassicHorn:
 	{
-		const FVector4f MetallicGold(0.76f, 0.62f, 0.30f, 1.0f);
-		const FVector4f DarkBronze(0.42f, 0.35f, 0.22f, 1.0f);
+		// Iconic 5-spire sweeping Capitol Star Pavilion: asymmetric rising primary spire crest on -X,
+		// open grand entry plaza on +X, raised 5-pointed gold-skirted star plinth with white top trim.
+		constexpr int32 NumPoints = 5;
+		const float PlinthDeckZ = 74.0f;
+		const float OuterR = FootprintRadiusCm * 0.98f;
+		const float ValleyR = FootprintRadiusCm * 0.64f;
+		const float BaseOffset = PI; // Point 0 faces -X (tall horn crest), opening faces +X
 
-		// Tapered vaulted horn pavilion: 7 stepped ribs narrowing from open mouth (+X) to closed tail (-X).
-		constexpr int32 NumRibs = 7;
-		const float HornLengthCm = FootprintRadiusCm * 1.45f;
-		const float MouthX = FootprintRadiusCm * 0.42f;
-		const float TailX = MouthX - HornLengthCm;
+		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, BaseOffset,
+		                 StructureQuat);
 
-		// Low walkable interior supply deck inside the horn mouth (Z = +18 cm, grounded -25 cm into clearing).
-		AddLocalStructureBox(FVector(MouthX - HornLengthCm * 0.34f, 0.0f, -4.0f),
-		                     FVector(HornLengthCm * 0.36f, FootprintRadiusCm * 0.42f, 22.0f), FRotator::ZeroRotator,
-		                     DarkBronze);
-
-		for (int32 i = 0; i < NumRibs; ++i)
+		for (int32 i = 0; i < NumPoints; ++i)
 		{
-			const float T = static_cast<float>(i) / static_cast<float>(NumRibs - 1);
-			const float X = FMath::Lerp(MouthX, TailX, T);
-			const float SpanHalfY = FMath::Lerp(FootprintRadiusCm * 0.48f, 140.0f, T);
-			const float ArchHeight = FMath::Lerp(820.0f, 210.0f, T);
-			const float RibDepth = (HornLengthCm / static_cast<float>(NumRibs)) * 0.56f;
-			const float WallThick = FMath::Lerp(68.0f, 44.0f, T);
+			const float SpireAngle = BaseOffset + (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
+			// Rear spire (i==0) rises tallest like a sculpted Capitol horn crest; front flanking spires sweep sleekly.
+			const float CrestFactor = (i == 0) ? 1.24f : ((i == 1 || i == 4) ? 1.06f : 0.92f);
+			const float TipZ = PlinthDeckZ + 1060.0f * CrestFactor;
+			const float TipR = (i == 0) ? 190.0f : 270.0f;
+			const float LeanCm = (i == 2) ? 95.0f : ((i == 3) ? -95.0f : 0.0f);
 
-			// Left & right inward-canted metallic flank walls.
-			AddLocalStructureBox(FVector(X, -SpanHalfY, ArchHeight * 0.42f),
-			                     FVector(RibDepth, WallThick, ArchHeight * 0.48f), FRotator(0.0f, 0.0f, -14.0f),
-			                     MetallicGold);
-			AddLocalStructureBox(FVector(X, +SpanHalfY, ArchHeight * 0.42f),
-			                     FVector(RibDepth, WallThick, ArchHeight * 0.48f), FRotator(0.0f, 0.0f, +14.0f),
-			                     MetallicGold);
+			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.92f, ValleyR * 0.72f, TipR, PlinthDeckZ,
+			                           TipZ, 235.0f, 1.0f, LeanCm, StructureQuat);
 
-			// Angled vaulted roof canopy segments joining at the horn ridge.
-			const float RoofY = SpanHalfY * 0.50f;
-			AddLocalStructureBox(FVector(X, -RoofY, ArchHeight * 0.88f),
-			                     FVector(RibDepth * 1.04f, SpanHalfY * 0.58f, 34.0f), FRotator(0.0f, 0.0f, +26.0f),
-			                     MetallicGold);
-			AddLocalStructureBox(FVector(X, +RoofY, ArchHeight * 0.88f),
-			                     FVector(RibDepth * 1.04f, SpanHalfY * 0.58f, 34.0f), FRotator(0.0f, 0.0f, -26.0f),
-			                     MetallicGold);
+			// Recessed entry stairs in all 5 star valleys between the spires (widest grand staircase at +X).
+			const float ValleyAngle = SpireAngle + (UE_TWO_PI / static_cast<float>(NumPoints * 2));
+			const float StairWidth = (i == 2) ? 410.0f : 280.0f;
+			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 10.0f, PlinthDeckZ, StairWidth);
 		}
-
-		// Closed tapered metallic tail cap at rear (-X).
-		AddLocalStructureBox(FVector(TailX - 90.0f, 0.0f, 110.0f), FVector(120.0f, 150.0f, 130.0f),
-		                     FRotator(-12.0f, 0.0f, 0.0f), DarkBronze);
 		break;
 	}
 
 	case ECornucopiaArchetype::RuinedAmphitheater:
 	{
-		const FVector4f Limestone(0.68f, 0.65f, 0.58f, 1.0f);
-		const FVector4f WeatheredStone(0.48f, 0.46f, 0.42f, 1.0f);
+		// 6-spire breached Star Pavilion: 3 intact towering metallic spires + 3 sheared/ruined spires of
+		// varying heights, encircled by a grounded semicircular white-and-gold stepped amphitheater terrace.
+		constexpr int32 NumPoints = 6;
+		const float PlinthDeckZ = 72.0f;
+		const float OuterR = FootprintRadiusCm * 0.86f;
+		const float ValleyR = FootprintRadiusCm * 0.58f;
 
-		// Central stepped altar dais (Z = +36 cm).
-		AddLocalStructureFrustum(FVector(0.0f, 0.0f, -24.0f), 360.0f, 330.0f, 60.0f, 12, 0.0f, Limestone);
+		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, 0.0f,
+		                 StructureQuat);
 
-		// 3 concentric semicircular stone tiers spanning 230 deg with 2 symmetrical entry breaches.
-		constexpr int32 ArcSegments = 10;
-		const float StartDeg = -115.0f;
-		const float EndDeg = 115.0f;
-		for (int32 Tier = 0; Tier < 3; ++Tier)
+		for (int32 i = 0; i < NumPoints; ++i)
 		{
-			const float TierRadius = FootprintRadiusCm * (0.64f + 0.14f * static_cast<float>(Tier));
-			const float TierHeight = 80.0f * static_cast<float>(Tier + 1);
-			const float SegArcLen =
-			    (FMath::DegreesToRadians(EndDeg - StartDeg) * TierRadius) / static_cast<float>(ArcSegments);
+			const float SpireAngle = (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
+			const bool bIsRuined = (i % 2 == 1);
+			const float Truncation = bIsRuined ? CornucopiaRng.FRandRange(0.46f, 0.68f) : 1.0f;
+			const float TipZ = PlinthDeckZ + 1140.0f;
 
-			for (int32 s = 0; s < ArcSegments; ++s)
-			{
-				// Leave 2 open radial breaches for fast bloodbath egress.
-				if (s == 3 || s == 6)
-				{
-					continue;
-				}
-				const float Deg = FMath::Lerp(StartDeg, EndDeg, (static_cast<float>(s) + 0.5f) / ArcSegments);
-				const float Rad = FMath::DegreesToRadians(Deg);
-				const FVector Pos(FMath::Cos(Rad) * TierRadius, FMath::Sin(Rad) * TierRadius,
-				                  TierHeight * 0.5f - 20.0f);
-				AddLocalStructureBox(Pos, FVector(95.0f, SegArcLen * 0.48f, TierHeight * 0.5f + 20.0f),
-				                     FRotator(0.0f, Deg, 0.0f), (Tier % 2 == 0) ? Limestone : WeatheredStone);
-			}
+			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.90f, ValleyR * 0.70f, 285.0f, PlinthDeckZ,
+			                           TipZ, 225.0f, Truncation, 0.0f, StructureQuat);
+
+			const float ValleyAngle = SpireAngle + (UE_TWO_PI / static_cast<float>(NumPoints * 2));
+			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 10.0f, PlinthDeckZ, 270.0f);
 		}
 
-		// Broken colonnade pillars along the outer rim parameterized by SightlineOcclusionScore.
-		const int32 PillarCount =
-		    FMath::Clamp(FMath::RoundToInt(8.0f + ArchetypeRow.SightlineOcclusionScore * 6.0f), 8, 14);
-		for (int32 p = 0; p < PillarCount; ++p)
+		// Grounded outer semicircular amphitheater terrace walls (220 deg arc, 2 breaches), each block individually
+		// ground-traced with a -120 cm buried foundation skirt so zero gaps appear over sloped aprons.
+		constexpr int32 ArcSegs = 8;
+		const float TerraceR = FootprintRadiusCm * 1.12f;
+		for (int32 s = 0; s < ArcSegs; ++s)
 		{
-			const float Deg = FMath::Lerp(-110.0f, 110.0f, static_cast<float>(p) / static_cast<float>(PillarCount - 1));
+			if (s == 2 || s == 5)
+			{
+				continue; // Open radial bloodbath egress breaches
+			}
+			const float Deg = FMath::Lerp(-105.0f, 105.0f, (static_cast<float>(s) + 0.5f) / ArcSegs);
 			const float Rad = FMath::DegreesToRadians(Deg);
-			const float PillarR = FootprintRadiusCm * 0.96f;
-			const float PillarH = CornucopiaRng.FRandRange(240.0f, 560.0f);
-			AddLocalStructureFrustum(FVector(FMath::Cos(Rad) * PillarR, FMath::Sin(Rad) * PillarR, -20.0f), 78.0f,
-			                         66.0f, PillarH, 8, Deg, Limestone);
+			const FVector2D SegWorldXY =
+			    LocalToWorldXY(FVector(FMath::Cos(Rad) * TerraceR, FMath::Sin(Rad) * TerraceR, 0.0f));
+			const float SegMinZ =
+			    SampleMinGroundZOverFootprint(SegWorldXY, 95.0f, 230.0f, StructureYawDeg + Deg, ActorOrigin.Z);
+			const float SegSkirtBotZ = (SegMinZ - ActorOrigin.Z) - 120.0f;
+			const float SegTopZ = 165.0f + ((s % 2 == 0) ? 55.0f : 0.0f);
+			const float FullH = FMath::Max(60.0f, SegTopZ - SegSkirtBotZ);
+
+			// Gold skirt + white top cap terrace wall.
+			AddLocalStructureBox(
+			    FVector(FMath::Cos(Rad) * TerraceR, FMath::Sin(Rad) * TerraceR, SegSkirtBotZ + FullH * 0.5f),
+			    FVector(82.0f, 215.0f, FullH * 0.5f), FRotator(0.0f, Deg, 0.0f), Color_CapitolGold,
+			    MatSlot_CapitolGold);
+			AddLocalStructureBox(FVector(FMath::Cos(Rad) * TerraceR, FMath::Sin(Rad) * TerraceR, SegTopZ + 14.0f),
+			                     FVector(92.0f, 224.0f, 16.0f), FRotator(0.0f, Deg, 0.0f), Color_WhiteTrim,
+			                     MatSlot_WhiteTrim);
 		}
 		break;
 	}
 
 	case ECornucopiaArchetype::SunkenVault:
 	{
-		const FVector4f RawConcrete(0.46f, 0.47f, 0.48f, 1.0f);
-		const FVector4f DarkSteel(0.28f, 0.30f, 0.32f, 1.0f);
+		// Low-profile fortified 6-spire Star Vault: low recessed stash deck (+32 cm) framed by wide heavily-canted
+		// armored metallic spires arching inward over an open central skylight oculus + 4 cardinal stair entries.
+		constexpr int32 NumPoints = 6;
+		const float PlinthDeckZ = 32.0f;
+		const float OuterR = FootprintRadiusCm * 0.96f;
+		const float ValleyR = FootprintRadiusCm * 0.68f;
 
-		// Low reinforced central supply slab (Z = +20 cm).
-		AddLocalStructureFrustum(FVector(0.0f, 0.0f, -20.0f), FootprintRadiusCm * 0.56f, FootprintRadiusCm * 0.54f,
-		                         40.0f, 8, 22.5f, RawConcrete);
+		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, PI / 6.0f,
+		                 StructureQuat);
 
-		// Octagonal bunker walls with 4 open cardinal entryways (every even face open, odd faces fortified walls).
-		constexpr int32 OctSides = 8;
-		const float WallRadius = FootprintRadiusCm * 0.86f;
-		const float FaceHalfWidth = WallRadius * FMath::Tan(PI / static_cast<float>(OctSides)) * 0.86f;
-		for (int32 i = 0; i < OctSides; ++i)
+		for (int32 i = 0; i < NumPoints; ++i)
 		{
-			const float Deg = static_cast<float>(i) * 45.0f;
-			const float Rad = FMath::DegreesToRadians(Deg);
-			const FVector WallPos(FMath::Cos(Rad) * WallRadius, FMath::Sin(Rad) * WallRadius, 150.0f);
+			const float SpireAngle = (PI / 6.0f) + (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
+			// Shorter, wider armored vault spires curving aggressively inward toward central oculus.
+			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.95f, ValleyR * 0.72f, 220.0f, PlinthDeckZ,
+			                           PlinthDeckZ + 760.0f, 285.0f, 0.92f, 0.0f, StructureQuat);
 
-			if (i % 2 == 1)
-			{
-				// Fortified diagonal concrete wall + heavy outer buttress.
-				AddLocalStructureBox(WallPos, FVector(75.0f, FaceHalfWidth, 180.0f), FRotator(0.0f, Deg, 0.0f),
-				                     RawConcrete);
-				AddLocalStructureBox(
-				    FVector(FMath::Cos(Rad) * (WallRadius + 95.0f), FMath::Sin(Rad) * (WallRadius + 95.0f), 115.0f),
-				    FVector(65.0f, 95.0f, 140.0f), FRotator(0.0f, Deg, 0.0f), DarkSteel);
+			const float ValleyAngle = SpireAngle + (UE_TWO_PI / static_cast<float>(NumPoints * 2));
+			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 8.0f, PlinthDeckZ, 260.0f);
+		}
 
-				// Overhead cantilevered blast-rib spanning partially over the vault interior (Z = 340 cm).
-				AddLocalStructureBox(
-				    FVector(FMath::Cos(Rad) * (WallRadius * 0.62f), FMath::Sin(Rad) * (WallRadius * 0.62f), 340.0f),
-				    FVector(WallRadius * 0.36f, 85.0f, 36.0f), FRotator(0.0f, Deg, 0.0f), DarkSteel);
-			}
-			else
-			{
-				// Low sloped entryway threshold curb on cardinal entrances (walkable, Z = +10 cm).
-				AddLocalStructureBox(FVector(FMath::Cos(Rad) * WallRadius, FMath::Sin(Rad) * WallRadius, -8.0f),
-				                     FVector(110.0f, FaceHalfWidth * 0.72f, 18.0f), FRotator(0.0f, Deg, 0.0f),
-				                     DarkSteel);
-			}
+		// Grounded corner blast-rib buttresses anchoring the outer star points.
+		for (int32 i = 0; i < NumPoints; ++i)
+		{
+			const float Ang = (PI / 6.0f) + (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
+			const float Deg = FMath::RadiansToDegrees(Ang);
+			const float ButtR = OuterR + 135.0f;
+			const FVector2D ButtW = LocalToWorldXY(FVector(FMath::Cos(Ang) * ButtR, FMath::Sin(Ang) * ButtR, 0.0f));
+			const float ButtMinZ =
+			    SampleMinGroundZOverFootprint(ButtW, 80.0f, 95.0f, StructureYawDeg + Deg, ActorOrigin.Z);
+			const float ButtBotZ = (ButtMinZ - ActorOrigin.Z) - 120.0f;
+			const float ButtTopZ = 140.0f;
+			const float FullH = FMath::Max(50.0f, ButtTopZ - ButtBotZ);
+
+			AddLocalStructureBox(FVector(FMath::Cos(Ang) * ButtR, FMath::Sin(Ang) * ButtR, ButtBotZ + FullH * 0.5f),
+			                     FVector(78.0f, 88.0f, FullH * 0.5f), FRotator(0.0f, Deg, 0.0f), Color_DarkStone,
+			                     MatSlot_DarkStone);
 		}
 		break;
 	}
 
 	case ECornucopiaArchetype::MonolithicRing:
 	{
-		const FVector4f DarkBasalt(0.24f, 0.25f, 0.27f, 1.0f);
-		const FVector4f CarvedSlate(0.36f, 0.38f, 0.40f, 1.0f);
+		// Expansive 6-point grand obelisk Star Ring: wide elevated star plinth with 6 towering upright-to-canted
+		// silver-and-plum monolith spires + alternating high silver-white lintel headers spanning between pairs.
+		constexpr int32 NumPoints = 6;
+		const float PlinthDeckZ = 82.0f;
+		const float OuterR = FootprintRadiusCm * 0.98f;
+		const float ValleyR = FootprintRadiusCm * 0.72f;
 
-		// Tiered circular stone altar at center (Z = +44 cm).
-		AddLocalStructureFrustum(FVector(0.0f, 0.0f, -20.0f), 430.0f, 400.0f, 42.0f, 12, 0.0f, CarvedSlate);
-		AddLocalStructureFrustum(FVector(0.0f, 0.0f, 18.0f), 270.0f, 250.0f, 26.0f, 12, 15.0f, DarkBasalt);
+		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, 0.0f,
+		                 StructureQuat);
 
-		// Ring of 10 towering tapered monolithic obelisks + alternating overhead stone lintels.
-		constexpr int32 ObeliskCount = 10;
-		const float RingRadius = FootprintRadiusCm * 0.84f;
-		TArray<FVector> ObeliskTops;
-		ObeliskTops.Reserve(ObeliskCount);
+		TArray<FVector> LintelAnchors;
+		LintelAnchors.Reserve(NumPoints);
 
-		for (int32 i = 0; i < ObeliskCount; ++i)
+		for (int32 i = 0; i < NumPoints; ++i)
 		{
-			const float Deg = (static_cast<float>(i) / static_cast<float>(ObeliskCount)) * 360.0f;
-			const float Rad = FMath::DegreesToRadians(Deg);
-			const float Height = 580.0f + CornucopiaRng.FRandRange(0.0f, 260.0f);
-			const FVector BasePos(FMath::Cos(Rad) * RingRadius, FMath::Sin(Rad) * RingRadius, -25.0f);
-			AddLocalStructureFrustum(BasePos, 115.0f, 68.0f, Height, 6, Deg, DarkBasalt);
-			ObeliskTops.Add(FVector(BasePos.X, BasePos.Y, FMath::Min(Height - 40.0f, 560.0f)));
+			const float SpireAngle = (static_cast<float>(i) / static_cast<float>(NumPoints)) * UE_TWO_PI;
+			const float TipZ = PlinthDeckZ + CornucopiaRng.FRandRange(1180.0f, 1380.0f);
+			const float TipR = OuterR * 0.42f; // Tall grand ring silhouette with wider open central sky
+
+			AppendSweepingConcaveSpire(StructureMesh, SpireAngle, OuterR * 0.94f, ValleyR * 0.80f, TipR, PlinthDeckZ,
+			                           TipZ, 210.0f, 1.0f, 0.0f, StructureQuat);
+
+			LintelAnchors.Add(FVector(FMath::Cos(SpireAngle) * (OuterR * 0.64f),
+			                          FMath::Sin(SpireAngle) * (OuterR * 0.64f), PlinthDeckZ + 660.0f));
+
+			const float ValleyAngle = SpireAngle + (UE_TWO_PI / static_cast<float>(NumPoints * 2));
+			AddGroundedValleyStaircase(ValleyAngle, ValleyR - 10.0f, PlinthDeckZ, 340.0f);
 		}
 
-		// Pairwise lintel slabs connecting alternating monolith pairs overhead.
-		for (int32 i = 0; i < ObeliskCount; i += 2)
+		// Architectural white/gold header beams linking alternating spire pairs high overhead.
+		for (int32 i = 0; i < NumPoints; i += 2)
 		{
-			const FVector& A = ObeliskTops[i];
-			const FVector& B = ObeliskTops[(i + 1) % ObeliskCount];
+			const FVector& A = LintelAnchors[i];
+			const FVector& B = LintelAnchors[(i + 1) % NumPoints];
 			const FVector Mid = 0.5f * (A + B);
 			const FVector Delta = B - A;
 			const float Span = FVector2D(Delta.X, Delta.Y).Size();
-			const float LintelYaw = FMath::RadiansToDegrees(FMath::Atan2(Delta.Y, Delta.X));
-			AddLocalStructureBox(FVector(Mid.X, Mid.Y, FMath::Min(A.Z, B.Z)), FVector(Span * 0.56f, 82.0f, 44.0f),
-			                     FRotator(0.0f, LintelYaw, 0.0f), CarvedSlate);
+			const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Delta.Y, Delta.X));
+			AddLocalStructureBox(Mid, FVector(Span * 0.52f, 52.0f, 38.0f), FRotator(0.0f, Yaw, 0.0f),
+			                     Color_SilverExterior, MatSlot_SilverExterior);
+			AddLocalStructureBox(Mid + FVector(0.0f, 0.0f, -44.0f), FVector(Span * 0.48f, 44.0f, 12.0f),
+			                     FRotator(0.0f, Yaw, 0.0f), Color_CapitolGold, MatSlot_CapitolGold);
 		}
 		break;
 	}
 
 	case ECornucopiaArchetype::SplitBridgeClearing:
 	{
-		const FVector4f BridgeStone(0.52f, 0.50f, 0.45f, 1.0f);
-		const FVector4f HeavyTimber(0.38f, 0.28f, 0.19f, 1.0f);
+		// Split Star Pavilion: elongated 6-point star plinth with twin opposing 3-spire wings (+/- Y) and an open
+		// central bridged grand walkway along X with white-and-gold stepped approach ramps.
+		constexpr int32 NumPoints = 6;
+		const float PlinthDeckZ = 66.0f;
+		const float OuterR = FootprintRadiusCm * 0.94f;
+		const float ValleyR = FootprintRadiusCm * 0.62f;
 
-		const float BastionOffsetY = FootprintRadiusCm * 0.68f;
-		const float BridgeHalfWidthX = 250.0f;
-		const float DeckZ = 340.0f;
+		AppendStarPlinth(StructureMesh, NumPoints, OuterR, ValleyR, PlinthDeckZ, PlinthSkirtBottomLocalZ, PI / 6.0f,
+		                 StructureQuat);
 
-		// Twin fortified flank bastions (+Y and -Y) with wide open underpass along X through the center.
-		for (int32 Side = -1; Side <= 1; Side += 2)
+		// Twin 3-spire wings on +Y and -Y leaving wide unobstructed central X corridor.
+		const float WingAnglesDeg[6] = {38.0f, 90.0f, 142.0f, -142.0f, -90.0f, -38.0f};
+		for (int32 i = 0; i < 6; ++i)
 		{
-			const float S = static_cast<float>(Side);
-			AddLocalStructureBox(FVector(0.0f, S * BastionOffsetY, DeckZ * 0.5f - 15.0f),
-			                     FVector(BridgeHalfWidthX + 95.0f, 210.0f, DeckZ * 0.5f + 15.0f), FRotator::ZeroRotator,
-			                     BridgeStone);
-
-			// Walkable access ramp leading down outward from each bastion.
-			AddLocalStructureBox(FVector(0.0f, S * (BastionOffsetY + 420.0f), DeckZ * 0.46f),
-			                     FVector(BridgeHalfWidthX - 20.0f, 290.0f, 26.0f), FRotator(0.0f, 0.0f, -S * 28.0f),
-			                     HeavyTimber);
+			const float Rad = FMath::DegreesToRadians(WingAnglesDeg[i]);
+			const bool bIsCenterWing = (i == 1 || i == 4);
+			const float TipZ = PlinthDeckZ + (bIsCenterWing ? 1180.0f : 940.0f);
+			AppendSweepingConcaveSpire(StructureMesh, Rad, OuterR * 0.94f, ValleyR * 0.72f, 260.0f, PlinthDeckZ, TipZ,
+			                           215.0f, 1.0f, 0.0f, StructureQuat);
 		}
 
-		// Elevated arched central bridge deck spanning between the twin bastions (Z = +340 cm).
-		AddLocalStructureBox(FVector(0.0f, 0.0f, DeckZ), FVector(BridgeHalfWidthX, BastionOffsetY - 120.0f, 30.0f),
-		                     FRotator::ZeroRotator, HeavyTimber);
+		// Elevated silver/gold arch bridge linking the two center wing spires overhead (+Y <-> -Y).
+		AddLocalStructureBox(FVector(0.0f, 0.0f, PlinthDeckZ + 440.0f), FVector(190.0f, ValleyR * 0.88f, 34.0f),
+		                     FRotator::ZeroRotator, Color_SilverExterior, MatSlot_SilverExterior);
+		AddLocalStructureBox(FVector(0.0f, 0.0f, PlinthDeckZ + 402.0f), FVector(170.0f, ValleyR * 0.82f, 12.0f),
+		                     FRotator::ZeroRotator, Color_CapitolGold, MatSlot_CapitolGold);
 
-		// Low parapet cover walls on both edges of the bridge span.
-		AddLocalStructureBox(FVector(+BridgeHalfWidthX - 28.0f, 0.0f, DeckZ + 65.0f),
-		                     FVector(28.0f, BastionOffsetY - 140.0f, 45.0f), FRotator::ZeroRotator, BridgeStone);
-		AddLocalStructureBox(FVector(-BridgeHalfWidthX + 28.0f, 0.0f, DeckZ + 65.0f),
-		                     FVector(28.0f, BastionOffsetY - 140.0f, 45.0f), FRotator::ZeroRotator, BridgeStone);
-
-		// Flanking low courtyard stone platforms on +/- X outside the bridge piers (Z = +22 cm).
-		AddLocalStructureBox(FVector(+FootprintRadiusCm * 0.55f, 0.0f, -4.0f), FVector(220.0f, 340.0f, 26.0f),
-		                     FRotator::ZeroRotator, BridgeStone);
-		AddLocalStructureBox(FVector(-FootprintRadiusCm * 0.55f, 0.0f, -4.0f), FVector(220.0f, 340.0f, 26.0f),
-		                     FRotator::ZeroRotator, BridgeStone);
+		// Grand approach staircases along +X and -X + secondary side stairs.
+		AddGroundedValleyStaircase(0.0f, ValleyR - 10.0f, PlinthDeckZ, 440.0f);
+		AddGroundedValleyStaircase(PI, ValleyR - 10.0f, PlinthDeckZ, 440.0f);
+		AddGroundedValleyStaircase(PI * 0.35f, ValleyR - 10.0f, PlinthDeckZ, 240.0f);
+		AddGroundedValleyStaircase(-PI * 0.65f, ValleyR - 10.0f, PlinthDeckZ, 240.0f);
 		break;
 	}
 	}
 
 	// Generate deterministic supply pedestals (Center ring) + perimeter cover modules driven by BaseCoverModules.
+	// Every detached module is individually ground-traced across its footprint with a -120 cm buried foundation skirt.
+	TArray<FCoverBoxPlacement> CoverPlacements;
 	const float ModeCoverScale = (Mode == EMatchMode::QuarterQuell48) ? 1.25f : 1.0f;
 	const int32 TotalModules =
 	    FMath::Max(6, FMath::RoundToInt(static_cast<float>(ArchetypeRow.BaseCoverModules) * ModeCoverScale));
 	const int32 PedestalCount = FMath::Clamp(TotalModules / 3, 4, 8);
 	const int32 CoverCount = FMath::Max(4, TotalModules - PedestalCount);
 
-	// 1. Supply pedestals (150 x 150 cm flat top so even a 116 cm hunting spear fits cleanly with 0 cm overhang).
-	const float PedestalRingRadiusCm = FMath::Clamp(FootprintRadiusCm * 0.62f, 520.0f, 920.0f);
+	// 1. Supply pedestals on the stash apron: dark-stone base + brushed gold trim + 156x156 cm white flat loot tray.
+	const float PedestalRingRadiusCm = FMath::Clamp(FootprintRadiusCm * 1.06f, 1080.0f, 1340.0f);
 	for (int32 p = 0; p < PedestalCount; ++p)
 	{
 		const float Deg = (static_cast<float>(p) / static_cast<float>(PedestalCount)) * 360.0f +
-		                  CornucopiaRng.FRandRange(-10.0f, 10.0f);
+		                  CornucopiaRng.FRandRange(-8.0f, 8.0f);
 		const float Rad = FMath::DegreesToRadians(Deg);
-		const float R = PedestalRingRadiusCm + CornucopiaRng.FRandRange(-90.0f, 110.0f);
+		const float R = PedestalRingRadiusCm + CornucopiaRng.FRandRange(-45.0f, 65.0f);
 		const FVector LocalXY(FMath::Cos(Rad) * R, FMath::Sin(Rad) * R, 0.0f);
 		const FVector2D WorldXY = LocalToWorldXY(LocalXY);
-		const float LocalGroundDeltaZ = SampleTerrainHeightOrZero(WorldXY.X, WorldXY.Y) - ActorOrigin.Z;
-		const float PedestalHeight = CornucopiaRng.FRandRange(52.0f, 72.0f);
+		const float PedYaw = StructureYawDeg + Deg;
+
+		const float CenterAnalyticZ = SampleTerrainHeightOrZero(WorldXY.X, WorldXY.Y);
+		float CenterTracedZ = CenterAnalyticZ;
+		TraceTerrainGroundZ(WorldXY.X, WorldXY.Y, CenterAnalyticZ, CenterTracedZ);
+		const float MinCornerWorldZ = SampleMinGroundZOverFootprint(WorldXY, 82.0f, 82.0f, PedYaw, CenterTracedZ);
+
+		const float PedestalTopLocalZ = (CenterTracedZ - ActorOrigin.Z) + CornucopiaRng.FRandRange(52.0f, 68.0f);
+		const float SkirtBottomLocalZ = (MinCornerWorldZ - ActorOrigin.Z) - 120.0f;
+		const float FullHeight = FMath::Max(50.0f, PedestalTopLocalZ - SkirtBottomLocalZ);
 
 		FCoverBoxPlacement Ped;
-		// Extend 30 cm below local ground so pedestals never float on slopes.
-		Ped.HalfExtent = FVector(78.0f, 78.0f, (PedestalHeight + 30.0f) * 0.5f);
-		Ped.CenterLocal = FVector(WorldXY.X - ActorOrigin.X, WorldXY.Y - ActorOrigin.Y,
-		                          LocalGroundDeltaZ + PedestalHeight - Ped.HalfExtent.Z);
-		Ped.YawDegrees = StructureYawDeg + Deg;
-		Ped.Color = FVector4f(0.56f, 0.53f, 0.46f, 1.0f);
+		Ped.HalfExtent = FVector(78.0f, 78.0f, FullHeight * 0.5f);
+		Ped.CenterLocal =
+		    FVector(WorldXY.X - ActorOrigin.X, WorldXY.Y - ActorOrigin.Y, SkirtBottomLocalZ + FullHeight * 0.5f);
+		Ped.YawDegrees = PedYaw;
+		Ped.Color = Color_DarkStone;
+		Ped.MaterialSlot = MatSlot_DarkStone;
 		Ped.bIsPedestal = true;
 		CoverPlacements.Add(Ped);
 
 		OutPedestalAnchorsWorldXY.Add(WorldXY);
 	}
 
-	// 2. Perimeter cover crates & barrier blocks around the Mid-ring perimeter.
-	const float CoverRingMinCm = FootprintRadiusCm + 380.0f;
-	const float CoverRingMaxCm = FMath::Min(2850.0f, FootprintRadiusCm + 1250.0f);
+	// 2. Perimeter architectural cover barriers around the Mid-ring perimeter (individually ground-traced + skirted).
+	const float CoverRingMinCm = FootprintRadiusCm + 520.0f;
+	const float CoverRingMaxCm = FMath::Min(2850.0f, FootprintRadiusCm + 1350.0f);
 	for (int32 c = 0; c < CoverCount; ++c)
 	{
 		const float Deg =
-		    (static_cast<float>(c) / static_cast<float>(CoverCount)) * 360.0f + CornucopiaRng.FRandRange(-14.0f, 14.0f);
+		    (static_cast<float>(c) / static_cast<float>(CoverCount)) * 360.0f + CornucopiaRng.FRandRange(-12.0f, 12.0f);
 		const float Rad = FMath::DegreesToRadians(Deg);
 		const float R = CornucopiaRng.FRandRange(CoverRingMinCm, CoverRingMaxCm);
 		const FVector LocalXY(FMath::Cos(Rad) * R, FMath::Sin(Rad) * R, 0.0f);
 		const FVector2D WorldXY = LocalToWorldXY(LocalXY);
-		const float LocalGroundDeltaZ = SampleTerrainHeightOrZero(WorldXY.X, WorldXY.Y) - ActorOrigin.Z;
+		const float CoverYaw = StructureYawDeg + Deg + CornucopiaRng.FRandRange(-18.0f, 18.0f);
 
-		const float HalfW = CornucopiaRng.FRandRange(65.0f, 115.0f);
-		const float HalfD = CornucopiaRng.FRandRange(45.0f, 75.0f);
-		const float VisibleH = CornucopiaRng.FRandRange(95.0f, 155.0f);
+		const float HalfW = CornucopiaRng.FRandRange(70.0f, 118.0f);
+		const float HalfD = CornucopiaRng.FRandRange(44.0f, 68.0f);
+		const float VisibleH = CornucopiaRng.FRandRange(92.0f, 148.0f);
+
+		const float CenterAnalyticZ = SampleTerrainHeightOrZero(WorldXY.X, WorldXY.Y);
+		float CenterTracedZ = CenterAnalyticZ;
+		TraceTerrainGroundZ(WorldXY.X, WorldXY.Y, CenterAnalyticZ, CenterTracedZ);
+		const float MinCornerWorldZ =
+		    SampleMinGroundZOverFootprint(WorldXY, HalfD + 8.0f, HalfW + 8.0f, CoverYaw, CenterTracedZ);
+
+		const float CoverTopLocalZ = (CenterTracedZ - ActorOrigin.Z) + VisibleH;
+		const float SkirtBottomLocalZ = (MinCornerWorldZ - ActorOrigin.Z) - 120.0f;
+		const float FullHeight = FMath::Max(60.0f, CoverTopLocalZ - SkirtBottomLocalZ);
 
 		FCoverBoxPlacement Cover;
-		Cover.HalfExtent = FVector(HalfD, HalfW, (VisibleH + 40.0f) * 0.5f);
-		Cover.CenterLocal = FVector(WorldXY.X - ActorOrigin.X, WorldXY.Y - ActorOrigin.Y,
-		                            LocalGroundDeltaZ + VisibleH - Cover.HalfExtent.Z);
-		Cover.YawDegrees = StructureYawDeg + Deg + CornucopiaRng.FRandRange(-20.0f, 20.0f);
-		Cover.Color = (c % 2 == 0) ? FVector4f(0.42f, 0.36f, 0.28f, 1.0f) : FVector4f(0.36f, 0.38f, 0.37f, 1.0f);
+		Cover.HalfExtent = FVector(HalfD, HalfW, FullHeight * 0.5f);
+		Cover.CenterLocal =
+		    FVector(WorldXY.X - ActorOrigin.X, WorldXY.Y - ActorOrigin.Y, SkirtBottomLocalZ + FullHeight * 0.5f);
+		Cover.YawDegrees = CoverYaw;
+		Cover.Color = (c % 2 == 0) ? Color_DarkStone : Color_WhiteTrim;
+		Cover.MaterialSlot = (c % 2 == 0) ? MatSlot_DarkStone : MatSlot_WhiteTrim;
 		Cover.bIsPedestal = false;
 		CoverPlacements.Add(Cover);
 	}
 
-	// Commit main shelter geometry & cook collision synchronously.
+	// Commit main shelter geometry, bind colored procedural MIDs, & cook collision synchronously.
 	if (StructureMeshComponent)
 	{
-		if (StructureMaterial)
-		{
-			StructureMeshComponent->SetMaterial(0, StructureMaterial);
-		}
 		StructureMeshComponent->SetMesh(MoveTemp(StructureMesh));
+		ApplyProceduralMaterialsToMesh(StructureMeshComponent, StructureMaterial);
 		StructureMeshComponent->UpdateCollision(false);
 	}
 
@@ -1269,19 +1646,27 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 		}
 		else
 		{
-			AppendOrientedBox(CoverMesh, P.CenterLocal, P.HalfExtent, FRotator(0.0f, P.YawDegrees, 0.0f), P.Color);
+			// Buried foundation base + crisp gold bevel collar + white cap so pedestals & cover match the pavilion.
+			const float TopZ = P.CenterLocal.Z + P.HalfExtent.Z;
+			const float CollarH = P.bIsPedestal ? 10.0f : 12.0f;
+			const float BodyHalfZ = FMath::Max(12.0f, P.HalfExtent.Z - CollarH * 0.5f);
+			const FVector BodyCenter(P.CenterLocal.X, P.CenterLocal.Y, TopZ - CollarH - BodyHalfZ);
+
+			AppendOrientedBox(CoverMesh, BodyCenter, FVector(P.HalfExtent.X, P.HalfExtent.Y, BodyHalfZ),
+			                  FRotator(0.0f, P.YawDegrees, 0.0f), P.Color, P.MaterialSlot);
+			AppendOrientedBox(CoverMesh, FVector(P.CenterLocal.X, P.CenterLocal.Y, TopZ - CollarH * 0.5f),
+			                  FVector(P.HalfExtent.X + 4.0f, P.HalfExtent.Y + 4.0f, CollarH * 0.5f),
+			                  FRotator(0.0f, P.YawDegrees, 0.0f), P.bIsPedestal ? Color_CapitolGold : Color_WhiteTrim,
+			                  P.bIsPedestal ? MatSlot_CapitolGold : MatSlot_WhiteTrim);
 			bAddedProceduralCover = true;
 		}
 	}
 
 	if (CoverAndPedestalsMeshComponent)
 	{
-		if (CoverMaterial)
-		{
-			CoverAndPedestalsMeshComponent->SetMaterial(0, CoverMaterial);
-		}
 		CoverAndPedestalsMeshComponent->SetMesh(bAddedProceduralCover ? MoveTemp(CoverMesh)
 		                                                              : UE::Geometry::FDynamicMesh3());
+		ApplyProceduralMaterialsToMesh(CoverAndPedestalsMeshComponent, CoverMaterial);
 		CoverAndPedestalsMeshComponent->UpdateCollision(false);
 	}
 }
@@ -1566,9 +1951,8 @@ bool ACornucopiaGenerator::EvaluateSingleGroundSnapCandidate(const FVector2D& Ca
 		return false;
 	}
 
-	// If the Z+1000 cm ray struck an overhead shelter roof/arch/bridge deck (> 175 cm), re-trace from
-	// standing tribute headroom (TerrainBaseZ + 175 cm) to snap cleanly onto interior floor/pedestal surfaces
-	// while still rejecting solid pillars/walls (which trigger bStartPenetrating).
+	// If the Z+1000 cm ray struck an overhead spire/bridge (> 175 cm), re-trace from standing tribute headroom
+	// (TerrainBaseZ + 175 cm) to snap cleanly onto interior plinth/floor surfaces while still rejecting solid walls.
 	if (SurfaceHit.ImpactPoint.Z > TerrainBaseZ + MaxReachableSurfaceAboveGroundCm)
 	{
 		const FVector InteriorStart(CandidateXY.X, CandidateXY.Y, TerrainBaseZ + MaxReachableSurfaceAboveGroundCm);
@@ -1599,7 +1983,7 @@ bool ACornucopiaGenerator::EvaluateSingleGroundSnapCandidate(const FVector2D& Ca
 	const FQuat YawQuat(FVector::UpVector, FMath::DegreesToRadians(DesiredYawDeg));
 
 	// Verify all 4 rotated bounding-box corners rest within 4.5 cm of the supporting surface (guarantees 0 floating > 5
-	// cm even near pedestal edges or stepped daises).
+	// cm even near pedestal edges or stepped plinth borders).
 	const FVector2D CornerSigns[4] = {
 	    FVector2D(-1.0f, -1.0f),
 	    FVector2D(+1.0f, -1.0f),
@@ -1634,8 +2018,6 @@ bool ACornucopiaGenerator::EvaluateSingleGroundSnapCandidate(const FVector2D& Ca
 	const FVector SnappedCenter(CandidateXY.X, CandidateXY.Y, SurfaceZ + ItemHalfExtentCm.Z);
 
 	// Phase 2: OverlapBlockingTestByChannel with item bounding box + 8 cm horizontal margin against ECC_WorldStatic.
-	// Lift slightly (+2.5 cm) and trim bottom Z slightly so resting contact on the supporting floor/pedestal does not
-	// self-block while any adjacent wall, pillar, crate, or overhang triggers rejection.
 	const float TestHalfZ = FMath::Max(2.0f, ItemHalfExtentCm.Z - 1.5f);
 	const FVector OverlapExtent(ItemHalfExtentCm.X + LootClearanceMarginCm, ItemHalfExtentCm.Y + LootClearanceMarginCm,
 	                            TestHalfZ);

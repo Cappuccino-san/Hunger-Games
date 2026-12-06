@@ -54,7 +54,7 @@ Procedural 24- and 48-tribute survival arena prototype built in **Unreal Engine 
 | :--- | :--- | :--- | :--- |
 | `M0` | Repository, Git LFS, C++20 Skeleton, Phase 0 CSVs & CI | **Done** | 7 validated DataTables imported; GitHub Actions CI active |
 | `M1.01` | `UArenaGeneratorSubsystem` & 8×8 `UDynamicMeshComponent` Terrain | **Done** | 1024 m² heightfield, Voronoi biomes, rivers/trails, BFS land-bridges, async Chaos collision, `UArenaWaypointGraph`, SHA-256 `ArenaLayoutHash` |
-| `M1.02` | `ACornucopiaGenerator` (5 Archetypes & Mode-Scaled Ground-Snapped Loot) | **Done** | Procedural `UDynamicMeshComponent` shelters (all 5 archetypes), `ALootPickupActor`, `1.0x`/`1.8x` mode scaling (42/76), ground-snap + clearance validation, `LootManifestHash` telemetry |
-| `M1.03` | `APodiumActor` Countdown Lock, Landmine & 24/48 Dual-Arc Placement | Pending | 45 m single ring vs. 68 m / 75 m staggered dual-arc |
+| `M1.02` | `ACornucopiaGenerator` (5 Archetypes & Mode-Scaled Ground-Snapped Loot) | **Done** | Star-Spire Pavilion `UDynamicMeshComponent` architecture (all 5 archetypes, zero-gap buried foundation skirts), color-coded `ALootPickupActor` silhouettes, `1.0x`/`1.8x` mode scaling (42/76), ground-snap + clearance validation, `LootManifestHash` telemetry |
+| `M1.03` | `APodiumActor` Countdown Lock, Landmine & 24/48 Dual-Arc Placement | **Done** | `ACornucopiaGameState` 60 s countdown clock, `APodiumActor` dark-stone + beveled-gold launch blocks (buried `-85 cm` skirts), 45 m single ring (24) vs. 68 m / 75 m staggered dual-arc (48), slope/water validation + local 4 m pad flatten, `Damage.Hazard.Landmine` step-off detonation (`> 110 cm` before `T = 0`) |
 | `M1.04` | `ATributeCharacter` 3P OTS CMC, GASP PoseSearch & `L_ArenaRuntime` | Pending | Requires external GASP hydration (`M0.08`) |
 | `M1.05` | Gate 1: Procedural Uniqueness & Bit-Identical Determinism (Seeds 1001–1010) | Pending | `validate_schemas.py` uniqueness & determinism gate |
