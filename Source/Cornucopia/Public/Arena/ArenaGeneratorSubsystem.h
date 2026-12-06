@@ -112,8 +112,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
 	const FString& GetArenaLayoutHash() const { return ArenaLayoutHash; }
 
-	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	/** Native-only accessor: Blueprint does not support uint32 return values. */
 	uint32 GetHeightfieldCRC32() const { return HeightfieldQuantizedCRC32; }
+
+	/** Blueprint-safe accessor exposing the quantized heightfield CRC32 losslessly as int64. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena", meta = (DisplayName = "Get Heightfield CRC32"))
+	int64 GetHeightfieldCRC32ForBlueprint() const { return static_cast<int64>(HeightfieldQuantizedCRC32); }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
 	UArenaWaypointGraph* GetWaypointGraph() const { return WaypointGraph; }
