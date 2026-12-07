@@ -61,92 +61,109 @@ void AHazardToxicFogActor::BuildProceduralFogMesh()
 		return;
 	}
 
-	// Low-lying unit-radius (100 cm) domed fog bank (height 750 cm = 7.5 m) scaled dynamically by CurrentRadiusMeters
+	// Layered translucent glowing acid-green fog domes/banks hugging the terrain (unit-radius 100 cm scaled by
+	// CurrentRadiusMeters, 15 m tall dome so it reads clearly at distance over rolling terrain).
 	UE::Geometry::FDynamicMesh3 FogMesh;
 	FogMesh.EnableAttributes();
 	FogMesh.Attributes()->EnablePrimaryColors();
 	FogMesh.Attributes()->EnableMaterialID();
 
-	constexpr int32 NumSides = 36;
-	constexpr double UnitR = 100.0;
-	constexpr double BotZ = -350.0;
-	constexpr double RimZ = 550.0;
-	constexpr double DomeZ = 820.0;
-
-	const int32 CenterTop = FogMesh.AppendVertex(FVector3d(0.0, 0.0, DomeZ));
-	TArray<int32> Bot;
-	TArray<int32> Top;
-	Bot.Reserve(NumSides);
-	Top.Reserve(NumSides);
-
-	for (int32 i = 0; i < NumSides; ++i)
-	{
-		const double A = (static_cast<double>(i) / static_cast<double>(NumSides)) * UE_DOUBLE_TWO_PI;
-		const double X = FMath::Cos(A) * UnitR;
-		const double Y = FMath::Sin(A) * UnitR;
-		Bot.Add(FogMesh.AppendVertex(FVector3d(X, Y, BotZ)));
-		Top.Add(FogMesh.AppendVertex(FVector3d(X, Y, RimZ)));
-	}
-
 	UE::Geometry::FDynamicMeshNormalOverlay* Normals = FogMesh.Attributes()->PrimaryNormals();
 	UE::Geometry::FDynamicMeshUVOverlay* UVs = FogMesh.Attributes()->PrimaryUV();
 	UE::Geometry::FDynamicMeshColorOverlay* Colors = FogMesh.Attributes()->PrimaryColors();
 	UE::Geometry::FDynamicMeshMaterialAttribute* MatAttr = FogMesh.Attributes()->GetMaterialID();
-	const FVector4f FogColor(0.42f, 0.84f, 0.20f, 0.30f);
 
-	auto EmitTri = [&](int32 A, int32 B, int32 C, const FVector3f& N)
+	auto AppendFogDomeLayer = [&](double LayerRadiusCm, double BotZ, double RimZ, double DomeZ, int32 NumSides,
+	                              const FVector4f& Color, int32 MatID)
 	{
-		const int32 Tri = FogMesh.AppendTriangle(A, B, C);
-		if (Tri < 0)
+		const int32 CenterTop = FogMesh.AppendVertex(FVector3d(0.0, 0.0, DomeZ));
+		TArray<int32> Bot;
+		TArray<int32> Top;
+		Bot.Reserve(NumSides);
+		Top.Reserve(NumSides);
+
+		for (int32 i = 0; i < NumSides; ++i)
 		{
-			return;
+			const double A = (static_cast<double>(i) / static_cast<double>(NumSides)) * UE_DOUBLE_TWO_PI;
+			const double X = FMath::Cos(A) * LayerRadiusCm;
+			const double Y = FMath::Sin(A) * LayerRadiusCm;
+			Bot.Add(FogMesh.AppendVertex(FVector3d(X, Y, BotZ)));
+			Top.Add(FogMesh.AppendVertex(FVector3d(X, Y, RimZ)));
 		}
-		const int32 N0 = Normals->AppendElement(N);
-		const int32 N1 = Normals->AppendElement(N);
-		const int32 N2 = Normals->AppendElement(N);
-		Normals->SetTriangle(Tri, UE::Geometry::FIndex3i(N0, N1, N2));
-		const int32 U0 = UVs->AppendElement(FVector2f(0.0f, 0.0f));
-		const int32 U1 = UVs->AppendElement(FVector2f(1.0f, 0.0f));
-		const int32 U2 = UVs->AppendElement(FVector2f(0.5f, 1.0f));
-		UVs->SetTriangle(Tri, UE::Geometry::FIndex3i(U0, U1, U2));
-		const int32 C0 = Colors->AppendElement(FogColor);
-		const int32 C1 = Colors->AppendElement(FogColor);
-		const int32 C2 = Colors->AppendElement(FogColor);
-		Colors->SetTriangle(Tri, UE::Geometry::FIndex3i(C0, C1, C2));
-		if (MatAttr)
+
+		auto EmitTri = [&](int32 A, int32 B, int32 C, const FVector3f& N)
 		{
-			MatAttr->SetValue(Tri, 0);
+			const int32 Tri = FogMesh.AppendTriangle(A, B, C);
+			if (Tri < 0)
+			{
+				return;
+			}
+			const int32 N0 = Normals->AppendElement(N);
+			const int32 N1 = Normals->AppendElement(N);
+			const int32 N2 = Normals->AppendElement(N);
+			Normals->SetTriangle(Tri, UE::Geometry::FIndex3i(N0, N1, N2));
+			const int32 U0 = UVs->AppendElement(FVector2f(0.0f, 0.0f));
+			const int32 U1 = UVs->AppendElement(FVector2f(1.0f, 0.0f));
+			const int32 U2 = UVs->AppendElement(FVector2f(0.5f, 1.0f));
+			UVs->SetTriangle(Tri, UE::Geometry::FIndex3i(U0, U1, U2));
+			const int32 C0 = Colors->AppendElement(Color);
+			const int32 C1 = Colors->AppendElement(Color);
+			const int32 C2 = Colors->AppendElement(Color);
+			Colors->SetTriangle(Tri, UE::Geometry::FIndex3i(C0, C1, C2));
+			if (MatAttr)
+			{
+				MatAttr->SetValue(Tri, MatID);
+			}
+		};
+
+		for (int32 i = 0; i < NumSides; ++i)
+		{
+			const int32 Next = (i + 1) % NumSides;
+			const double MidA = ((static_cast<double>(i) + 0.5) / static_cast<double>(NumSides)) * UE_DOUBLE_TWO_PI;
+			const FVector3f OutN(static_cast<float>(FMath::Cos(MidA)), static_cast<float>(FMath::Sin(MidA)), 0.0f);
+			EmitTri(Bot[i], Top[Next], Bot[Next], OutN);
+			EmitTri(Bot[i], Top[i], Top[Next], OutN);
+			EmitTri(Top[i], CenterTop, Top[Next], FVector3f(0.0f, 0.0f, 1.0f));
 		}
 	};
 
-	for (int32 i = 0; i < NumSides; ++i)
-	{
-		const int32 Next = (i + 1) % NumSides;
-		const double MidA = ((static_cast<double>(i) + 0.5) / static_cast<double>(NumSides)) * UE_DOUBLE_TWO_PI;
-		const FVector3f OutN(static_cast<float>(FMath::Cos(MidA)), static_cast<float>(FMath::Sin(MidA)), 0.0f);
-		EmitTri(Bot[i], Top[Next], Bot[Next], OutN);
-		EmitTri(Bot[i], Top[i], Top[Next], OutN);
-		EmitTri(Top[i], CenterTop, Top[Next], FVector3f(0.0f, 0.0f, 1.0f));
-	}
+	const FVector4f OuterFogColor(0.32f, 0.96f, 0.16f, 1.0f);
+	const FVector4f CoreFogColor(0.50f, 1.00f, 0.22f, 1.0f);
+
+	// 1. Tall outer translucent acid-green fog dome (visible across the arena)
+	AppendFogDomeLayer(100.0, -500.0, 950.0, 1500.0, 36, OuterFogColor, 0);
+	// 2. Ground-hugging wispy skirt bank
+	AppendFogDomeLayer(110.0, -500.0, 320.0, 480.0, 28, OuterFogColor, 0);
+	// 3. Denser inner glowing acid core dome
+	AppendFogDomeLayer(65.0, -500.0, 680.0, 1100.0, 24, CoreFogColor, 1);
 
 	FogCanopyMesh->SetMesh(MoveTemp(FogMesh));
 
-	UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(
-	    nullptr, TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent"));
+	UMaterialInterface* BaseMat =
+	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cornucopia/Materials/M_HazardEmissive.M_HazardEmissive"));
 	if (!BaseMat)
 	{
 		BaseMat = LoadObject<UMaterialInterface>(
-		    nullptr, TEXT("/Engine/EngineMaterials/PhAT_JointLimitMaterial.PhAT_JointLimitMaterial"));
+		    nullptr, TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent"));
 	}
 	if (BaseMat)
 	{
 		FogMaterial = UMaterialInstanceDynamic::Create(BaseMat, this);
 		if (FogMaterial)
 		{
-			const FLinearColor Tint(0.38f, 0.84f, 0.22f, 0.26f);
-			FogMaterial->SetVectorParameterValue(FName(TEXT("TintColorAndOpacity")), Tint);
-			FogMaterial->SetVectorParameterValue(FName(TEXT("Color")), Tint);
+			FogMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), FLinearColor(0.30f, 0.96f, 0.14f, 1.0f));
+			FogMaterial->SetScalarParameterValue(FName(TEXT("EmissiveStrength")), 3.8f);
+			FogMaterial->SetScalarParameterValue(FName(TEXT("Opacity")), 0.40f);
 			FogCanopyMesh->SetMaterial(0, FogMaterial);
+		}
+
+		FogCoreMaterial = UMaterialInstanceDynamic::Create(BaseMat, this);
+		if (FogCoreMaterial)
+		{
+			FogCoreMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), FLinearColor(0.48f, 1.00f, 0.20f, 1.0f));
+			FogCoreMaterial->SetScalarParameterValue(FName(TEXT("EmissiveStrength")), 5.4f);
+			FogCoreMaterial->SetScalarParameterValue(FName(TEXT("Opacity")), 0.52f);
+			FogCanopyMesh->SetMaterial(1, FogCoreMaterial);
 		}
 	}
 }

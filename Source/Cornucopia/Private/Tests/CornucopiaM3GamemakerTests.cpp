@@ -131,6 +131,12 @@ struct FScopedM3GamemakerTestWorld
 		}
 
 		TickWorld(0.04f, 0.02f);
+
+		// Ensure GameState is in ActiveMatch even if GameMode's OnArenaReady reset countdown to 60 s during TickWorld.
+		if (GameState)
+		{
+			GameState->BeginPodiumCountdown(0.0f);
+		}
 	}
 
 	~FScopedM3GamemakerTestWorld()
@@ -308,15 +314,16 @@ bool FCornucopiaM3ZoneCollapseAndGASDamageTest::RunTest(const FString& /*Paramet
 }
 
 // ============================================================================
-// Test 2: Gamemaker Stall Thresholds (90 s Standard24 vs. 60 s QuarterQuell48) & Clustering Trigger
+// Test 2: Pure Time-Based Gamemaker Schedule (>= 180 s, Independent of Alive Count/Kills) & >= 300 s Firestorm Gate
 // ============================================================================
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM3GamemakerStallThresholdsTest,
-                                 "Cornucopia.M3.GamemakerStallThresholdsStandardVsQuarterQuell",
+                                 "Cornucopia.M3.GamemakerTimeBasedScheduleAndFirestormGate",
                                  CornucopiaM3GamemakerTestFlags)
 
 bool FCornucopiaM3GamemakerStallThresholdsTest::RunTest(const FString& /*Parameters*/)
 {
-	// 1. Standard24: 90 s stall threshold (70 s must NOT trigger, 95 s MUST trigger)
+	// 1. Standard24: Zero autonomous spawns before 180 s (even with clustering or long stall);
+	//    deterministic time-based spawns at 180 s, 345 s, 510 s regardless of recent kills or alive count (> 1).
 	{
 		FScopedM3GamemakerTestWorld Env(EMatchMode::Standard24, 2001);
 		TestNotNull(TEXT("Standard24 GamemakerDirector exists"), Env.GMDirector);
@@ -325,22 +332,54 @@ bool FCornucopiaM3GamemakerStallThresholdsTest::RunTest(const FString& /*Paramet
 			return false;
 		}
 
-		TestTrue(TEXT("Standard24 stall threshold == 90 s"),
-		         FMath::IsNearlyEqual(Env.GMDirector->GetStallThresholdSeconds(), 90.0f, 0.01f));
+		TestTrue(TEXT("Standard24 cadence == 165 s"),
+		         FMath::IsNearlyEqual(Env.GMDirector->GetEventCadenceSeconds(), 165.0f, 0.01f));
 
-		Env.SpawnTribute(0, FVector(0.0f, 0.0f, 95.0f), false);
-		Env.SpawnTribute(1, FVector(12000.0f, 0.0f, 95.0f), true);
+		// Spawn 4 clustered tributes to prove clustering no longer causes early (< 180 s) spawns
+		for (int32 i = 0; i < 4; ++i)
+		{
+			Env.SpawnTribute(i, FVector(3000.0f + i * 300.0f, 1500.0f, 95.0f), i > 0);
+		}
 
-		Env.GMDirector->SetLastEliminationMatchTimeForTest(140.0f);
-		const FGamemakerDispatchResult EarlyEval = Env.GMDirector->EvaluatePacing(210.0f); // 70 s elapsed
-		TestFalse(TEXT("Standard24 does NOT trigger at 70 s stall (< 90 s)"), EarlyEval.bTriggered);
+		// Zero spawns before 180 s even with 170 s elapsed since last kill
+		Env.GMDirector->SetLastEliminationMatchTimeForTest(0.0f);
+		TestFalse(TEXT("Zero autonomous spawns at t=120 s (< 180 s)"),
+		          Env.GMDirector->EvaluatePacing(120.0f).bTriggered);
+		TestFalse(TEXT("Zero autonomous spawns at t=179 s (< 180 s)"),
+		          Env.GMDirector->EvaluatePacing(179.0f).bTriggered);
 
-		const FGamemakerDispatchResult StallEval = Env.GMDirector->EvaluatePacing(235.0f); // 95 s elapsed
-		TestTrue(TEXT("Standard24 triggers Gamemaker event at 95 s stall (>= 90 s)"), StallEval.bTriggered);
-		TestTrue(TEXT("TriggerReason records StallTimer"), StallEval.TriggerReason.Contains(TEXT("StallTimer")));
+		// First autonomous spawn at t = 180 s EVEN WITH a kill 1 second earlier (independent of stall timer!)
+		Env.GMDirector->SetLastEliminationMatchTimeForTest(179.0f);
+		const FGamemakerDispatchResult FirstEval = Env.GMDirector->EvaluatePacing(180.0f);
+		TestTrue(TEXT("Standard24 triggers first autonomous event at t=180 s (3:00)"), FirstEval.bTriggered);
+		TestTrue(TEXT("TriggerReason records TimeSchedule"), FirstEval.TriggerReason.Contains(TEXT("TimeSchedule")));
+		TestNotEqual(TEXT("First 3:00 event is never GM_Firestorm"), FirstEval.EventRowName,
+		             FName(TEXT("GM_Firestorm")));
+
+		// Target location must be strictly inside the active safe zone
+		if (Env.HazardZone)
+		{
+			const float DistCm =
+			    static_cast<float>(FVector::Dist2D(FirstEval.TargetLocation, Env.HazardZone->GetCurrentSafeCenter()));
+			TestTrue(TEXT("Autonomous event target lies inside active safe zone"),
+			         DistCm <= Env.HazardZone->GetCurrentSafeRadiusCm());
+		}
+
+		// Must NOT trigger again before 180 + 165 = 345 s
+		TestFalse(TEXT("No second spawn at t=340 s (< 345 s)"), Env.GMDirector->EvaluatePacing(340.0f).bTriggered);
+
+		// Second deterministic spawn at t = 345 s
+		Env.GMDirector->SetLastEliminationMatchTimeForTest(344.0f);
+		const FGamemakerDispatchResult SecondEval = Env.GMDirector->EvaluatePacing(345.0f);
+		TestTrue(TEXT("Standard24 triggers second autonomous event at t=345 s"), SecondEval.bTriggered);
+
+		// Third deterministic spawn at t = 510 s
+		const FGamemakerDispatchResult ThirdEval = Env.GMDirector->EvaluatePacing(510.0f);
+		TestTrue(TEXT("Standard24 triggers third autonomous event at t=510 s"), ThirdEval.bTriggered);
 	}
 
-	// 2. QuarterQuell48: 60 s tighter stall threshold (50 s must NOT trigger, 65 s MUST trigger)
+	// 2. QuarterQuell48: Tighter 120 s cadence starting at 180 s (180 s -> 300 s -> 420 s),
+	//    and requires > 1 alive tribute (suppresses when only 1 tribute remains).
 	{
 		FScopedM3GamemakerTestWorld Env(EMatchMode::QuarterQuell48, 3001);
 		TestNotNull(TEXT("QuarterQuell48 GamemakerDirector exists"), Env.GMDirector);
@@ -349,61 +388,60 @@ bool FCornucopiaM3GamemakerStallThresholdsTest::RunTest(const FString& /*Paramet
 			return false;
 		}
 
-		TestTrue(TEXT("QuarterQuell48 stall threshold == 60 s"),
-		         FMath::IsNearlyEqual(Env.GMDirector->GetStallThresholdSeconds(), 60.0f, 0.01f));
+		TestTrue(TEXT("QuarterQuell48 cadence == 120 s"),
+		         FMath::IsNearlyEqual(Env.GMDirector->GetEventCadenceSeconds(), 120.0f, 0.01f));
 
-		Env.SpawnTribute(0, FVector(0.0f, 0.0f, 95.0f), false);
-		Env.SpawnTribute(1, FVector(14000.0f, 0.0f, 95.0f), true);
+		ATributeCharacter* T0 = Env.SpawnTribute(0, FVector(0.0f, 0.0f, 95.0f), false);
+		ATributeCharacter* T1 = Env.SpawnTribute(1, FVector(6000.0f, 0.0f, 95.0f), true);
+		TestNotNull(TEXT("T0 spawned"), T0);
+		TestNotNull(TEXT("T1 spawned"), T1);
 
-		Env.GMDirector->SetLastEliminationMatchTimeForTest(145.0f);
-		const FGamemakerDispatchResult EarlyQQ = Env.GMDirector->EvaluatePacing(195.0f); // 50 s elapsed
-		TestFalse(TEXT("QuarterQuell48 does NOT trigger at 50 s stall (< 60 s)"), EarlyQQ.bTriggered);
+		TestFalse(TEXT("QQ48 zero spawns before 180 s"), Env.GMDirector->EvaluatePacing(175.0f).bTriggered);
+		TestTrue(TEXT("QQ48 triggers at t=180 s with only 2 alive tributes"),
+		         Env.GMDirector->EvaluatePacing(180.0f).bTriggered);
+		TestFalse(TEXT("QQ48 waits 120 s cadence (t=295 s blocked)"),
+		          Env.GMDirector->EvaluatePacing(295.0f).bTriggered);
+		TestTrue(TEXT("QQ48 triggers second event at t=300 s"), Env.GMDirector->EvaluatePacing(300.0f).bTriggered);
 
-		const FGamemakerDispatchResult StallQQ = Env.GMDirector->EvaluatePacing(210.0f); // 65 s elapsed
-		TestTrue(TEXT("QuarterQuell48 triggers Gamemaker event at 65 s stall (>= 60 s)"), StallQQ.bTriggered);
+		// Reduce to 1 alive tribute -> autonomous spawning must stop cleanly
+		if (T1)
+		{
+			T1->Destroy();
+		}
+		TestFalse(TEXT("Autonomous Gamemaker does NOT trigger with <= 1 alive tribute"),
+		          Env.GMDirector->EvaluatePacing(450.0f).bTriggered);
 	}
 
-	// 3. Clustering heatmap trigger (4 tributes clustered within 65 m in Standard24 triggers with 0 s stall)
-	//    AND autonomous GM_Firestorm 300 s (5-minute) gate verification (< 300 s suppressed, >= 300 s eligible).
+	// 3. Autonomous GM_Firestorm 300 s (5:00) gate verification (< 300 s suppressed, >= 300 s eligible).
 	{
 		FScopedM3GamemakerTestWorld Env(EMatchMode::Standard24, 2002);
-		for (int32 i = 0; i < 4; ++i)
-		{
-			Env.SpawnTribute(i, FVector(3000.0f + i * 350.0f, 1500.0f, 95.0f), i > 0);
-		}
+		Env.SpawnTribute(0, FVector(2000.0f, 1500.0f, 95.0f), false);
+		Env.SpawnTribute(1, FVector(4500.0f, 1500.0f, 95.0f), true);
 
-		const FTributeClusterInfo Cluster = Env.GMDirector->ComputeDensestTributeCluster();
-		TestTrue(TEXT("Cluster detected"), Cluster.bValid);
-		TestEqual(TEXT("Cluster size == 4"), Cluster.ClusterSize, 4);
-
-		Env.GMDirector->SetLastEliminationMatchTimeForTest(250.0f);
-		const FGamemakerDispatchResult ClusterEval = Env.GMDirector->EvaluatePacing(255.0f); // only 5 s since elim
-		TestTrue(TEXT("Cluster density >= 4 triggers Gamemaker event"), ClusterEval.bTriggered);
-		TestTrue(TEXT("TriggerReason records ClusterDensity"),
-		         ClusterEval.TriggerReason.Contains(TEXT("ClusterDensity")));
-		TestNotEqual(TEXT("Autonomous GM_Firestorm is suppressed before 300 s (t=255 s)"), ClusterEval.EventRowName,
-		             FName(TEXT("GM_Firestorm")));
-
-		// Sweep multiple seeds at t = 295 s (< 300 s) -> GM_Firestorm must NEVER trigger autonomously
+		// Sweep 20 seeds at t = 180 s & t = 295 s (< 300 s) -> GM_Firestorm must NEVER trigger autonomously
 		int32 Pre300FirestormCount = 0;
+		int32 Pre300TriggeredCount = 0;
 		for (int32 Seed = 2100; Seed < 2120; ++Seed)
 		{
 			Env.GMDirector->InitializeForMatch(Seed, EMatchMode::Standard24);
-			Env.GMDirector->SetLastEliminationMatchTimeForTest(290.0f);
 			const FGamemakerDispatchResult PreEval = Env.GMDirector->EvaluatePacing(295.0f);
-			if (PreEval.bTriggered && PreEval.EventRowName == FName(TEXT("GM_Firestorm")))
+			if (PreEval.bTriggered)
 			{
-				++Pre300FirestormCount;
+				++Pre300TriggeredCount;
+				if (PreEval.EventRowName == FName(TEXT("GM_Firestorm")))
+				{
+					++Pre300FirestormCount;
+				}
 			}
 		}
+		TestEqual(TEXT("All 20 seeds trigger a non-Firestorm event at t=295 s"), Pre300TriggeredCount, 20);
 		TestEqual(TEXT("Autonomous GM_Firestorm never triggers across 20 seeds at t < 300 s"), Pre300FirestormCount, 0);
 
-		// Sweep multiple seeds at t = 360 s (>= 300 s) -> GM_Firestorm MUST be eligible and trigger autonomously
+		// Sweep 20 seeds at t = 360 s (>= 300 s) -> GM_Firestorm MUST be eligible and trigger autonomously
 		int32 Post300FirestormCount = 0;
 		for (int32 Seed = 2100; Seed < 2120; ++Seed)
 		{
 			Env.GMDirector->InitializeForMatch(Seed, EMatchMode::Standard24);
-			Env.GMDirector->SetLastEliminationMatchTimeForTest(355.0f);
 			const FGamemakerDispatchResult PostEval = Env.GMDirector->EvaluatePacing(360.0f);
 			if (PostEval.bTriggered && PostEval.EventRowName == FName(TEXT("GM_Firestorm")))
 			{

@@ -43,12 +43,12 @@ void AArenaTerrainChunk::InitializeChunkMesh(const FIntPoint& InChunkCoord, UE::
 
 	PreviousBodySetup = DynamicMeshComponent->GetBodySetup();
 
+	DynamicMeshComponent->SetMesh(MoveTemp(InMesh));
+
 	if (InTerrainMaterial)
 	{
 		DynamicMeshComponent->SetMaterial(0, InTerrainMaterial);
 	}
-
-	DynamicMeshComponent->SetMesh(MoveTemp(InMesh));
 
 	// Re-assert async complex-as-simple Chaos collision settings (ECC_WorldStatic, BlockAll, QueryAndPhysics)
 	// and kick off async cook explicitly.

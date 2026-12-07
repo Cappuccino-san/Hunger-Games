@@ -253,6 +253,12 @@ void UArenaGeneratorSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	{
 		BiomeDataTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/Cornucopia/Data/DT_ArenaBiomes.DT_ArenaBiomes"));
 	}
+
+	if (!TerrainMasterMaterial)
+	{
+		TerrainMasterMaterial = LoadObject<UMaterialInterface>(
+		    nullptr, TEXT("/Game/Cornucopia/Materials/M_ArenaTerrainMaster.M_ArenaTerrainMaster"));
+	}
 }
 
 void UArenaGeneratorSubsystem::Deinitialize()
@@ -1268,6 +1274,13 @@ void UArenaGeneratorSubsystem::BuildAndSpawnAllChunks()
 		    }
 	    });
 
+	// Ensure M_ArenaTerrainMaster is loaded before spawning all 64 terrain chunks.
+	if (!TerrainMasterMaterial)
+	{
+		TerrainMasterMaterial = LoadObject<UMaterialInterface>(
+		    nullptr, TEXT("/Game/Cornucopia/Materials/M_ArenaTerrainMaster.M_ArenaTerrainMaster"));
+	}
+
 	// Spawn 64 AArenaTerrainChunk actors on the Game Thread and kick off async Chaos collision cooking.
 	TerrainChunks.Reserve(TotalChunks);
 	FActorSpawnParameters SpawnParams;
@@ -1553,6 +1566,10 @@ bool UArenaGeneratorSubsystem::FlattenLocalTerrainPad(const FVector2D& CenterWor
 		{
 			DMC->bUseAsyncCooking = false;
 			DMC->SetMesh(MoveTemp(Mesh));
+			if (TerrainMasterMaterial)
+			{
+				DMC->SetMaterial(0, TerrainMasterMaterial);
+			}
 			DMC->UpdateCollision(false);
 		}
 	}

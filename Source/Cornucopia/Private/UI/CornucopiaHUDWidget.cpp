@@ -293,6 +293,70 @@ public:
 		const FSlateFontInfo FontMicro = FCoreStyle::GetDefaultFontStyle("Mono", 8);
 
 		// =========================================================================
+		// 0. FULL-SCREEN HAZARD & TOXIC FOG SCREEN-EDGE OVERLAYS
+		// =========================================================================
+		if (World && !Tribute->IsDead())
+		{
+			bool bInsideToxicFog = false;
+			for (TActorIterator<AHazardToxicFogActor> FogIt(const_cast<UWorld*>(World)); FogIt; ++FogIt)
+			{
+				const AHazardToxicFogActor* Fog = *FogIt;
+				if (IsValid(Fog))
+				{
+					const float FogRadSq = Fog->GetCurrentRadiusCm() * Fog->GetCurrentRadiusCm();
+					if (FVector::DistSquared2D(Tribute->GetActorLocation(), Fog->GetActorLocation()) <= FogRadSq)
+					{
+						bInsideToxicFog = true;
+						break;
+					}
+				}
+			}
+
+			const bool bInHazardTag = ASC && ASC->HasMatchingGameplayTag(CornucopiaTags::State_InHazard);
+			const float Pulse = 0.75f + 0.25f * FMath::Sin(static_cast<float>(World->GetTimeSeconds()) * 4.5f);
+			const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+
+			auto DrawEdgeBands = [&](const FLinearColor& EdgeColor, float BandThickness)
+			{
+				FSlateDrawElement::MakeBox(
+				    OutDrawElements, LayerId,
+				    AllottedGeometry.ToPaintGeometry(FVector2D(ViewSize.X, BandThickness), FSlateLayoutTransform()),
+				    WhiteBrush, ESlateDrawEffect::None, EdgeColor);
+				FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+				                           AllottedGeometry.ToPaintGeometry(
+				                               FVector2D(ViewSize.X, BandThickness),
+				                               FSlateLayoutTransform(FVector2D(0.0f, ViewSize.Y - BandThickness))),
+				                           WhiteBrush, ESlateDrawEffect::None, EdgeColor);
+				FSlateDrawElement::MakeBox(
+				    OutDrawElements, LayerId,
+				    AllottedGeometry.ToPaintGeometry(FVector2D(BandThickness, ViewSize.Y - 2.0f * BandThickness),
+				                                     FSlateLayoutTransform(FVector2D(0.0f, BandThickness))),
+				    WhiteBrush, ESlateDrawEffect::None, EdgeColor);
+				FSlateDrawElement::MakeBox(
+				    OutDrawElements, LayerId,
+				    AllottedGeometry.ToPaintGeometry(
+				        FVector2D(BandThickness, ViewSize.Y - 2.0f * BandThickness),
+				        FSlateLayoutTransform(FVector2D(ViewSize.X - BandThickness, BandThickness))),
+				    WhiteBrush, ESlateDrawEffect::None, EdgeColor);
+			};
+
+			if (bInsideToxicFog)
+			{
+				// Subtle full-screen acid-green atmospheric tint + stronger green edge vignette
+				FSlateDrawElement::MakeBox(
+				    OutDrawElements, LayerId, AllottedGeometry.ToPaintGeometry(ViewSize, FSlateLayoutTransform()),
+				    WhiteBrush, ESlateDrawEffect::None, FLinearColor(0.24f, 0.86f, 0.14f, 0.14f * Pulse));
+				DrawEdgeBands(FLinearColor(0.28f, 0.94f, 0.16f, 0.22f * Pulse), 28.0f);
+			}
+			else if (bInHazardTag)
+			{
+				// Subtle crimson screen-edge hazard warning overlay (outer + inner feathered bands)
+				DrawEdgeBands(FLinearColor(0.92f, 0.10f, 0.16f, 0.20f * Pulse), 22.0f);
+				DrawEdgeBands(FLinearColor(0.92f, 0.10f, 0.16f, 0.09f * Pulse), 48.0f);
+			}
+		}
+
+		// =========================================================================
 		// 1. TOP COMPASS BAR + SKYWARD ALIVE COUNTER + MATCH CLOCK (Zero Minimap)
 		// =========================================================================
 		{

@@ -162,6 +162,7 @@ void UGamemakerDirectorSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 	TotalEventsTriggered = 0;
 	LastEliminationMatchTimeSeconds = 0.0f;
 	LastGlobalTriggerMatchTimeSeconds = -1000.0f;
+	NextScheduledEventTimeSeconds = FirstAutonomousEventTimeSeconds;
 	PacingEvalAccumulator = 0.0f;
 	LastEventTriggerTimeByRow.Reset();
 	LastAlertBannerText.Reset();
@@ -196,6 +197,7 @@ void UGamemakerDirectorSubsystem::InitializeForMatch(int32 InMatchSeed, EMatchMo
 
 	LastEliminationMatchTimeSeconds = 0.0f;
 	LastGlobalTriggerMatchTimeSeconds = -1000.0f;
+	NextScheduledEventTimeSeconds = FirstAutonomousEventTimeSeconds;
 	PacingEvalAccumulator = 0.0f;
 	TotalEventsTriggered = 0;
 	LastEventTriggerTimeByRow.Reset();
@@ -206,9 +208,9 @@ void UGamemakerDirectorSubsystem::InitializeForMatch(int32 InMatchSeed, EMatchMo
 	bDirectorInitialized = true;
 
 	UE_LOG(LogCornucopia, Log,
-	       TEXT("UGamemakerDirectorSubsystem initialized: Seed=%d Mode=%s StallThreshold=%.0f s Events=%d"), MatchSeed,
-	       MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
-	       GetStallThresholdSeconds(), EventCatalog.Num());
+	       TEXT("UGamemakerDirectorSubsystem initialized: Seed=%d Mode=%s FirstEvent=%.0f s Cadence=%.0f s Events=%d"),
+	       MatchSeed, MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
+	       FirstAutonomousEventTimeSeconds, GetEventCadenceSeconds(), EventCatalog.Num());
 }
 
 void UGamemakerDirectorSubsystem::NotifyEliminationOccurred(float MatchTimeSeconds)
@@ -323,54 +325,64 @@ FGamemakerDispatchResult UGamemakerDirectorSubsystem::EvaluatePacing(float Match
 		InitializeForMatch(Seed, Mode);
 	}
 
+	// Pure time-based autonomous schedule: never fire before 3:00 (180 s) or before the next scheduled cadence slot.
+	if (MatchTimeSeconds < FirstAutonomousEventTimeSeconds || MatchTimeSeconds < NextScheduledEventTimeSeconds)
+	{
+		return Result;
+	}
+
+	// Only require ActiveMatch with > 1 alive tribute (independent of alive count threshold or time-since-elimination).
+	const UWorld* World = GetWorld();
+	if (const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr)
+	{
+		if (GS->GetMatchPhase() != EMatchPhase::ActiveMatch || GS->GetAliveTributeCount() <= 1)
+		{
+			return Result;
+		}
+	}
+
+	int32 LivingTributeActors = 0;
+	if (World)
+	{
+		for (TActorIterator<ATributeCharacter> It(const_cast<UWorld*>(World)); It; ++It)
+		{
+			const ATributeCharacter* T = *It;
+			if (IsValid(T) && !T->IsDead() && !T->IsPodiumLocked() && !T->IsTrainingDummy())
+			{
+				++LivingTributeActors;
+			}
+		}
+		if (LivingTributeActors <= 1)
+		{
+			return Result;
+		}
+	}
+
 	const bool bQuarterQuell = (MatchMode == EMatchMode::QuarterQuell48);
-	const float GlobalCooldown = bQuarterQuell ? GlobalCooldownQuarterQuellSeconds : GlobalCooldownStandardSeconds;
-	if ((MatchTimeSeconds - LastGlobalTriggerMatchTimeSeconds) < GlobalCooldown)
-	{
-		return Result;
-	}
+	const float CadenceSeconds = GetEventCadenceSeconds();
 
-	const float StallThreshold = GetStallThresholdSeconds();
-	const float TimeSinceElim = GetTimeSinceLastElimination(MatchTimeSeconds);
-	const bool bStallTriggered = (TimeSinceElim >= StallThreshold);
-
-	const FTributeClusterInfo Cluster = ComputeDensestTributeCluster();
-	const int32 ClusterThreshold = bQuarterQuell ? ClusterThresholdQuarterQuell : ClusterThresholdStandard;
-	const bool bClusterTriggered = Cluster.bValid && (Cluster.ClusterSize >= ClusterThreshold);
-
-	if (!bStallTriggered && !bClusterTriggered)
-	{
-		return Result;
-	}
-
-	// Collect eligible DT_GamemakerEvents rows passing MinMatchTimeSeconds & per-event CooldownSeconds
+	// Collect eligible DT_GamemakerEvents rows:
+	// - Non-Firestorm events (ToxicFog, MuttationPack, SponsorDrop, AcidSquall) join at >= 180 s (3:00)
+	// - GM_Firestorm strictly joins at >= 300 s (5:00)
 	TArray<const FNamedGamemakerEventEntry*> Eligible;
 	TArray<float> Weights;
 	float TotalWeight = 0.0f;
 
 	for (const FNamedGamemakerEventEntry& Entry : EventCatalog)
 	{
-		float EffectiveMinMatchTime = Entry.Row.MinMatchTimeSeconds;
-		if (Entry.RowName == FName(TEXT("GM_Firestorm")) || Entry.Row.EventType == FName(TEXT("Firestorm")))
-		{
-			// Prevent early Cornucopia bloodbath clustering from spawning autonomous Firestorms before 5:00 (300 s).
-			EffectiveMinMatchTime = FMath::Max(EffectiveMinMatchTime, FirestormMinMatchTimeSeconds);
-		}
-		if (MatchTimeSeconds < EffectiveMinMatchTime)
+		const bool bIsFirestorm =
+		    (Entry.RowName == FName(TEXT("GM_Firestorm")) || Entry.Row.EventType == FName(TEXT("Firestorm")));
+		if (bIsFirestorm && MatchTimeSeconds < FirestormMinMatchTimeSeconds)
 		{
 			continue;
 		}
+
 		if (const float* LastTime = LastEventTriggerTimeByRow.Find(Entry.RowName))
 		{
 			if ((MatchTimeSeconds - *LastTime) < Entry.Row.CooldownSeconds)
 			{
 				continue;
 			}
-		}
-		// If triggered purely by cluster density (not stall), require cluster-targeting events
-		if (!bStallTriggered && bClusterTriggered && !Entry.Row.bTargetsCluster)
-		{
-			continue;
 		}
 
 		const float W = bQuarterQuell ? Entry.Row.QuarterQuellWeight : Entry.Row.StandardWeight;
@@ -402,12 +414,18 @@ FGamemakerDispatchResult UGamemakerDirectorSubsystem::EvaluatePacing(float Match
 	}
 
 	const FString TriggerReason =
-	    bStallTriggered ? FString::Printf(TEXT("StallTimer(%.0fs>=%.0fs)"), TimeSinceElim, StallThreshold)
-	                    : FString::Printf(TEXT("ClusterDensity(%d>=%d)"), Cluster.ClusterSize, ClusterThreshold);
+	    FString::Printf(TEXT("TimeSchedule(T=%.0fs,Cadence=%.0fs)"), MatchTimeSeconds, CadenceSeconds);
 
+	const FTributeClusterInfo Cluster = ComputeDensestTributeCluster();
 	ATributeCharacter* FocalTribute = nullptr;
 	const FVector TargetLoc = SelectTargetLocationForEvent(*Picked, Cluster, FocalTribute);
-	return DispatchEventEntry(*Picked, TargetLoc, FocalTribute, MatchTimeSeconds, TriggerReason);
+	FGamemakerDispatchResult Dispatch =
+	    DispatchEventEntry(*Picked, TargetLoc, FocalTribute, MatchTimeSeconds, TriggerReason);
+	if (Dispatch.bTriggered)
+	{
+		NextScheduledEventTimeSeconds = MatchTimeSeconds + CadenceSeconds;
+	}
+	return Dispatch;
 }
 
 bool UGamemakerDirectorSubsystem::FindEventEntry(FName QueryIdOrType, FNamedGamemakerEventEntry& OutEntry) const
@@ -513,26 +531,105 @@ FVector UGamemakerDirectorSubsystem::SelectTargetLocationForEvent(const FNamedGa
 	const UWorld* World = GetWorld();
 	FVector SafeCenter = FVector::ZeroVector;
 	float SafeRadiusCm = 35000.0f;
-	if (const AArenaHazardZoneActor* Zone = AArenaHazardZoneActor::FindActiveHazardZone(World))
+	const AArenaHazardZoneActor* Zone = AArenaHazardZoneActor::FindActiveHazardZone(World);
+	if (Zone)
 	{
 		SafeCenter = Zone->GetCurrentSafeCenter();
 		SafeRadiusCm = FMath::Max(2500.0f, Zone->GetCurrentSafeRadiusCm());
 	}
 
-	if (Entry.Row.bTargetsCluster && Cluster.bValid)
+	const float MaxEventRadiusCm = SafeRadiusCm * 0.80f;
+
+	auto ClampInsideSafeZone = [&](const FVector& InPos) -> FVector
 	{
-		FVector Target = Cluster.ClusterCenter;
-		Target.Z =
-		    ResolveGroundZ(static_cast<float>(Target.X), static_cast<float>(Target.Y), static_cast<float>(Target.Z));
-		return Target;
+		FVector Out = InPos;
+		const FVector Delta2D(Out.X - SafeCenter.X, Out.Y - SafeCenter.Y, 0.0);
+		const float Dist2D = static_cast<float>(Delta2D.Size2D());
+		if (Dist2D > MaxEventRadiusCm && Dist2D > KINDA_SMALL_NUMBER)
+		{
+			const FVector Dir2D = Delta2D / Dist2D;
+			Out.X = SafeCenter.X + Dir2D.X * MaxEventRadiusCm;
+			Out.Y = SafeCenter.Y + Dir2D.Y * MaxEventRadiusCm;
+		}
+		Out.Z = ResolveGroundZ(static_cast<float>(Out.X), static_cast<float>(Out.Y), static_cast<float>(SafeCenter.Z));
+		return Out;
+	};
+
+	// Gather active living tributes currently inside the safe zone so events spawn near active play (not in closed
+	// storm)
+	TArray<ATributeCharacter*> SafeTributes;
+	ATributeCharacter* SafePlayerTribute = nullptr;
+	if (World)
+	{
+		for (TActorIterator<ATributeCharacter> It(const_cast<UWorld*>(World)); It; ++It)
+		{
+			ATributeCharacter* T = *It;
+			if (!IsValid(T) || T->IsDead() || T->IsPodiumLocked() || T->IsTrainingDummy())
+			{
+				continue;
+			}
+			const float DistFromSafe = static_cast<float>(FVector::Dist2D(T->GetActorLocation(), SafeCenter));
+			if (DistFromSafe <= SafeRadiusCm)
+			{
+				SafeTributes.Add(T);
+				if (!T->IsAISimulatedTribute())
+				{
+					SafePlayerTribute = T;
+				}
+			}
+		}
 	}
 
-	// Non-cluster contested drop (e.g. Silver Parachute Sponsor Drop): pick a walkable spot within 65% of safe zone
+	SafeTributes.Sort([](const ATributeCharacter& A, const ATributeCharacter& B)
+	                  { return A.GetTributeId() < B.GetTributeId(); });
+
+	if (Entry.Row.bTargetsCluster)
+	{
+		// Prefer cluster center if it lies inside the safe zone; otherwise pick a safe-zone tribute near active play.
+		if (Cluster.bValid &&
+		    static_cast<float>(FVector::Dist2D(Cluster.ClusterCenter, SafeCenter)) <= SafeRadiusCm * 0.90f)
+		{
+			return ClampInsideSafeZone(Cluster.ClusterCenter);
+		}
+		if (IsValid(SafePlayerTribute))
+		{
+			OutFocalTribute = SafePlayerTribute;
+			const float Angle = GamemakerRng.FRandRange(0.0f, UE_TWO_PI);
+			const float OffsetCm = GamemakerRng.FRandRange(1200.0f, FMath::Min(3000.0f, MaxEventRadiusCm * 0.4f));
+			return ClampInsideSafeZone(SafePlayerTribute->GetActorLocation() +
+			                           FVector(FMath::Cos(Angle) * OffsetCm, FMath::Sin(Angle) * OffsetCm, 0.0f));
+		}
+		if (!SafeTributes.IsEmpty())
+		{
+			ATributeCharacter* Chosen = SafeTributes[GamemakerRng.RandRange(0, SafeTributes.Num() - 1)];
+			OutFocalTribute = Chosen;
+			return ClampInsideSafeZone(Chosen->GetActorLocation());
+		}
+	}
+
+	// Non-cluster contested drop (e.g. Silver Parachute Sponsor Drop): drop inside safe zone near active tributes
+	if (IsValid(SafePlayerTribute))
+	{
+		OutFocalTribute = SafePlayerTribute;
+		const float Angle = GamemakerRng.FRandRange(0.0f, UE_TWO_PI);
+		const float OffsetCm = GamemakerRng.FRandRange(2200.0f, FMath::Min(5500.0f, MaxEventRadiusCm * 0.6f));
+		return ClampInsideSafeZone(SafePlayerTribute->GetActorLocation() +
+		                           FVector(FMath::Cos(Angle) * OffsetCm, FMath::Sin(Angle) * OffsetCm, 0.0f));
+	}
+	if (!SafeTributes.IsEmpty())
+	{
+		ATributeCharacter* Chosen = SafeTributes[GamemakerRng.RandRange(0, SafeTributes.Num() - 1)];
+		OutFocalTribute = Chosen;
+		const float Angle = GamemakerRng.FRandRange(0.0f, UE_TWO_PI);
+		const float OffsetCm = GamemakerRng.FRandRange(1800.0f, FMath::Min(4500.0f, MaxEventRadiusCm * 0.5f));
+		return ClampInsideSafeZone(Chosen->GetActorLocation() +
+		                           FVector(FMath::Cos(Angle) * OffsetCm, FMath::Sin(Angle) * OffsetCm, 0.0f));
+	}
+
 	const float Angle = GamemakerRng.FRandRange(0.0f, UE_TWO_PI);
 	const float Dist = GamemakerRng.FRandRange(FMath::Min(2500.0f, SafeRadiusCm * 0.20f), SafeRadiusCm * 0.65f);
-	FVector Target(SafeCenter.X + FMath::Cos(Angle) * Dist, SafeCenter.Y + FMath::Sin(Angle) * Dist, SafeCenter.Z);
-	Target.Z = ResolveGroundZ(static_cast<float>(Target.X), static_cast<float>(Target.Y), static_cast<float>(Target.Z));
-	return Target;
+	return ClampInsideSafeZone(
+	    FVector(SafeCenter.X + FMath::Cos(Angle) * Dist, SafeCenter.Y + FMath::Sin(Angle) * Dist, SafeCenter.Z));
 }
 
 FGamemakerDispatchResult UGamemakerDirectorSubsystem::DispatchEventEntry(const FNamedGamemakerEventEntry& Entry,
@@ -716,8 +813,9 @@ FString UGamemakerDirectorSubsystem::FormatDirectorSummary() const
 	const FTributeClusterInfo Cluster = ComputeDensestTributeCluster();
 	const AArenaHazardZoneActor* Zone = AArenaHazardZoneActor::FindActiveHazardZone(World);
 
-	return FString::Printf(TEXT("GamemakerDirector (%s) | Triggered=%d | Stall=%.1f/%.0f s | MaxCluster=%d | %s"),
-	                       MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QQ48") : TEXT("STD24"), TotalEventsTriggered,
-	                       GetTimeSinceLastElimination(EffTime), GetStallThresholdSeconds(), Cluster.ClusterSize,
-	                       Zone ? *Zone->FormatZoneSummary() : TEXT("Zone=<none>"));
+	return FString::Printf(
+	    TEXT("GamemakerDirector (%s) | Triggered=%d | NextEvent=%.0f s (Cadence=%.0f s) | MaxCluster=%d | %s"),
+	    MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QQ48") : TEXT("STD24"), TotalEventsTriggered,
+	    NextScheduledEventTimeSeconds, GetEventCadenceSeconds(), Cluster.ClusterSize,
+	    Zone ? *Zone->FormatZoneSummary() : TEXT("Zone=<none>"));
 }

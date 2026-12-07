@@ -6,6 +6,7 @@
 
 class UDynamicMeshComponent;
 class UMaterialInstanceDynamic;
+class UPointLightComponent;
 class USceneComponent;
 
 /**
@@ -61,8 +62,15 @@ private:
 	          meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UDynamicMeshComponent> HazardVolumeMesh;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Gamemaker",
+	          meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPointLightComponent> HazardPointLight;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> HazardMaterial;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> EmberColumnMaterial;
 
 	float DurationSeconds = 55.0f;
 	float ElapsedSeconds = 0.0f;

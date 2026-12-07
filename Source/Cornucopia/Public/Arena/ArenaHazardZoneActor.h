@@ -128,6 +128,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> HazardWallMaterial;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> HazardGroundRingMaterial;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Zone", meta = (AllowPrivateAccess = "true"))
 	EMatchMode MatchMode = EMatchMode::Standard24;
 

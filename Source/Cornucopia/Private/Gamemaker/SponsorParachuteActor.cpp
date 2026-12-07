@@ -226,33 +226,49 @@ void ASponsorParachuteActor::BuildVisualComponents()
 		}
 	}
 
-	// 3. Tall translucent silver-gold skyward beacon pillar (180 m high)
+	// 3. Tall (>= 200 m -> 260 m) skyward emissive gold/cyan vertical light beacon column persisting until looted
 	if (SkyBeaconMesh)
 	{
 		UE::Geometry::FDynamicMesh3 Beacon;
 		Beacon.EnableAttributes();
 		Beacon.Attributes()->EnablePrimaryColors();
 		Beacon.Attributes()->EnableMaterialID();
-		AppendSponsorBox(Beacon, FVector3d(0.0, 0.0, 9000.0), FVector3d(42.0, 42.0, 9000.0),
-		                 FVector4f(0.95f, 0.90f, 0.65f, 0.35f), 0);
+		// Outer glowing gold halo column (260 m tall)
+		AppendSponsorBox(Beacon, FVector3d(0.0, 0.0, 13000.0), FVector3d(68.0, 68.0, 13000.0),
+		                 FVector4f(1.00f, 0.86f, 0.24f, 1.0f), 0);
+		// Inner high-intensity cyan core beam (260 m tall)
+		AppendSponsorBox(Beacon, FVector3d(0.0, 0.0, 13000.0), FVector3d(28.0, 28.0, 13000.0),
+		                 FVector4f(0.28f, 0.96f, 1.00f, 1.0f), 1);
 		SkyBeaconMesh->SetMesh(MoveTemp(Beacon));
 
 		UMaterialInterface* TransMat = LoadObject<UMaterialInterface>(
-		    nullptr, TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent"));
+		    nullptr, TEXT("/Game/Cornucopia/Materials/M_HazardEmissive.M_HazardEmissive"));
 		if (!TransMat)
 		{
 			TransMat = LoadObject<UMaterialInterface>(
-			    nullptr, TEXT("/Engine/EngineMaterials/PhAT_JointLimitMaterial.PhAT_JointLimitMaterial"));
+			    nullptr,
+			    TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent"));
 		}
 		if (TransMat)
 		{
 			BeaconMaterial = UMaterialInstanceDynamic::Create(TransMat, this);
 			if (BeaconMaterial)
 			{
-				const FLinearColor Tint(0.96f, 0.88f, 0.48f, 0.30f);
-				BeaconMaterial->SetVectorParameterValue(FName(TEXT("TintColorAndOpacity")), Tint);
-				BeaconMaterial->SetVectorParameterValue(FName(TEXT("Color")), Tint);
+				BeaconMaterial->SetVectorParameterValue(FName(TEXT("TintColor")),
+				                                        FLinearColor(1.00f, 0.84f, 0.22f, 1.0f));
+				BeaconMaterial->SetScalarParameterValue(FName(TEXT("EmissiveStrength")), 7.5f);
+				BeaconMaterial->SetScalarParameterValue(FName(TEXT("Opacity")), 0.42f);
 				SkyBeaconMesh->SetMaterial(0, BeaconMaterial);
+			}
+
+			BeaconCoreMaterial = UMaterialInstanceDynamic::Create(TransMat, this);
+			if (BeaconCoreMaterial)
+			{
+				BeaconCoreMaterial->SetVectorParameterValue(FName(TEXT("TintColor")),
+				                                            FLinearColor(0.28f, 0.96f, 1.00f, 1.0f));
+				BeaconCoreMaterial->SetScalarParameterValue(FName(TEXT("EmissiveStrength")), 12.0f);
+				BeaconCoreMaterial->SetScalarParameterValue(FName(TEXT("Opacity")), 0.72f);
+				SkyBeaconMesh->SetMaterial(1, BeaconCoreMaterial);
 			}
 		}
 	}
@@ -302,7 +318,20 @@ void ASponsorParachuteActor::Tick(float DeltaSeconds)
 	else
 	{
 		TimeSinceLandedSeconds += DeltaSeconds;
-		if (TimeSinceLandedSeconds >= PostLandBeaconDurationSeconds)
+		// Skyward beacon persists until all spawned supplies have been looted (or consumed/removed).
+		bool bAnyUnlooted = false;
+		for (const TWeakObjectPtr<ALootPickupActor>& SupplyPtr : SpawnedSupplies)
+		{
+			if (const ALootPickupActor* Pickup = SupplyPtr.Get())
+			{
+				if (IsValid(Pickup) && !Pickup->IsConsumed())
+				{
+					bAnyUnlooted = true;
+					break;
+				}
+			}
+		}
+		if (!bAnyUnlooted)
 		{
 			if (SkyBeaconMesh)
 			{

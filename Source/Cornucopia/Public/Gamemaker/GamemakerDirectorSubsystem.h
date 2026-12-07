@@ -85,7 +85,10 @@ class CORNUCOPIA_API UGamemakerDirectorSubsystem : public UTickableWorldSubsyste
 	GENERATED_BODY()
 
 public:
-	// §3 M3 & Trello [M3.04] Stall Thresholds
+	// Pure Time-Based Gamemaker Schedule (>= 3:00 / 180 s, repeating deterministically independent of alive count)
+	static constexpr float FirstAutonomousEventTimeSeconds = 180.0f; // 3:00 first autonomous Gamemaker event
+	static constexpr float StandardCadenceSeconds = 165.0f;          // 150-180 s window (180, 345, 510, ...)
+	static constexpr float QuarterQuellCadenceSeconds = 120.0f;      // Tighter ~120 s cadence in QuarterQuell48
 	static constexpr float StandardStallThresholdSeconds = 90.0f;
 	static constexpr float QuarterQuellStallThresholdSeconds = 60.0f;
 	static constexpr float GlobalCooldownStandardSeconds = 45.0f;
@@ -142,6 +145,15 @@ public:
 	}
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
+	float GetEventCadenceSeconds() const
+	{
+		return (MatchMode == EMatchMode::QuarterQuell48) ? QuarterQuellCadenceSeconds : StandardCadenceSeconds;
+	}
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
+	float GetNextScheduledEventTimeSeconds() const { return NextScheduledEventTimeSeconds; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
 	float GetTimeSinceLastElimination(float CurrentMatchTimeSeconds) const
 	{
 		return FMath::Max(0.0f, CurrentMatchTimeSeconds - LastEliminationMatchTimeSeconds);
@@ -193,6 +205,7 @@ private:
 
 	float LastEliminationMatchTimeSeconds = 0.0f;
 	float LastGlobalTriggerMatchTimeSeconds = -1000.0f;
+	float NextScheduledEventTimeSeconds = FirstAutonomousEventTimeSeconds;
 	float PacingEvalAccumulator = 0.0f;
 	int32 TotalEventsTriggered = 0;
 

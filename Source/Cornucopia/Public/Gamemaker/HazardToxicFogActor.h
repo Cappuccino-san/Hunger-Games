@@ -59,6 +59,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> FogMaterial;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> FogCoreMaterial;
+
 	float DurationSeconds = 70.0f;
 	float ElapsedSeconds = 0.0f;
 	float MaxRadiusMeters = 80.0f;

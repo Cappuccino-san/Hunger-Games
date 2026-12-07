@@ -2,6 +2,7 @@
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Character/TributeCharacter.h"
 #include "Components/DynamicMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
@@ -16,8 +17,8 @@
 
 namespace
 {
-void AppendCylindricalShell(UE::Geometry::FDynamicMesh3& Mesh, double RadiusCm, double BottomZ, double TopZ,
-                            int32 NumSides, const FVector4f& Color)
+void AppendCylindricalShell(UE::Geometry::FDynamicMesh3& Mesh, double CenterX, double CenterY, double RadiusCm,
+                            double BottomZ, double TopZ, int32 NumSides, const FVector4f& Color, int32 MatID)
 {
 	TArray<int32> Bot;
 	TArray<int32> Top;
@@ -26,8 +27,8 @@ void AppendCylindricalShell(UE::Geometry::FDynamicMesh3& Mesh, double RadiusCm, 
 	for (int32 i = 0; i < NumSides; ++i)
 	{
 		const double A = (static_cast<double>(i) / static_cast<double>(NumSides)) * UE_DOUBLE_TWO_PI;
-		const double X = FMath::Cos(A) * RadiusCm;
-		const double Y = FMath::Sin(A) * RadiusCm;
+		const double X = CenterX + FMath::Cos(A) * RadiusCm;
+		const double Y = CenterY + FMath::Sin(A) * RadiusCm;
 		Bot.Add(Mesh.AppendVertex(FVector3d(X, Y, BottomZ)));
 		Top.Add(Mesh.AppendVertex(FVector3d(X, Y, TopZ)));
 	}
@@ -64,7 +65,7 @@ void AppendCylindricalShell(UE::Geometry::FDynamicMesh3& Mesh, double RadiusCm, 
 			Colors->SetTriangle(Tri, UE::Geometry::FIndex3i(C0, C1, C2));
 			if (MatAttr)
 			{
-				MatAttr->SetValue(Tri, 0);
+				MatAttr->SetValue(Tri, MatID);
 			}
 		};
 
@@ -87,6 +88,15 @@ AHazardFirestormActor::AHazardFirestormActor()
 	HazardVolumeMesh->SetCanEverAffectNavigation(false);
 	HazardVolumeMesh->SetCastShadow(false);
 	HazardVolumeMesh->SetGenerateOverlapEvents(false);
+
+	HazardPointLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("HazardPointLight"));
+	HazardPointLight->SetupAttachment(RootScene);
+	HazardPointLight->SetRelativeLocation(FVector(0.0f, 0.0f, 1400.0f));
+	HazardPointLight->SetCastShadows(false);
+	HazardPointLight->SetIntensityUnits(ELightUnits::Candelas);
+	HazardPointLight->SetIntensity(85000.0f);
+	HazardPointLight->SetAttenuationRadius(12000.0f);
+	HazardPointLight->SetLightColor(FLinearColor(1.0f, 0.38f, 0.06f));
 }
 
 void AHazardFirestormActor::InitializeHazard(float InDurationSeconds, float InEffectRadiusMeters,
@@ -128,21 +138,44 @@ void AHazardFirestormActor::BuildProceduralVisuals()
 	DynMesh.Attributes()->EnableMaterialID();
 
 	const double RadiusCm = static_cast<double>(EffectRadiusMeters) * 100.0;
-	const FVector4f Color =
-	    bIsAcidSquall ? FVector4f(0.58f, 0.92f, 0.16f, 0.30f) : FVector4f(1.00f, 0.36f, 0.06f, 0.34f);
+	const FVector4f WallColor =
+	    bIsAcidSquall ? FVector4f(0.45f, 1.00f, 0.14f, 1.0f) : FVector4f(1.00f, 0.28f, 0.04f, 1.0f);
+	const FVector4f CoreColor =
+	    bIsAcidSquall ? FVector4f(0.70f, 1.00f, 0.26f, 1.0f) : FVector4f(1.00f, 0.64f, 0.08f, 1.0f);
 
-	// Outer boundary curtain + inner ember/squall ring for strong spatial depth in PIE
-	AppendCylindricalShell(DynMesh, RadiusCm, -1200.0, bIsAcidSquall ? 4800.0 : 2800.0, 32, Color);
-	AppendCylindricalShell(DynMesh, RadiusCm * 0.55, -800.0, bIsAcidSquall ? 3600.0 : 1800.0, 20, Color);
+	// Outer flame/squall boundary curtain + inner concentric core ring (MatID 0)
+	AppendCylindricalShell(DynMesh, 0.0, 0.0, RadiusCm, -1200.0, bIsAcidSquall ? 6400.0 : 5200.0, 36, WallColor, 0);
+	AppendCylindricalShell(DynMesh, 0.0, 0.0, RadiusCm * 0.62, -1000.0, bIsAcidSquall ? 5000.0 : 3800.0, 24, WallColor,
+	                       0);
+
+	// Procedural rising fire/ember columns (MatID 1) distributed inside the inferno so it reads from across the arena
+	constexpr int32 NumColumns = 7;
+	for (int32 c = 0; c < NumColumns; ++c)
+	{
+		const double Angle = (static_cast<double>(c) / static_cast<double>(NumColumns)) * UE_DOUBLE_TWO_PI + 0.35;
+		const double RingDist = (c == 0) ? 0.0 : RadiusCm * (0.28 + 0.12 * static_cast<double>(c % 3));
+		const double ColRadius = FMath::Max(160.0, RadiusCm * ((c == 0) ? 0.16 : 0.085));
+		const double ColHeight = (bIsAcidSquall ? 7600.0 : 6800.0) + static_cast<double>((c * 900) % 2400);
+		AppendCylindricalShell(DynMesh, FMath::Cos(Angle) * RingDist, FMath::Sin(Angle) * RingDist, ColRadius, -900.0,
+		                       ColHeight, 12, CoreColor, 1);
+	}
 
 	HazardVolumeMesh->SetMesh(MoveTemp(DynMesh));
 
-	UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(
-	    nullptr, TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent"));
+	if (HazardPointLight)
+	{
+		HazardPointLight->SetLightColor(bIsAcidSquall ? FLinearColor(0.45f, 1.0f, 0.16f)
+		                                              : FLinearColor(1.0f, 0.38f, 0.06f));
+		HazardPointLight->SetAttenuationRadius(FMath::Max(8000.0f, EffectRadiusMeters * 165.0f));
+		HazardPointLight->SetIntensity(bIsAcidSquall ? 65000.0f : 95000.0f);
+	}
+
+	UMaterialInterface* BaseMat =
+	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cornucopia/Materials/M_HazardEmissive.M_HazardEmissive"));
 	if (!BaseMat)
 	{
 		BaseMat = LoadObject<UMaterialInterface>(
-		    nullptr, TEXT("/Engine/EngineMaterials/PhAT_JointLimitMaterial.PhAT_JointLimitMaterial"));
+		    nullptr, TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent"));
 	}
 	if (BaseMat)
 	{
@@ -150,10 +183,22 @@ void AHazardFirestormActor::BuildProceduralVisuals()
 		if (HazardMaterial)
 		{
 			const FLinearColor Tint =
-			    bIsAcidSquall ? FLinearColor(0.58f, 0.92f, 0.16f, 0.24f) : FLinearColor(1.00f, 0.34f, 0.05f, 0.28f);
-			HazardMaterial->SetVectorParameterValue(FName(TEXT("TintColorAndOpacity")), Tint);
-			HazardMaterial->SetVectorParameterValue(FName(TEXT("Color")), Tint);
+			    bIsAcidSquall ? FLinearColor(0.42f, 1.00f, 0.14f, 1.0f) : FLinearColor(1.00f, 0.28f, 0.03f, 1.0f);
+			HazardMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), Tint);
+			HazardMaterial->SetScalarParameterValue(FName(TEXT("EmissiveStrength")), bIsAcidSquall ? 6.0f : 7.5f);
+			HazardMaterial->SetScalarParameterValue(FName(TEXT("Opacity")), bIsAcidSquall ? 0.44f : 0.50f);
 			HazardVolumeMesh->SetMaterial(0, HazardMaterial);
+		}
+
+		EmberColumnMaterial = UMaterialInstanceDynamic::Create(BaseMat, this);
+		if (EmberColumnMaterial)
+		{
+			const FLinearColor CoreTint =
+			    bIsAcidSquall ? FLinearColor(0.68f, 1.00f, 0.28f, 1.0f) : FLinearColor(1.00f, 0.62f, 0.08f, 1.0f);
+			EmberColumnMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), CoreTint);
+			EmberColumnMaterial->SetScalarParameterValue(FName(TEXT("EmissiveStrength")), bIsAcidSquall ? 8.5f : 11.0f);
+			EmberColumnMaterial->SetScalarParameterValue(FName(TEXT("Opacity")), 0.68f);
+			HazardVolumeMesh->SetMaterial(1, EmberColumnMaterial);
 		}
 	}
 }
@@ -194,6 +239,18 @@ void AHazardFirestormActor::Tick(float DeltaSeconds)
 		}
 	}
 	SetActorLocation(NewLoc);
+
+	// Subtle living flame-column swirl & warm point-light flicker
+	if (HazardVolumeMesh)
+	{
+		HazardVolumeMesh->SetRelativeRotation(FRotator(0.0f, ElapsedSeconds * 16.0f, 0.0f));
+	}
+	if (HazardPointLight)
+	{
+		const float Flicker =
+		    1.0f + 0.14f * FMath::Sin(ElapsedSeconds * 11.3f) + 0.08f * FMath::Cos(ElapsedSeconds * 19.7f);
+		HazardPointLight->SetIntensity((bIsAcidSquall ? 65000.0f : 95000.0f) * Flicker);
+	}
 
 	// Periodic ambient roaring noise so nearby AI react cleanly
 	NoiseEmitAccumulator += DeltaSeconds;

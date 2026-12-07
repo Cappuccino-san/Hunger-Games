@@ -308,7 +308,9 @@ void AArenaHazardZoneActor::BuildProceduralBoundaryWallMesh()
 		return;
 	}
 
-	// Build an open-ended 64-segment unit-radius (100 cm) vertical curtain cylinder from Z = -6000 cm to +22000 cm.
+	// Build an open-ended 64-segment unit-radius (100 cm) vertical curtain cylinder >= 250 m tall
+	// (Z = -6000 cm to +26000 cm -> 320 m total height) plus a bright ground-contact ring strip (MatID 1)
+	// so the shrinking storm barrier is unmistakably visible from anywhere in the arena (inside & outside).
 	// Scaled dynamically every tick by (CurrentSafeRadiusMeters, CurrentSafeRadiusMeters, 1.0).
 	UE::Geometry::FDynamicMesh3 WallMesh;
 	WallMesh.EnableAttributes();
@@ -318,20 +320,40 @@ void AArenaHazardZoneActor::BuildProceduralBoundaryWallMesh()
 	constexpr int32 NumSides = 64;
 	constexpr double UnitRadiusCm = 100.0;
 	constexpr double BottomZ = -6000.0;
-	constexpr double TopZ = 22000.0;
+	constexpr double GroundBandBotZ = -500.0;
+	constexpr double GroundBandTopZ = 750.0;
+	constexpr double TopZ = 26000.0;
 
 	TArray<int32> BotVerts;
 	TArray<int32> TopVerts;
+	TArray<int32> RingBotVerts;
+	TArray<int32> RingTopVerts;
+	TArray<int32> FlangeInnerVerts;
+	TArray<int32> FlangeOuterVerts;
 	BotVerts.Reserve(NumSides);
 	TopVerts.Reserve(NumSides);
+	RingBotVerts.Reserve(NumSides);
+	RingTopVerts.Reserve(NumSides);
+	FlangeInnerVerts.Reserve(NumSides);
+	FlangeOuterVerts.Reserve(NumSides);
 
 	for (int32 i = 0; i < NumSides; ++i)
 	{
 		const double Angle = (static_cast<double>(i) / static_cast<double>(NumSides)) * UE_DOUBLE_TWO_PI;
-		const double X = FMath::Cos(Angle) * UnitRadiusCm;
-		const double Y = FMath::Sin(Angle) * UnitRadiusCm;
+		const double CosA = FMath::Cos(Angle);
+		const double SinA = FMath::Sin(Angle);
+		const double X = CosA * UnitRadiusCm;
+		const double Y = SinA * UnitRadiusCm;
 		BotVerts.Add(WallMesh.AppendVertex(FVector3d(X, Y, BottomZ)));
 		TopVerts.Add(WallMesh.AppendVertex(FVector3d(X, Y, TopZ)));
+		RingBotVerts.Add(
+		    WallMesh.AppendVertex(FVector3d(CosA * (UnitRadiusCm - 0.5), SinA * (UnitRadiusCm - 0.5), GroundBandBotZ)));
+		RingTopVerts.Add(
+		    WallMesh.AppendVertex(FVector3d(CosA * (UnitRadiusCm - 0.5), SinA * (UnitRadiusCm - 0.5), GroundBandTopZ)));
+		FlangeInnerVerts.Add(
+		    WallMesh.AppendVertex(FVector3d(CosA * (UnitRadiusCm * 0.985), SinA * (UnitRadiusCm * 0.985), 90.0)));
+		FlangeOuterVerts.Add(
+		    WallMesh.AppendVertex(FVector3d(CosA * (UnitRadiusCm * 1.015), SinA * (UnitRadiusCm * 1.015), 90.0)));
 	}
 
 	UE::Geometry::FDynamicMeshNormalOverlay* Normals = WallMesh.Attributes()->PrimaryNormals();
@@ -339,74 +361,90 @@ void AArenaHazardZoneActor::BuildProceduralBoundaryWallMesh()
 	UE::Geometry::FDynamicMeshColorOverlay* Colors = WallMesh.Attributes()->PrimaryColors();
 	UE::Geometry::FDynamicMeshMaterialAttribute* MatAttr = WallMesh.Attributes()->GetMaterialID();
 
-	const FVector4f WallTint = (MatchMode == EMatchMode::QuarterQuell48) ? FVector4f(0.88f, 0.72f, 0.16f, 0.30f)
-	                                                                     : FVector4f(0.95f, 0.30f, 0.12f, 0.28f);
+	const FVector4f WallTint = (MatchMode == EMatchMode::QuarterQuell48) ? FVector4f(0.76f, 0.14f, 0.96f, 1.0f)
+	                                                                     : FVector4f(0.96f, 0.12f, 0.42f, 1.0f);
+
+	auto EmitTri = [&](int32 A, int32 B, int32 C, const FVector3f& N, int32 MatID)
+	{
+		const int32 Tri = WallMesh.AppendTriangle(A, B, C);
+		if (Tri < 0)
+		{
+			return;
+		}
+		const int32 N0 = Normals->AppendElement(N);
+		const int32 N1 = Normals->AppendElement(N);
+		const int32 N2 = Normals->AppendElement(N);
+		Normals->SetTriangle(Tri, UE::Geometry::FIndex3i(N0, N1, N2));
+
+		const int32 U0 = UVs->AppendElement(FVector2f(0.0f, 0.0f));
+		const int32 U1 = UVs->AppendElement(FVector2f(1.0f, 0.0f));
+		const int32 U2 = UVs->AppendElement(FVector2f(0.5f, 1.0f));
+		UVs->SetTriangle(Tri, UE::Geometry::FIndex3i(U0, U1, U2));
+
+		const int32 C0 = Colors->AppendElement(WallTint);
+		const int32 C1 = Colors->AppendElement(WallTint);
+		const int32 C2 = Colors->AppendElement(WallTint);
+		Colors->SetTriangle(Tri, UE::Geometry::FIndex3i(C0, C1, C2));
+
+		if (MatAttr)
+		{
+			MatAttr->SetValue(Tri, MatID);
+		}
+	};
 
 	for (int32 i = 0; i < NumSides; ++i)
 	{
 		const int32 Next = (i + 1) % NumSides;
-		const int32 B0 = BotVerts[i];
-		const int32 B1 = BotVerts[Next];
-		const int32 T0 = TopVerts[i];
-		const int32 T1 = TopVerts[Next];
-
 		const double MidAngle = ((static_cast<double>(i) + 0.5) / static_cast<double>(NumSides)) * UE_DOUBLE_TWO_PI;
 		const FVector3f InwardN(static_cast<float>(-FMath::Cos(MidAngle)), static_cast<float>(-FMath::Sin(MidAngle)),
 		                        0.0f);
 
-		auto EmitTri = [&](int32 A, int32 B, int32 C)
-		{
-			const int32 Tri = WallMesh.AppendTriangle(A, B, C);
-			if (Tri < 0)
-			{
-				return;
-			}
-			const int32 N0 = Normals->AppendElement(InwardN);
-			const int32 N1 = Normals->AppendElement(InwardN);
-			const int32 N2 = Normals->AppendElement(InwardN);
-			Normals->SetTriangle(Tri, UE::Geometry::FIndex3i(N0, N1, N2));
+		// Main 320 m tall storm curtain (MatID 0)
+		EmitTri(BotVerts[i], BotVerts[Next], TopVerts[Next], InwardN, 0);
+		EmitTri(BotVerts[i], TopVerts[Next], TopVerts[i], InwardN, 0);
 
-			const int32 U0 = UVs->AppendElement(FVector2f(0.0f, 0.0f));
-			const int32 U1 = UVs->AppendElement(FVector2f(1.0f, 0.0f));
-			const int32 U2 = UVs->AppendElement(FVector2f(0.5f, 1.0f));
-			UVs->SetTriangle(Tri, UE::Geometry::FIndex3i(U0, U1, U2));
-
-			const int32 C0 = Colors->AppendElement(WallTint);
-			const int32 C1 = Colors->AppendElement(WallTint);
-			const int32 C2 = Colors->AppendElement(WallTint);
-			Colors->SetTriangle(Tri, UE::Geometry::FIndex3i(C0, C1, C2));
-
-			if (MatAttr)
-			{
-				MatAttr->SetValue(Tri, 0);
-			}
-		};
-
-		EmitTri(B0, B1, T1);
-		EmitTri(B0, T1, T0);
+		// Bright ground-contact vertical band + horizontal ring strip (MatID 1)
+		EmitTri(RingBotVerts[i], RingBotVerts[Next], RingTopVerts[Next], InwardN, 1);
+		EmitTri(RingBotVerts[i], RingTopVerts[Next], RingTopVerts[i], InwardN, 1);
+		EmitTri(FlangeInnerVerts[i], FlangeOuterVerts[i], FlangeOuterVerts[Next], FVector3f(0.0f, 0.0f, 1.0f), 1);
+		EmitTri(FlangeInnerVerts[i], FlangeOuterVerts[Next], FlangeInnerVerts[Next], FVector3f(0.0f, 0.0f, 1.0f), 1);
 	}
 
 	HazardWallMesh->SetMesh(MoveTemp(WallMesh));
 
-	// Two-sided translucent glowing perimeter curtain (zero sightline hard occlusion)
-	UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(
-	    nullptr, TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent"));
+	// Dedicated two-sided unlit/emissive translucent master material (reliable visibility in PIE from inside & outside)
+	UMaterialInterface* BaseMat =
+	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cornucopia/Materials/M_HazardEmissive.M_HazardEmissive"));
 	if (!BaseMat)
 	{
 		BaseMat = LoadObject<UMaterialInterface>(
-		    nullptr, TEXT("/Engine/EngineMaterials/PhAT_JointLimitMaterial.PhAT_JointLimitMaterial"));
+		    nullptr, TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent"));
 	}
 	if (BaseMat)
 	{
+		const FLinearColor CurtainColor = (MatchMode == EMatchMode::QuarterQuell48)
+		                                      ? FLinearColor(0.76f, 0.14f, 0.96f, 1.0f)
+		                                      : FLinearColor(0.96f, 0.12f, 0.42f, 1.0f);
+		const FLinearColor RingColor = (MatchMode == EMatchMode::QuarterQuell48)
+		                                   ? FLinearColor(0.94f, 0.35f, 1.00f, 1.0f)
+		                                   : FLinearColor(1.00f, 0.24f, 0.56f, 1.0f);
+
 		HazardWallMaterial = UMaterialInstanceDynamic::Create(BaseMat, this);
 		if (HazardWallMaterial)
 		{
-			const FLinearColor CurtainColor = (MatchMode == EMatchMode::QuarterQuell48)
-			                                      ? FLinearColor(0.78f, 0.92f, 0.16f, 0.22f)
-			                                      : FLinearColor(0.96f, 0.28f, 0.12f, 0.20f);
-			HazardWallMaterial->SetVectorParameterValue(FName(TEXT("TintColorAndOpacity")), CurtainColor);
-			HazardWallMaterial->SetVectorParameterValue(FName(TEXT("Color")), CurtainColor);
+			HazardWallMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), CurtainColor);
+			HazardWallMaterial->SetScalarParameterValue(FName(TEXT("EmissiveStrength")), 5.5f);
+			HazardWallMaterial->SetScalarParameterValue(FName(TEXT("Opacity")), 0.40f);
 			HazardWallMesh->SetMaterial(0, HazardWallMaterial);
+		}
+
+		HazardGroundRingMaterial = UMaterialInstanceDynamic::Create(BaseMat, this);
+		if (HazardGroundRingMaterial)
+		{
+			HazardGroundRingMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), RingColor);
+			HazardGroundRingMaterial->SetScalarParameterValue(FName(TEXT("EmissiveStrength")), 10.0f);
+			HazardGroundRingMaterial->SetScalarParameterValue(FName(TEXT("Opacity")), 0.78f);
+			HazardWallMesh->SetMaterial(1, HazardGroundRingMaterial);
 		}
 	}
 }

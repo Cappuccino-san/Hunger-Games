@@ -84,6 +84,9 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> BeaconMaterial;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BeaconCoreMaterial;
+
+	UPROPERTY(Transient)
 	TArray<TWeakObjectPtr<ALootPickupActor>> SpawnedSupplies;
 
 	FVector TargetGroundLocation = FVector::ZeroVector;

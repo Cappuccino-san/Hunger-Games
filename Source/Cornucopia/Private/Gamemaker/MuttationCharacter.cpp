@@ -193,20 +193,24 @@ void AMuttationCharacter::BuildProceduralHoundMesh()
 	HoundDynMesh.Attributes()->EnablePrimaryColors();
 	HoundDynMesh.Attributes()->EnableMaterialID();
 
-	const FVector4f HideC(0.11f, 0.10f, 0.12f, 1.0f);
-	const FVector4f ArmorC(0.24f, 0.22f, 0.20f, 1.0f);
-	const FVector4f EyeC(0.98f, 0.14f, 0.08f, 1.0f);
+	const FVector4f HideC(0.04f, 0.04f, 0.05f, 1.0f);
+	const FVector4f ArmorC(0.10f, 0.10f, 0.12f, 1.0f);
+	const FVector4f EyeC(1.00f, 0.06f, 0.04f, 1.0f);
 
-	// Muscular hound torso (+X forward)
+	// Muscular dark charcoal hound torso (+X forward)
 	AppendHoundBox(HoundDynMesh, FVector3d(0.0, 0.0, 56.0), FVector3d(44.0, 17.0, 18.0), HideC, 0);
 	// Armored shoulder crest
 	AppendHoundBox(HoundDynMesh, FVector3d(20.0, 0.0, 72.0), FVector3d(22.0, 19.0, 8.0), ArmorC, 1);
+	// Glowing crimson mane / dorsal spine accents for unmistakable silhouette contrast
+	AppendHoundBox(HoundDynMesh, FVector3d(32.0, 0.0, 83.0), FVector3d(9.0, 5.5, 6.0), EyeC, 2);
+	AppendHoundBox(HoundDynMesh, FVector3d(14.0, 0.0, 84.0), FVector3d(9.0, 5.0, 6.5), EyeC, 2);
+	AppendHoundBox(HoundDynMesh, FVector3d(-6.0, 0.0, 80.0), FVector3d(8.0, 4.5, 5.5), EyeC, 2);
 	// Head & predatory snout
 	AppendHoundBox(HoundDynMesh, FVector3d(52.0, 0.0, 68.0), FVector3d(16.0, 13.0, 12.0), HideC, 0);
 	AppendHoundBox(HoundDynMesh, FVector3d(72.0, 0.0, 62.0), FVector3d(12.0, 8.0, 7.0), ArmorC, 1);
-	// Glowing crimson predator eyes
-	AppendHoundBox(HoundDynMesh, FVector3d(62.0, -9.0, 72.0), FVector3d(3.0, 3.0, 2.5), EyeC, 2);
-	AppendHoundBox(HoundDynMesh, FVector3d(62.0, +9.0, 72.0), FVector3d(3.0, 3.0, 2.5), EyeC, 2);
+	// Bright glowing crimson predator eyes
+	AppendHoundBox(HoundDynMesh, FVector3d(63.0, -9.5, 73.0), FVector3d(4.0, 4.0, 3.2), EyeC, 2);
+	AppendHoundBox(HoundDynMesh, FVector3d(63.0, +9.5, 73.0), FVector3d(4.0, 4.0, 3.2), EyeC, 2);
 	// Four muscular legs
 	AppendHoundBox(HoundDynMesh, FVector3d(28.0, -14.0, 24.0), FVector3d(7.0, 6.0, 24.0), HideC, 0);
 	AppendHoundBox(HoundDynMesh, FVector3d(28.0, +14.0, 24.0), FVector3d(7.0, 6.0, 24.0), HideC, 0);
@@ -222,17 +226,29 @@ void AMuttationCharacter::BuildProceduralHoundMesh()
 		HoundMaterials.Reset();
 		UMaterialInterface* BaseMat =
 		    LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+		UMaterialInterface* EmissiveMat = LoadObject<UMaterialInterface>(
+		    nullptr, TEXT("/Game/Cornucopia/Materials/M_HazardEmissive.M_HazardEmissive"));
 		const FLinearColor Colors[3] = {
-		    FLinearColor(0.11f, 0.10f, 0.12f, 1.0f),
-		    FLinearColor(0.24f, 0.22f, 0.20f, 1.0f),
-		    FLinearColor(0.98f, 0.14f, 0.08f, 1.0f),
+		    FLinearColor(0.04f, 0.04f, 0.05f, 1.0f),
+		    FLinearColor(0.10f, 0.10f, 0.12f, 1.0f),
+		    FLinearColor(1.00f, 0.06f, 0.04f, 1.0f),
 		};
 		for (int32 s = 0; s < 3; ++s)
 		{
-			UMaterialInstanceDynamic* MID = BaseMat ? UMaterialInstanceDynamic::Create(BaseMat, this) : nullptr;
+			UMaterialInterface* SlotMat = (s == 2 && EmissiveMat) ? EmissiveMat : BaseMat;
+			UMaterialInstanceDynamic* MID = SlotMat ? UMaterialInstanceDynamic::Create(SlotMat, this) : nullptr;
 			if (MID)
 			{
-				MID->SetVectorParameterValue(FName(TEXT("Color")), Colors[s]);
+				if (s == 2 && EmissiveMat)
+				{
+					MID->SetVectorParameterValue(FName(TEXT("TintColor")), Colors[s]);
+					MID->SetScalarParameterValue(FName(TEXT("EmissiveStrength")), 10.0f);
+					MID->SetScalarParameterValue(FName(TEXT("Opacity")), 1.0f);
+				}
+				else
+				{
+					MID->SetVectorParameterValue(FName(TEXT("Color")), Colors[s]);
+				}
 				HoundVisualMesh->SetMaterial(s, MID);
 			}
 			HoundMaterials.Add(MID);
