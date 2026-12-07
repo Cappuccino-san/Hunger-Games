@@ -275,24 +275,8 @@ void UBTTask_EvaluateCornucopiaRush::TickTask(UBehaviorTreeComponent& OwnerComp,
 			return;
 		}
 
-		const float DistCm =
-		    static_cast<float>(FVector::Dist2D(Tribute->GetActorLocation(), ReservedLoot->GetActorLocation()));
-		if (DistCm <= UInventoryComponent::DefaultInteractRadiusCm)
+		if (AICon->NavigateTowardLoot(ReservedLoot, /*bShouldSprint=*/true))
 		{
-			if (UInventoryComponent* Inv = Tribute->GetInventoryComponent())
-			{
-				const bool bWasUnarmed = (Tribute->GetEquippedWeaponArchetype() == ECornucopiaWeaponArchetype::Unarmed);
-				const FName PickedId = ReservedLoot->GetItemID();
-				const FName PickedCat = ReservedLoot->GetCategory();
-				if (Inv->PickupWorldLoot(ReservedLoot))
-				{
-					if (bWasUnarmed && PickedCat == FName(TEXT("Weapon")))
-					{
-						Tribute->EquipWeaponById(PickedId, /*bGrantStarterAmmo=*/false);
-					}
-				}
-			}
-
 			AICon->ReleaseCurrentLootReservation();
 
 			// If armed, either grab one quick supply or finish opening rush
@@ -304,8 +288,6 @@ void UBTTask_EvaluateCornucopiaRush::TickTask(UBehaviorTreeComponent& OwnerComp,
 			FinishLatentTask(OwnerComp, EBTNodeResult::Succeeded);
 			return;
 		}
-
-		AICon->NavigateTowardLocation(ReservedLoot->GetActorLocation(), 180.0f, /*bShouldSprint=*/true);
 	}
 	else
 	{
@@ -409,27 +391,12 @@ void UBTTask_ScavengeLoot::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* /*
 		return;
 	}
 
-	const float DistCm =
-	    static_cast<float>(FVector::Dist2D(Tribute->GetActorLocation(), TargetLoot->GetActorLocation()));
-	if (DistCm <= UInventoryComponent::DefaultInteractRadiusCm)
+	const bool bSprint = (Tribute->GetEquippedWeaponArchetype() == ECornucopiaWeaponArchetype::Unarmed);
+	if (AICon->NavigateTowardLoot(TargetLoot, bSprint))
 	{
-		if (UInventoryComponent* Inv = Tribute->GetInventoryComponent())
-		{
-			const bool bWasUnarmed = (Tribute->GetEquippedWeaponArchetype() == ECornucopiaWeaponArchetype::Unarmed);
-			const FName PickedId = TargetLoot->GetItemID();
-			const FName PickedCat = TargetLoot->GetCategory();
-			if (Inv->PickupWorldLoot(TargetLoot) && bWasUnarmed && PickedCat == FName(TEXT("Weapon")))
-			{
-				Tribute->EquipWeaponById(PickedId, /*bGrantStarterAmmo=*/false);
-			}
-		}
 		AICon->ReleaseCurrentLootReservation();
 		FinishLatentTask(OwnerComp, EBTNodeResult::Succeeded);
-		return;
 	}
-
-	const bool bSprint = (Tribute->GetEquippedWeaponArchetype() == ECornucopiaWeaponArchetype::Unarmed);
-	AICon->NavigateTowardLocation(TargetLoot->GetActorLocation(), 180.0f, bSprint);
 }
 
 EBTNodeResult::Type UBTTask_ScavengeLoot::AbortTask(UBehaviorTreeComponent& OwnerComp, uint8* /*NodeMemory*/)

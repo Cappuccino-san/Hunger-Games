@@ -2,11 +2,13 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Arena/ArenaBiomeScatterActor.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/ArenaHazardZoneActor.h"
 #include "Arena/ArenaTerrainChunk.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/DynamicMeshComponent.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Core/CornucopiaTypes.h"
 #include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
@@ -19,6 +21,8 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/App.h"
+#include "PCGGraph.h"
 
 namespace
 {
@@ -229,6 +233,191 @@ bool FCornucopiaM4TextureCeilingAuditTest::RunTest(const FString& /*Parameters*/
 	}
 
 	TestEqual(TEXT("Zero project/external textures exceed 2048 px ceiling"), Violations, 0);
+	return true;
+}
+
+// ============================================================================
+// Test 3: [M4.02] PCG_ArenaBiomeScatter Asset, 5-Biome Determinism, Exclusion Zones & HISM Cull Budget
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM4BiomePCGScatterTest,
+                                 "Cornucopia.M4.BiomePCGScatterExclusionAndHISMBudget", CornucopiaM4VisualTestFlags)
+
+bool FCornucopiaM4BiomePCGScatterTest::RunTest(const FString& /*Parameters*/)
+{
+	// 1. Verify /Game/Cornucopia/PCG/PCG_ArenaBiomeScatter loads cleanly
+	UPCGGraphInterface* PCGGraph = LoadObject<UPCGGraphInterface>(
+	    nullptr, TEXT("/Game/Cornucopia/PCG/PCG_ArenaBiomeScatter.PCG_ArenaBiomeScatter"));
+	TestNotNull(TEXT("PCG_ArenaBiomeScatter asset loads cleanly"), PCGGraph);
+
+	// 2. Generate full 64-chunk arena on Seed 1001 and wait for collision-cook completion
+	FScopedM4VisualTestWorld Env;
+	UArenaGeneratorSubsystem* ArenaGen = Env.World ? Env.World->GetSubsystem<UArenaGeneratorSubsystem>() : nullptr;
+	TestNotNull(TEXT("UArenaGeneratorSubsystem exists"), ArenaGen);
+	if (!ArenaGen)
+	{
+		return false;
+	}
+
+	ArenaGen->GenerateArena(1001, EMatchMode::Standard24);
+	for (int32 Step = 0; Step < 200 && !ArenaGen->IsArenaReadyForSpawns(); ++Step)
+	{
+		FApp::SetDeltaTime(0.02f);
+		++GFrameCounter;
+		Env.World->Tick(LEVELTICK_All, 0.02f);
+	}
+	TestTrue(TEXT("Arena 64/64 collision cook completed before PCG scatter"), ArenaGen->IsArenaReadyForSpawns());
+
+	// 24 launch podium coordinates on 45 m ring
+	TArray<FVector> PodiumLocs;
+	PodiumLocs.Reserve(24);
+	for (int32 i = 0; i < 24; ++i)
+	{
+		const float Ang = (static_cast<float>(i) / 24.0f) * UE_TWO_PI;
+		PodiumLocs.Add(FVector(FMath::Cos(Ang) * 4500.0f, FMath::Sin(Ang) * 4500.0f, 0.0f));
+	}
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AArenaBiomeScatterActor* ScatterActor = Env.World->SpawnActor<AArenaBiomeScatterActor>(
+	    AArenaBiomeScatterActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("AArenaBiomeScatterActor spawned"), ScatterActor);
+	if (!ScatterActor)
+	{
+		return false;
+	}
+
+	// Run A on Seed 1001
+	TestTrue(TEXT("GenerateBiomeScatter(Seed=1001, Standard24) succeeded"),
+	         ScatterActor->GenerateBiomeScatter(1001, EMatchMode::Standard24, PodiumLocs));
+	const FBiomeScatterStats StatsA = ScatterActor->GetScatterStats();
+
+	TestTrue(TEXT("Seed 1001 spawned substantial HISM instances (> 500)"), StatsA.TotalInstances > 500);
+	TestTrue(TEXT("Total HISM components strictly within <= 350 budget"),
+	         StatsA.TotalHISMComponents > 0 &&
+	             StatsA.TotalHISMComponents <= AArenaBiomeScatterActor::MaxHISMDrawCallBudget);
+
+	// Verify every biome present in Seed 1001's Voronoi sites spawned distinct HISM instances (> 0)
+	TSet<EBiomeArchetype> ActiveSeed1001Biomes;
+	for (const FBiomeVoronoiSite& Site : ArenaGen->GetVoronoiSites())
+	{
+		ActiveSeed1001Biomes.Add(Site.BiomeType);
+	}
+	for (const EBiomeArchetype Biome : ActiveSeed1001Biomes)
+	{
+		int32 BiomeCount = 0;
+		switch (Biome)
+		{
+		case EBiomeArchetype::DensePineForest:
+			BiomeCount = StatsA.PineForestInstances;
+			break;
+		case EBiomeArchetype::RiverGorge:
+			BiomeCount = StatsA.RiverGorgeInstances;
+			break;
+		case EBiomeArchetype::RockyHighlandRuins:
+			BiomeCount = StatsA.HighlandRuinsInstances;
+			break;
+		case EBiomeArchetype::ScorchedBasin:
+			BiomeCount = StatsA.ScorchedBasinInstances;
+			break;
+		case EBiomeArchetype::MistyMarsh:
+			BiomeCount = StatsA.MistyMarshInstances;
+			break;
+		default:
+			break;
+		}
+		TestTrue(
+		    FString::Printf(TEXT("Seed 1001 active biome %d spawned > 0 HISM instances"), static_cast<int32>(Biome)),
+		    BiomeCount > 0);
+	}
+
+	// 3. Audit EVERY HISM instance for clearing exclusion, podium exclusion, and non-zero EndCullDistance ceilings
+	const float ClearingMinCm = ArenaGen->GetClearingRadiusCm() + AArenaBiomeScatterActor::ClearingExclusionBufferCm;
+	int32 ClearingIntrusions = 0;
+	int32 PodiumIntrusions = 0;
+	int32 InvalidCullHISMs = 0;
+
+	for (const TObjectPtr<UHierarchicalInstancedStaticMeshComponent>& HISM : ScatterActor->GetScatterHISMs())
+	{
+		if (!IsValid(HISM))
+		{
+			continue;
+		}
+		if (HISM->InstanceEndCullDistance <= 0 ||
+		    HISM->InstanceEndCullDistance > AArenaBiomeScatterActor::CanopyEndCullCm)
+		{
+			++InvalidCullHISMs;
+		}
+
+		const int32 Count = HISM->GetInstanceCount();
+		for (int32 idx = 0; idx < Count; ++idx)
+		{
+			FTransform InstXform;
+			if (!HISM->GetInstanceTransform(idx, InstXform, /*bWorldSpace=*/true))
+			{
+				continue;
+			}
+			const FVector Loc = InstXform.GetLocation();
+			if (Loc.Size2D() < ClearingMinCm - 1.0f)
+			{
+				++ClearingIntrusions;
+			}
+			for (const FVector& PodiumLoc : PodiumLocs)
+			{
+				if (FVector::Dist2D(Loc, PodiumLoc) < AArenaBiomeScatterActor::PodiumExclusionRadiusCm - 1.0f)
+				{
+					++PodiumIntrusions;
+					break;
+				}
+			}
+		}
+	}
+
+	TestEqual(TEXT("Zero PCG HISM instances intrude into Cornucopia clearing + buffer"), ClearingIntrusions, 0);
+	TestEqual(TEXT("Zero PCG HISM instances intrude into any podium 10 m safety radius"), PodiumIntrusions, 0);
+	TestEqual(TEXT("Every HISM enforces non-zero EndCullDistance <= 320 m"), InvalidCullHISMs, 0);
+
+	// 4. Re-run Seed 1001 -> must be bit-identical
+	TestTrue(TEXT("Second Seed 1001 scatter run succeeded"),
+	         ScatterActor->GenerateBiomeScatter(1001, EMatchMode::Standard24, PodiumLocs));
+	const FBiomeScatterStats StatsB = ScatterActor->GetScatterStats();
+	TestEqual(TEXT("Seed 1001 ScatterHash bit-identical across runs"), StatsB.ScatterHash, StatsA.ScatterHash);
+	TestEqual(TEXT("Seed 1001 TotalInstances identical across runs"), StatsB.TotalInstances, StatsA.TotalInstances);
+
+	// 5. Verify QuarterQuell48 spawns toxic flora HISM instances
+	TestTrue(TEXT("QuarterQuell48 scatter succeeded"),
+	         ScatterActor->GenerateBiomeScatter(1001, EMatchMode::QuarterQuell48, PodiumLocs));
+	TestTrue(TEXT("QuarterQuell48 spawns QuarterQuellToxicInstances > 0"),
+	         ScatterActor->GetScatterStats().QuarterQuellToxicInstances > 0);
+
+	// 6. Verify all 5 DT_ArenaBiomes archetypes spawn distinct HISM instances across multi-seed sweep (1001..1006)
+	int32 TotalByBiome[5] = {StatsA.PineForestInstances, StatsA.RiverGorgeInstances, StatsA.HighlandRuinsInstances,
+	                         StatsA.ScorchedBasinInstances, StatsA.MistyMarshInstances};
+	for (int32 Seed = 1002; Seed <= 1006; ++Seed)
+	{
+		ArenaGen->GenerateArena(Seed, EMatchMode::Standard24);
+		for (int32 Step = 0; Step < 200 && !ArenaGen->IsArenaReadyForSpawns(); ++Step)
+		{
+			FApp::SetDeltaTime(0.02f);
+			++GFrameCounter;
+			Env.World->Tick(LEVELTICK_All, 0.02f);
+		}
+		if (ArenaGen->IsArenaReadyForSpawns() &&
+		    ScatterActor->GenerateBiomeScatter(Seed, EMatchMode::Standard24, PodiumLocs))
+		{
+			const FBiomeScatterStats S = ScatterActor->GetScatterStats();
+			TotalByBiome[0] += S.PineForestInstances;
+			TotalByBiome[1] += S.RiverGorgeInstances;
+			TotalByBiome[2] += S.HighlandRuinsInstances;
+			TotalByBiome[3] += S.ScorchedBasinInstances;
+			TotalByBiome[4] += S.MistyMarshInstances;
+		}
+	}
+	TestTrue(TEXT("Pine Forest spawned distinct HISM instances across seeds 1001-1006"), TotalByBiome[0] > 0);
+	TestTrue(TEXT("River Gorge spawned distinct HISM instances across seeds 1001-1006"), TotalByBiome[1] > 0);
+	TestTrue(TEXT("Highland Ruins spawned distinct HISM instances across seeds 1001-1006"), TotalByBiome[2] > 0);
+	TestTrue(TEXT("Scorched Basin spawned distinct HISM instances across seeds 1001-1006"), TotalByBiome[3] > 0);
+	TestTrue(TEXT("Misty Marsh spawned distinct HISM instances across seeds 1001-1006"), TotalByBiome[4] > 0);
+
 	return true;
 }
 

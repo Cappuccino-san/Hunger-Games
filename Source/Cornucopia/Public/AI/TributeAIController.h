@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AIController.h"
+#include "Arena/CornucopiaGenerator.h"
 #include "Core/CornucopiaTypes.h"
 #include "Perception/AIPerceptionTypes.h"
 #include "TributeAIController.generated.h"
@@ -160,6 +161,26 @@ public:
 	/** Stops movement and resets sprint intent cleanly. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI|Navigation")
 	void HaltMovement();
+
+	/** Practical pickup reach (<= 220 cm XY, <= 150 cm Z). Picks up Loot via inventory when in reach. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI|Loot")
+	bool TryPickupReservedLoot(ALootPickupActor* Loot);
+
+	/** Walkable deck approach point for loot (projects pedestal-top loot off the blocking pedestal onto the deck). */
+	FVector ComputeLootApproachPoint(const ALootPickupActor* Loot) const;
+
+	/** Picks up Loot if in reach, else navigates (2-stage stair climb + deck projection). Returns true if picked up. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI|Loot")
+	bool NavigateTowardLoot(ALootPickupActor* Loot, bool bShouldSprint);
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|AI|Loot")
+	int32 GetTotalLootPickups() const { return TotalLootPickups; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|AI|Navigation")
+	int32 GetStairClimbStage() const { return StairClimbStage; }
+
+	static constexpr float PickupReachXYCm = 220.0f;
+	static constexpr float PickupReachZCm = 150.0f;
 
 	/** Resets unstuck watchdog anchor (called on Tier-2 wake-up, podium release, or explicit state transitions). */
 	void ResetUnstuckWatchdog();
@@ -363,6 +384,11 @@ private:
 	int32 StuckAgentFlagCount = 0;
 	float StepRecoveryCooldownRemaining = 0.0f;
 	float ForwardBlockageElapsed = 0.0f;
+	int32 StairClimbStage = 0;
+	int32 TotalLootPickups = 0;
+	FStairEntrywayInfo CommittedEntryway;
+	double DirectSteerUntilWorldTime = -100.0;
+	bool bCrowdAvoidanceRelaxed = false;
 	bool bUnstuckAnchorInitialized = false;
 
 	// Active NavMesh/Waypoint movement tracking

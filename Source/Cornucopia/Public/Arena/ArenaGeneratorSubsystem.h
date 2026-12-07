@@ -153,6 +153,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
 	EBiomeArchetype SampleBiomeAtWorldXY(float WorldX, float WorldY) const;
 
+	/** Returns true if (WorldX, WorldY) lies within any radial foot trail corridor + ExtraMarginCm. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	bool IsPointNearRadialTrail(float WorldX, float WorldY, float ExtraMarginCm = 350.0f) const;
+
 	const TArray<FBiomeVoronoiSite>& GetVoronoiSites() const { return VoronoiSites; }
 	const TArray<TObjectPtr<AArenaTerrainChunk>>& GetTerrainChunks() const { return TerrainChunks; }
 	const TArray<uint8>& GetBiomeGrid512() const { return BiomeGrid512; }

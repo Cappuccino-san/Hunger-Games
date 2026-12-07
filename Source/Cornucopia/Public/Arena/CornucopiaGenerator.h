@@ -23,10 +23,10 @@ struct CORNUCOPIA_API FStairEntrywayInfo
 	GENERATED_BODY()
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
-	FVector OuterApproachWorld = FVector::ZeroVector;
+	FVector BottomEntryLocation = FVector::ZeroVector;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
-	FVector TopLandingWorld = FVector::ZeroVector;
+	FVector TopLandingLocation = FVector::ZeroVector;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
 	FVector InwardDir2D = FVector::ForwardVector;
@@ -239,6 +239,14 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
 	float GetPlinthOuterRadiusCm() const { return ActivePlinthBounds.OuterPointRadiusCm; }
+
+	/** Clamps/projects WorldLocation onto the nearest walkable plinth deck floor point (for pedestal-top loot). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	FVector ProjectToWalkablePlinthDeck(const FVector& WorldLocation) const;
+
+	/** Forces Recast NavMesh octree update + dirty area rebuild across the full Cornucopia bounding box. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Arena")
+	void ForceNavMeshConnectivityRebuild();
 
 	/** Deterministically computes the scaled loot slot count for a given archetype row and match mode. */
 	static void ComputeModeScaledRingCounts(const FCornucopiaArchetypeRow& ArchetypeRow, EMatchMode Mode,

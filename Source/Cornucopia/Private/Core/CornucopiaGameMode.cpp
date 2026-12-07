@@ -2,6 +2,7 @@
 #include "AI/AISignificanceSubsystem.h"
 #include "AI/TributeAIController.h"
 #include "AI/TributeTrustSubsystem.h"
+#include "Arena/ArenaBiomeScatterActor.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/ArenaHazardZoneActor.h"
 #include "Arena/CornucopiaGenerator.h"
@@ -285,6 +286,10 @@ void ACornucopiaGameMode::StartMatchFromMenu(EMatchMode SelectedMode, int32 Sele
 	{
 		CornucopiaGenerator->ClearGeneratedCornucopia();
 	}
+	if (IsValid(BiomeScatterActor))
+	{
+		BiomeScatterActor->ClearBiomeScatter();
+	}
 
 	// Respawn local player pawn cleanly so all GAS vitals/tags/inventory/ragdoll states start pristine.
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
@@ -452,9 +457,32 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 	       TEXT("ACornucopiaGameMode Stage 2 complete: Archetype=%s | SpawnedLoot=%d | LootManifestHash=%s"),
 	       *ArchetypeRowName, SpawnedLootCount, *LootManifestHash);
 
-	// Stage 3: Place 24 (Standard24) or 48 (QuarterQuell48) radial podium blocks, seat player & AI tributes,
-	// initialize N x N UTributeTrustSubsystem, & start countdown.
+	// Stage 3: Place 24 (Standard24) or 48 (QuarterQuell48) radial podium blocks, scatter collision-gated PCG biome
+	// props with clearing+podium exclusions, seat player & AI tributes, initialize Trust matrix, & start countdown.
 	PlacePodiums();
+	if (UWorld* ScatterWorld = GetWorld())
+	{
+		if (!IsValid(BiomeScatterActor))
+		{
+			FActorSpawnParameters ScatterParams;
+			ScatterParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			BiomeScatterActor = ScatterWorld->SpawnActor<AArenaBiomeScatterActor>(
+			    AArenaBiomeScatterActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, ScatterParams);
+		}
+		if (IsValid(BiomeScatterActor))
+		{
+			TArray<FVector> PodiumLocs;
+			PodiumLocs.Reserve(SpawnedPodiums.Num());
+			for (const TObjectPtr<APodiumActor>& Podium : SpawnedPodiums)
+			{
+				if (IsValid(Podium))
+				{
+					PodiumLocs.Add(Podium->GetActorLocation());
+				}
+			}
+			BiomeScatterActor->GenerateBiomeScatter(MatchConfig.MatchSeed, MatchConfig.MatchMode, PodiumLocs);
+		}
+	}
 	SeatPlayerTributesOnPodiums();
 	SpawnAITributesOnPodiums();
 	if (bAutoSoakAllBots)

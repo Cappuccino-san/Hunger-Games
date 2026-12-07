@@ -567,4 +567,132 @@ bool FCornucopiaM3MatchSpawningTest::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+// ============================================================================
+// 5. Bot 2-Stage Stair Climb & Center (Pedestal) / Mid / Outer Cornucopia Loot Pickup
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM3PlinthPathingAndLootTest,
+                                 "Cornucopia.M3.BotCornucopiaPlinthPathingAndLootPickup", CornucopiaM3AITestFlags)
+
+bool FCornucopiaM3PlinthPathingAndLootTest::RunTest(const FString& /*Parameters*/)
+{
+	FScopedM3AITestWorld Harness;
+
+	ACornucopiaGenerator* Gen = Harness.World->SpawnActor<ACornucopiaGenerator>(
+	    ACornucopiaGenerator::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
+	TestNotNull(TEXT("ACornucopiaGenerator spawned"), Gen);
+	if (!Gen)
+	{
+		return false;
+	}
+
+	TestTrue(TEXT("GenerateForMatch(Seed=1001, Standard24) succeeded"),
+	         Gen->GenerateForMatch(1001, EMatchMode::Standard24));
+	TestTrue(TEXT("Cornucopia recorded >= 4 stair entryways"), Gen->GetStairEntryways().Num() >= 4);
+
+	const float DeckZ = Gen->GetPlinthDeckWorldZ();
+	ALootPickupActor* CenterTarget = nullptr;
+	ALootPickupActor* MidTarget = nullptr;
+	ALootPickupActor* OuterTarget = nullptr;
+
+	for (const FSpawnedLootRecord& Rec : Gen->GetSpawnedLootRecords())
+	{
+		ALootPickupActor* Pickup = Rec.PickupActor.Get();
+		if (!IsValid(Pickup) || Pickup->IsConsumed())
+		{
+			continue;
+		}
+		if (Rec.LootTier == FName(TEXT("Center")))
+		{
+			// Prefer a raised pedestal item when available so pedestal-top reachability is explicitly proven
+			if (!CenterTarget || Rec.WorldLocation.Z > DeckZ + 12.0f)
+			{
+				CenterTarget = Pickup;
+			}
+		}
+		else if (Rec.LootTier == FName(TEXT("Mid")) && !MidTarget)
+		{
+			MidTarget = Pickup;
+		}
+		else if (Rec.LootTier == FName(TEXT("Outer")) && !OuterTarget)
+		{
+			OuterTarget = Pickup;
+		}
+	}
+
+	TestNotNull(TEXT("Found Center Cornucopia loot target"), CenterTarget);
+	TestNotNull(TEXT("Found Mid Cornucopia loot target"), MidTarget);
+	TestNotNull(TEXT("Found Outer Cornucopia loot target"), OuterTarget);
+	if (!CenterTarget || !MidTarget || !OuterTarget)
+	{
+		return false;
+	}
+
+	ALootPickupActor* Targets[3] = {CenterTarget, MidTarget, OuterTarget};
+	const TCHAR* TierLabels[3] = {TEXT("Center"), TEXT("Mid"), TEXT("Outer")};
+	ATributeCharacter* Bots[3] = {nullptr, nullptr, nullptr};
+	ATributeAIController* Ctrls[3] = {nullptr, nullptr, nullptr};
+	float MaxBotZ[3] = {0.0f, 0.0f, 0.0f};
+	bool bPickedUp[3] = {false, false, false};
+
+	const TArray<FStairEntrywayInfo>& Entryways = Gen->GetStairEntryways();
+	for (int32 i = 0; i < 3; ++i)
+	{
+		// Spawn each bot outside the Star Plinth near the stair entryway closest to its target loot
+		FStairEntrywayInfo Entry = Entryways[i % Entryways.Num()];
+		Gen->FindNearestStairEntryway(Targets[i]->GetActorLocation(), Entry);
+		const FVector OutwardDir = (-Entry.InwardDir2D).GetSafeNormal2D();
+		const FVector SpawnLoc = Entry.BottomEntryLocation + OutwardDir * 240.0f + FVector(0.0f, 0.0f, 96.0f);
+		const FRotator InwardRot = Entry.InwardDir2D.Rotation();
+
+		Bots[i] = Harness.SpawnPossessedAIBot(i + 1, 1001, SpawnLoc, InwardRot, Ctrls[i]);
+		TestNotNull(FString::Printf(TEXT("%s rush bot spawned"), TierLabels[i]), Bots[i]);
+		TestNotNull(FString::Printf(TEXT("%s rush controller spawned"), TierLabels[i]), Ctrls[i]);
+		if (!Bots[i] || !Ctrls[i])
+		{
+			return false;
+		}
+		Bots[i]->ReleaseFromPodium();
+		if (UBrainComponent* Brain = Ctrls[i]->GetBrainComponent())
+		{
+			Brain->StopLogic(TEXT("DirectPathingTestControl"));
+		}
+	}
+
+	// Simulate up to 14.0 s at 50 Hz (1 NavigateTowardLoot call per tick) driving 2-stage stair climb + pedestal reach
+	for (int32 Step = 0; Step < 700; ++Step)
+	{
+		bool bAllDone = true;
+		for (int32 i = 0; i < 3; ++i)
+		{
+			const float FootZ =
+			    static_cast<float>(Bots[i]->GetActorLocation().Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
+			MaxBotZ[i] = FMath::Max(MaxBotZ[i], FootZ);
+			if (!bPickedUp[i])
+			{
+				bAllDone = false;
+				if (Ctrls[i]->NavigateTowardLoot(Targets[i], /*bShouldSprint=*/true))
+				{
+					bPickedUp[i] = true;
+				}
+			}
+		}
+		if (bAllDone)
+		{
+			break;
+		}
+		Harness.TickWorld(0.02f, 0.02f);
+	}
+
+	for (int32 i = 0; i < 3; ++i)
+	{
+		TestTrue(FString::Printf(TEXT("%s bot ascended onto Star Plinth (MaxFootZ=%.1f >= DeckZ-25=%.1f)"),
+		                         TierLabels[i], MaxBotZ[i], DeckZ - 25.0f),
+		         MaxBotZ[i] >= DeckZ - 25.0f);
+		TestTrue(FString::Printf(TEXT("%s bot picked up target Cornucopia ALootPickupActor"), TierLabels[i]),
+		         bPickedUp[i] && Targets[i]->IsConsumed() && Ctrls[i]->GetTotalLootPickups() >= 1);
+	}
+
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

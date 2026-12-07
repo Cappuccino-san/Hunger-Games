@@ -1107,60 +1107,91 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 	ActiveMoveDestination = Destination;
 	bHasActiveMoveDestination = true;
 
-	// Cornucopia Star-Plinth Stair Centerline Routing: when a bot outside the Star Plinth targets loot on the plinth
-	// deck, steer first toward the nearest stair entryway centerline rather than straight into the vertical plinth wall
-	// or stair side.
+	// Cornucopia Star-Plinth 2-Stage Stair Climb: when a bot outside/below the plinth targets loot on the plinth deck,
+	// commit to BottomEntryLocation -> TopLandingLocation (until BotZ >= DeckZ - 25 cm and inside the plinth) before
+	// steering straight to the loot, preventing diagonal cut-ins into stair cheeks or plinth walls.
 	FVector EffectiveDestination = Destination;
-	if (const ACornucopiaGenerator* Gen = FindCornucopiaGenerator())
+	bool bStairChainActive = false;
+	if (const ACornucopiaGenerator* Gen = FindCornucopiaGenerator(); Gen && Gen->IsGenerated())
 	{
-		if (Gen->IsGenerated())
-		{
-			const bool bBotOnPlinth =
-			    Gen->IsLocationOnWalkablePlinth(CurrentLoc) && (CurrentLoc.Z >= Gen->GetPlinthDeckWorldZ() - 18.0f);
-			const bool bDestOnPlinth =
-			    Gen->IsLocationOnWalkablePlinth(Destination) ||
-			    (Destination.Z >= Gen->GetPlinthDeckWorldZ() - 18.0f &&
-			     FVector::Dist2D(Destination, Gen->GetActorLocation()) <= Gen->GetPlinthOuterRadiusCm() + 45.0f);
+		const float DeckZ = Gen->GetPlinthDeckWorldZ();
+		const float FootZ = static_cast<float>(CurrentLoc.Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
+		const bool bBotOnDeck = Gen->IsLocationOnWalkablePlinth(CurrentLoc) && (FootZ >= DeckZ - 25.0f);
+		const bool bDestOnPlinth =
+		    Gen->IsLocationOnWalkablePlinth(Destination) ||
+		    (Destination.Z >= DeckZ - 25.0f &&
+		     FVector::Dist2D(Destination, Gen->GetActorLocation()) <= Gen->GetPlinthOuterRadiusCm() + 45.0f);
 
-			if (!bBotOnPlinth && bDestOnPlinth)
+		if (bBotOnDeck || !bDestOnPlinth)
+		{
+			StairClimbStage = 0;
+		}
+		else
+		{
+			bStairChainActive = true;
+			if (StairClimbStage == 0)
 			{
 				FStairEntrywayInfo Entryway;
 				if (Gen->FindNearestStairEntryway(CurrentLoc, Entryway))
 				{
-					const FVector Seg = Entryway.TopLandingWorld - Entryway.OuterApproachWorld;
-					const float SegLen = static_cast<float>(Seg.Size2D());
-					const FVector SegDir = (SegLen > KINDA_SMALL_NUMBER) ? Seg.GetSafeNormal2D() : Entryway.InwardDir2D;
-					const FVector Rel = CurrentLoc - Entryway.OuterApproachWorld;
-					const float Along = static_cast<float>(FVector::DotProduct(FVector(Rel.X, Rel.Y, 0.0), SegDir));
-					const FVector LateralVec = FVector(Rel.X, Rel.Y, 0.0) - SegDir * Along;
-					const float LateralDist = static_cast<float>(LateralVec.Size2D());
-
-					const bool bInStairCorridor =
-					    (Along >= -80.0f && Along <= SegLen + 40.0f && LateralDist <= Entryway.StairWidthCm * 0.42f);
-					if (!bInStairCorridor)
-					{
-						EffectiveDestination = Entryway.OuterApproachWorld;
-					}
-					else if (CurrentLoc.Z < Gen->GetPlinthDeckWorldZ() - 18.0f)
-					{
-						EffectiveDestination = Entryway.TopLandingWorld;
-					}
+					CommittedEntryway = Entryway;
+					StairClimbStage = 1;
 				}
+				else
+				{
+					bStairChainActive = false;
+				}
+			}
+			if (StairClimbStage == 1)
+			{
+				if (FVector::Dist2D(CurrentLoc, CommittedEntryway.BottomEntryLocation) <= 240.0f)
+				{
+					StairClimbStage = 2;
+				}
+				else
+				{
+					EffectiveDestination = CommittedEntryway.BottomEntryLocation;
+				}
+			}
+			if (StairClimbStage == 2)
+			{
+				EffectiveDestination = CommittedEntryway.TopLandingLocation;
 			}
 		}
 	}
 
-	// Manage sprint gait safely (never sprint while consuming/crafting/exhausted/overloaded)
-	const bool bCanSprint = bShouldSprint && !Tribute->IsConsuming() && !Tribute->IsCrafting() &&
-	                        Tribute->GetEncumbranceRatio() < 1.0f && Tribute->GetLocomotionStamina() > 24.0f;
-	Tribute->SetAIWantsToSprint(bCanSprint);
-
-	// Prefer RecastNavMesh MoveToLocation when NavData covers the bot; fall back cleanly to WaypointGraph / direct
-	// locomotion when NavMesh tiles are building or absent in minimal headless worlds so bots never stall!
-	bool bUsedNavMesh = false;
-	if (UWorld* World = GetWorld())
+	// De-gridlock: relax crowd avoidance/separation on stair runs so multiple rushing bots flow smoothly up the steps.
+	if (UCrowdFollowingComponent* CrowdComp = Cast<UCrowdFollowingComponent>(GetPathFollowingComponent()))
 	{
-		if (UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World))
+		if (bStairChainActive != bCrowdAvoidanceRelaxed)
+		{
+			CrowdComp->SetCrowdSeparation(!bStairChainActive);
+			CrowdComp->SetCrowdObstacleAvoidance(!bStairChainActive);
+			bCrowdAvoidanceRelaxed = bStairChainActive;
+		}
+	}
+
+	// De-gridlock: relax crowd avoidance/separation while any bot is on a stair run or the plinth deck so multiple
+	// rushing bots flow smoothly up the steps instead of locking each other out.
+	if (UCrowdFollowingComponent* CrowdComp = Cast<UCrowdFollowingComponent>(GetPathFollowingComponent()))
+	{
+		const bool bRelax = bStairChainActive;
+		if (bRelax != bCrowdAvoidanceRelaxed)
+		{
+			CrowdComp->SetCrowdSeparation(!bRelax);
+			CrowdComp->SetCrowdObstacleAvoidance(!bRelax);
+			bCrowdAvoidanceRelaxed = bRelax;
+		}
+	}
+
+	// Prefer RecastNavMesh MoveToLocation when NavData covers the bot; fall back cleanly to direct ground-snapped
+	// steering (BottomEntry -> TopLanding -> Loot chain) when MoveToLocation Fails/stalls or NavMesh is absent.
+	bool bUsedNavMesh = false;
+	UWorld* NavWorld = GetWorld();
+	const bool bForceDirectSteer = NavWorld && (NavWorld->GetTimeSeconds() < DirectSteerUntilWorldTime);
+	if (NavWorld && !bForceDirectSteer)
+	{
+		if (UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(NavWorld))
 		{
 			FNavLocation ProjectedStart;
 			FNavLocation ProjectedGoal;
@@ -1169,13 +1200,14 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 			    NavSys->ProjectPointToNavigation(CurrentLoc, ProjectedStart, QueryExtent) &&
 			    NavSys->ProjectPointToNavigation(EffectiveDestination, ProjectedGoal, QueryExtent))
 			{
-				const double Now = World->GetTimeSeconds();
+				const double Now = NavWorld->GetTimeSeconds();
 				const bool bGoalMoved = FVector::DistSquared2D(LastIssuedMoveGoal, ProjectedGoal.Location) > 22500.0f;
 				const bool bNotMoving = (GetMoveStatus() != EPathFollowingStatus::Moving);
 				if (bGoalMoved || bNotMoving || (Now - LastMoveRequestWorldTime) > 1.25)
 				{
+					const float StageAcceptance = bStairChainActive ? 90.0f : AcceptanceRadiusCm;
 					const EPathFollowingRequestResult::Type ReqResult =
-					    MoveToLocation(ProjectedGoal.Location, AcceptanceRadiusCm, /*bStopOnOverlap=*/true,
+					    MoveToLocation(ProjectedGoal.Location, StageAcceptance, /*bStopOnOverlap=*/true,
 					                   /*bUsePathfinding=*/true, /*bProjectDestinationToNavigation=*/true,
 					                   /*bCanStrafe=*/false);
 					if (ReqResult == EPathFollowingRequestResult::RequestSuccessful ||
@@ -1184,6 +1216,11 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 						LastIssuedMoveGoal = ProjectedGoal.Location;
 						LastMoveRequestWorldTime = Now;
 						bUsedNavMesh = true;
+					}
+					else
+					{
+						// MoveToLocation Failed (partial/no path): drive direct steering for the next 1.5 s.
+						DirectSteerUntilWorldTime = Now + 1.5;
 					}
 				}
 				else
@@ -1259,6 +1296,115 @@ void ATributeAIController::HaltMovement()
 	}
 }
 
+bool ATributeAIController::TryPickupReservedLoot(ALootPickupActor* Loot)
+{
+	ATributeCharacter* Tribute = GetControlledTribute();
+	if (!IsValid(Tribute) || Tribute->IsDead() || !IsValid(Loot) || Loot->IsConsumed())
+	{
+		return false;
+	}
+
+	// Practical reach: <= 220 cm XY and <= 150 cm Z (covers pedestal-top loot while standing on the deck).
+	const FVector Delta = Loot->GetActorLocation() - Tribute->GetActorLocation();
+	if (Delta.Size2D() > PickupReachXYCm || FMath::Abs(Delta.Z) > PickupReachZCm)
+	{
+		return false;
+	}
+
+	UInventoryComponent* Inv = Tribute->GetInventoryComponent();
+	if (!Inv)
+	{
+		return false;
+	}
+
+	const bool bWasUnarmed = (Tribute->GetEquippedWeaponArchetype() == ECornucopiaWeaponArchetype::Unarmed);
+	const FName PickedId = Loot->GetItemID();
+	const FName PickedCat = Loot->GetCategory();
+	if (!Inv->PickupWorldLoot(Loot))
+	{
+		return false;
+	}
+	if (bWasUnarmed && PickedCat == FName(TEXT("Weapon")))
+	{
+		Tribute->EquipWeaponById(PickedId, /*bGrantStarterAmmo=*/false);
+	}
+	++TotalLootPickups;
+	return true;
+}
+
+FVector ATributeAIController::ComputeLootApproachPoint(const ALootPickupActor* Loot) const
+{
+	if (!IsValid(Loot))
+	{
+		return FVector::ZeroVector;
+	}
+	FVector Goal = Loot->GetActorLocation();
+	const ACornucopiaGenerator* Gen = FindCornucopiaGenerator();
+	if (!Gen || !Gen->IsGenerated())
+	{
+		return Goal;
+	}
+
+	const float DeckZ = Gen->GetPlinthDeckWorldZ();
+	const bool bOnPlinthFootprint = Gen->IsLocationOnWalkablePlinth(Goal) ||
+	                                (FVector::Dist2D(Goal, Gen->GetActorLocation()) <= Gen->GetPlinthOuterRadiusCm());
+	if (!bOnPlinthFootprint)
+	{
+		return Goal;
+	}
+
+	// For loot resting on raised interior supply pedestals or near spire alcoves, step 130 cm off the pedestal center
+	// onto the walkable plinth deck floor (and project onto NavMesh when present) so the bot never tries to stand
+	// inside the blocking pedestal geometry.
+	const bool bElevated = Goal.Z > DeckZ + 12.0f;
+	if (bElevated)
+	{
+		FVector Away = FVector::ZeroVector;
+		if (const ATributeCharacter* Self = GetControlledTribute())
+		{
+			Away = (Self->GetActorLocation() - Goal).GetSafeNormal2D();
+		}
+		if (Away.IsNearlyZero())
+		{
+			Away = (Gen->GetActorLocation() - Goal).GetSafeNormal2D();
+		}
+		if (Away.IsNearlyZero())
+		{
+			Away = FVector::ForwardVector;
+		}
+		Goal = FVector(Goal.X + Away.X * 130.0f, Goal.Y + Away.Y * 130.0f, DeckZ);
+	}
+	Goal = Gen->ProjectToWalkablePlinthDeck(Goal);
+
+	if (const UWorld* World = GetWorld())
+	{
+		if (const UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World))
+		{
+			FNavLocation Projected;
+			if (NavSys->ProjectPointToNavigation(Goal, Projected, FVector(120.0f, 120.0f, 90.0f)))
+			{
+				Goal = Projected.Location;
+			}
+		}
+	}
+	return Goal;
+}
+
+bool ATributeAIController::NavigateTowardLoot(ALootPickupActor* Loot, bool bShouldSprint)
+{
+	if (!IsValid(Loot))
+	{
+		return false;
+	}
+	if (TryPickupReservedLoot(Loot))
+	{
+		return true;
+	}
+	const FVector Goal = ComputeLootApproachPoint(Loot);
+	NavigateTowardLocation(Goal, 90.0f, bShouldSprint);
+	return false;
+}
+
 void ATributeAIController::ResetUnstuckWatchdog()
 {
 	if (const ATributeCharacter* Tribute = GetControlledTribute())
@@ -1331,6 +1477,12 @@ void ATributeAIController::TickForwardStepObstacleRecovery(float DeltaSeconds)
 	if (!World)
 	{
 		return;
+	}
+
+	if (ForwardBlockageElapsed >= 0.85f)
+	{
+		DirectSteerUntilWorldTime = World->GetTimeSeconds() + 2.5;
+		StopMovement();
 	}
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaAIStepProbe), /*bTraceComplex=*/true);

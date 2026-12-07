@@ -1576,3 +1576,21 @@ bool UArenaGeneratorSubsystem::FlattenLocalTerrainPad(const FVector2D& CenterWor
 
 	return true;
 }
+
+bool UArenaGeneratorSubsystem::IsPointNearRadialTrail(float WorldX, float WorldY, float ExtraMarginCm) const
+{
+	if (TrailPaths.IsEmpty())
+	{
+		return false;
+	}
+	const FVector2D WorldPos(WorldX, WorldY);
+	const float Margin = FMath::Max(0.0f, ExtraMarginCm);
+	for (const FTrailSplinePath& Trail : TrailPaths)
+	{
+		if (PointToPolylineDist2D(WorldPos, Trail.PointsCm) <= (Trail.HalfWidthCm + Margin))
+		{
+			return true;
+		}
+	}
+	return false;
+}

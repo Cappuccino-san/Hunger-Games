@@ -16,6 +16,7 @@
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "NavigationSystem.h"
 
 namespace
 {
@@ -1036,8 +1037,83 @@ bool ACornucopiaGenerator::GenerateStructure(const FCornucopiaArchetypeRow& Arch
 	       TargetLootSlotCount, SpawnedCenter, SpawnedMid, SpawnedOuter, DroppedLootSlotCount, MaxVerifiedGroundGapCm,
 	       ElapsedMs, *LootManifestHash);
 
+	ForceNavMeshConnectivityRebuild();
 	OnCornucopiaGenerated.Broadcast(SelectedArchetypeRowName, LootManifestHash, SpawnedLootRecords.Num());
 	return true;
+}
+
+void ACornucopiaGenerator::ForceNavMeshConnectivityRebuild()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	UPrimitiveComponent* NavComps[3] = {StructureMeshComponent, StairRampCollisionComponent,
+	                                    CoverAndPedestalsMeshComponent};
+	FBox Bounds(ForceInit);
+	for (UPrimitiveComponent* Comp : NavComps)
+	{
+		if (Comp && Comp->IsRegistered())
+		{
+			Comp->SetCanEverAffectNavigation(true);
+			Comp->UpdateBounds();
+			Bounds += Comp->Bounds.GetBox();
+		}
+	}
+	if (!Bounds.IsValid)
+	{
+		Bounds = FBox(GetActorLocation() - FVector(3500.0f, 3500.0f, 600.0f),
+		              GetActorLocation() + FVector(3500.0f, 3500.0f, 1400.0f));
+	}
+	Bounds = Bounds.ExpandBy(FVector(1500.0f, 1500.0f, 400.0f));
+
+	if (UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World))
+	{
+		for (UPrimitiveComponent* Comp : NavComps)
+		{
+			if (Comp && Comp->IsRegistered())
+			{
+				NavSys->UpdateComponentInNavOctree(*Comp);
+			}
+		}
+		NavSys->AddDirtyArea(Bounds, ENavigationDirtyFlag::All, TEXT("CornucopiaGenerated"));
+	}
+}
+
+FVector ACornucopiaGenerator::ProjectToWalkablePlinthDeck(const FVector& WorldLocation) const
+{
+	FVector Result = WorldLocation;
+	Result.Z = ActivePlinthBounds.PlinthDeckWorldZ;
+	const TArray<FVector2D>& Poly = ActivePlinthBounds.WalkablePolyWorldXY;
+	if (Poly.Num() < 3 || IsPointInsideWalkablePlinth(FVector2D(WorldLocation.X, WorldLocation.Y)))
+	{
+		return Result;
+	}
+
+	const FVector2D P(WorldLocation.X, WorldLocation.Y);
+	FVector2D Best = Poly[0];
+	double BestDistSq = TNumericLimits<double>::Max();
+	for (int32 i = 0; i < Poly.Num(); ++i)
+	{
+		const FVector2D A = Poly[i];
+		const FVector2D B = Poly[(i + 1) % Poly.Num()];
+		const FVector2D AB = B - A;
+		const double LenSq = AB.SizeSquared();
+		const double T =
+		    (LenSq > UE_DOUBLE_SMALL_NUMBER) ? FMath::Clamp(FVector2D::DotProduct(P - A, AB) / LenSq, 0.0, 1.0) : 0.0;
+		const FVector2D C = A + AB * T;
+		const double D = FVector2D::DistSquared(P, C);
+		if (D < BestDistSq)
+		{
+			BestDistSq = D;
+			Best = C;
+		}
+	}
+	Result.X = Best.X;
+	Result.Y = Best.Y;
+	return Result;
 }
 
 void ACornucopiaGenerator::LoadArchetypeEntries(TArray<FNamedArchetypeEntry>& OutEntries) const
@@ -1371,15 +1447,20 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 			                     Color_CapitolGold, MatSlot_CapitolGold);
 		}
 
-		// Smooth invisible collision ramp slope (strictly <= 28 deg <= 32 deg) bridging terrain smoothly onto
-		// PlinthDeckZ so NavMesh & UCharacterMovementComponent never snag on discrete stair risers.
-		const float BottomLocalZ = FMath::Min(0.0f, StairMinWorldZ - ActorOrigin.Z) - 6.0f;
+		// Smooth invisible collision ramp slope (<= 26 deg <= 28 deg) bridging traced outer clearing ground flush onto
+		// PlinthDeckZ BEFORE the +12 cm white trim overhang (RampTopR = StartRadiusCm + 24 cm) so Recast NavMesh &
+		// UCharacterMovementComponent never hit a vertical lip at the top of the stairs across all 5 archetypes.
+		const float OuterGuessR = StartRadiusCm + 360.0f;
+		const FVector2D OuterGuessXY = LocalToWorldXY(RadDir * OuterGuessR);
+		float OuterGroundWorldZ = SampleTerrainHeightOrZero(OuterGuessXY.X, OuterGuessXY.Y);
+		TraceTerrainGroundZ(OuterGuessXY.X, OuterGuessXY.Y, OuterGroundWorldZ, OuterGroundWorldZ);
+		const float BottomLocalZ = FMath::Min(StairMinWorldZ, OuterGroundWorldZ) - ActorOrigin.Z - 1.5f;
 		const float RampRiseCm = FMath::Max(24.0f, (PlinthDeckZ + 1.0f) - BottomLocalZ);
-		const float MinRunFor28Deg = RampRiseCm / FMath::Tan(FMath::DegreesToRadians(28.0f));
-		const float RampTopR = StartRadiusCm - 24.0f;
+		const float MinRunFor26Deg = RampRiseCm / FMath::Tan(FMath::DegreesToRadians(26.0f));
+		const float RampTopR = StartRadiusCm + 24.0f;
 		const float RampBottomR =
-		    StartRadiusCm + FMath::Max(StepRunCm * static_cast<float>(NumSteps) + 30.0f, MinRunFor28Deg);
-		const float RampHalfW = WidthCm * 0.5f + 6.0f;
+		    RampTopR + FMath::Max(StepRunCm * static_cast<float>(NumSteps) + 34.0f, MinRunFor26Deg);
+		const float RampHalfW = WidthCm * 0.5f + 10.0f;
 		const float RampFloorZ = StairSkirtBottomZ;
 
 		const FVector LocalRampPts[6] = {
@@ -1411,16 +1492,16 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 		AppendQuadOutward(StairRampMesh, RV[4], RV[3], RV[2], RV[5], FVector3d(0.0, 0.0, -1.0), Color_WhiteTrim,
 		                  MatSlot_WhiteTrim);
 
-		// Record world-space stair entryway centerline anchors for AI opening-rush stair routing.
+		// Record world-space stair entryway anchors: BottomEntry (clearing) & TopLanding (flush on plinth deck).
 		FStairEntrywayInfo EntryInfo;
-		const FVector OuterLocal = RadDir * (RampBottomR + 75.0f);
-		const FVector TopLocal = RadDir * FMath::Max(60.0f, StartRadiusCm - 70.0f);
+		const FVector OuterLocal = RadDir * (RampBottomR + 90.0f);
+		const FVector TopLocal = RadDir * FMath::Max(80.0f, StartRadiusCm - 90.0f);
 		const FVector2D OuterXY = LocalToWorldXY(OuterLocal);
 		const FVector2D TopXY = LocalToWorldXY(TopLocal);
 		float OuterGroundZ = SampleTerrainHeightOrZero(OuterXY.X, OuterXY.Y);
 		TraceTerrainGroundZ(OuterXY.X, OuterXY.Y, OuterGroundZ, OuterGroundZ);
-		EntryInfo.OuterApproachWorld = FVector(OuterXY.X, OuterXY.Y, OuterGroundZ);
-		EntryInfo.TopLandingWorld = FVector(TopXY.X, TopXY.Y, ActorOrigin.Z + PlinthDeckZ);
+		EntryInfo.BottomEntryLocation = FVector(OuterXY.X, OuterXY.Y, OuterGroundZ);
+		EntryInfo.TopLandingLocation = FVector(TopXY.X, TopXY.Y, ActorOrigin.Z + PlinthDeckZ);
 		EntryInfo.InwardDir2D = (-WorldRad).GetSafeNormal2D();
 		EntryInfo.StairWidthCm = WidthCm;
 		StairEntryways.Add(EntryInfo);
@@ -2651,7 +2732,7 @@ bool ACornucopiaGenerator::FindNearestStairEntryway(const FVector& FromWorldLoca
 	for (int32 i = 0; i < StairEntryways.Num(); ++i)
 	{
 		const float DistSq =
-		    static_cast<float>(FVector::DistSquared2D(FromWorldLocation, StairEntryways[i].OuterApproachWorld));
+		    static_cast<float>(FVector::DistSquared2D(FromWorldLocation, StairEntryways[i].BottomEntryLocation));
 		if (DistSq < BestDistSq)
 		{
 			BestDistSq = DistSq;
