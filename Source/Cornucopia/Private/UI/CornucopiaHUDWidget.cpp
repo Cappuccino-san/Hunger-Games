@@ -4,6 +4,8 @@
 #include "Character/CraftingComponent.h"
 #include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
+#include "Character/TributePlayerController.h"
+#include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Engine/World.h"
@@ -18,11 +20,19 @@
 #include "Gamemaker/HazardToxicFogActor.h"
 #include "Gamemaker/SponsorParachuteActor.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 #include "UI/FieldCraftRadialWidget.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SSpacer.h"
+#include "Widgets/SBoxPanel.h"
 #include "Widgets/SLeafWidget.h"
 #include "Widgets/SOverlay.h"
+#include "Widgets/Text/STextBlock.h"
 
 namespace
 {
@@ -257,6 +267,16 @@ public:
 		if (!HUD)
 		{
 			return LayerId;
+		}
+		if (const UWorld* HudWorld = HUD->GetWorld())
+		{
+			if (const ACornucopiaGameState* HudGS = HudWorld->GetGameState<ACornucopiaGameState>())
+			{
+				if (HudGS->GetMatchPhase() == EMatchPhase::MainMenu)
+				{
+					return LayerId;
+				}
+			}
 		}
 
 		const ATributeCharacter* Tribute = HUD->GetBoundTribute();
@@ -1514,18 +1534,6 @@ public:
 			                    PillPos + PillSz * 0.5f, HudTextDim);
 		}
 
-		if (Tribute->IsDead())
-		{
-			const FVector2D DeadSz(340.0f, 64.0f);
-			const FVector2D DeadPos = Center - DeadSz * 0.5f;
-			DrawHudRect(OutDrawElements, LayerId + 5, AllottedGeometry, DeadPos, DeadSz, HudBgVoid, HudCrimson, 1.5f);
-			DrawHudTextCentered(OutDrawElements, LayerId + 6, AllottedGeometry, TEXT("TRIBUTE ELIMINATED"), FontLarge,
-			                    Center - FVector2D(0.0f, 10.0f), HudCrimson);
-			DrawHudTextCentered(OutDrawElements, LayerId + 6, AllottedGeometry,
-			                    FString::Printf(TEXT("ALIVE REMAINING: %d"), GS ? GS->GetAliveTributeCount() : 0),
-			                    FontSmall, Center + FVector2D(0.0f, 14.0f), HudTextDim);
-		}
-
 		return LayerId + 7;
 	}
 
@@ -1533,9 +1541,41 @@ private:
 	TWeakObjectPtr<UCornucopiaHUDWidget> OwnerWidget;
 };
 
+namespace
+{
+TSharedRef<SWidget> MakeCornucopiaMenuButton(const FText& Label, const FLinearColor& BorderTint,
+                                             const FLinearColor& TextTint, FOnClicked OnClickedCallback,
+                                             float MinHeight = 42.0f)
+{
+	const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+	const FSlateFontInfo BtnFont = FCoreStyle::GetDefaultFontStyle("Mono", 11);
+
+	return SNew(SBorder)
+	    .BorderImage(WhiteBrush)
+	    .BorderBackgroundColor(BorderTint)
+	    .Padding(
+	        FMargin(1.5f))[SNew(SButton)
+	                           .ButtonStyle(&FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBorder"))
+	                           .ContentPadding(FMargin(16.0f, 10.0f))
+	                           .OnClicked(OnClickedCallback)
+	                               [SNew(SBorder)
+	                                    .BorderImage(WhiteBrush)
+	                                    .BorderBackgroundColor(FLinearColor(0.025f, 0.028f, 0.036f, 0.96f))
+	                                    .Padding(FMargin(10.0f, 6.0f))
+	                                        [SNew(SBox)
+	                                             .MinDesiredHeight(MinHeight - 16.0f)
+	                                             .HAlign(HAlign_Center)
+	                                             .VAlign(VAlign_Center)[SNew(STextBlock)
+	                                                                        .Text(Label)
+	                                                                        .Font(BtnFont)
+	                                                                        .ColorAndOpacity(TextTint)
+	                                                                        .Justification(ETextJustify::Center)]]]];
+}
+} // namespace
+
 UCornucopiaHUDWidget::UCornucopiaHUDWidget(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 {
-	SetVisibility(ESlateVisibility::HitTestInvisible);
+	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }
 
 void UCornucopiaHUDWidget::BindToTribute(ATributeCharacter* InTribute)
@@ -1565,9 +1605,771 @@ bool UCornucopiaHUDWidget::IsCraftRadialOpen() const
 	return CraftRadialWidget && CraftRadialWidget->IsRadialOpen();
 }
 
+void UCornucopiaHUDWidget::RefreshTokenCatalog()
+{
+	if (TokenCatalog.IsEmpty())
+	{
+		UTributeTokenComponent::LoadAllTokenEntries(nullptr, TokenCatalog);
+	}
+	if (!TokenCatalog.IsEmpty())
+	{
+		SelectedTokenIndex = FMath::Clamp(SelectedTokenIndex, 0, TokenCatalog.Num() - 1);
+	}
+}
+
+void UCornucopiaHUDWidget::SyncMenuSelectionFromGameMode()
+{
+	RefreshTokenCatalog();
+	const UWorld* World = GetWorld();
+	const ACornucopiaGameMode* GM = World ? World->GetAuthGameMode<ACornucopiaGameMode>() : nullptr;
+	if (GM)
+	{
+		SelectedMenuMode = GM->GetMatchConfig().MatchMode;
+		SelectedMenuSeed = GM->GetMatchConfig().MatchSeed;
+		const FName CurrentToken = GM->GetSelectedPlayerToken();
+		for (int32 i = 0; i < TokenCatalog.Num(); ++i)
+		{
+			if (TokenCatalog[i].TokenId == CurrentToken)
+			{
+				SelectedTokenIndex = i;
+				break;
+			}
+		}
+	}
+}
+
+FString UCornucopiaHUDWidget::FormatSelectedTokenBuffReadout() const
+{
+	if (!TokenCatalog.IsValidIndex(SelectedTokenIndex))
+	{
+		return TEXT("NO TOKEN");
+	}
+	const FNamedTributeTokenEntry& Entry = TokenCatalog[SelectedTokenIndex];
+	const float Scalar =
+	    UTributeTokenComponent::ComputeClampedModifierScalar(Entry.Row.ModifierOp, Entry.Row.ModifierMagnitude);
+	const FString ShortEffect = FormatTokenEffectShort(Entry.Row, Scalar);
+	return FString::Printf(TEXT("%s  [%s]"), *ShortEffect, *Entry.TokenId.ToString());
+}
+
+bool UCornucopiaHUDWidget::IsMainMenuVisible() const
+{
+	const UWorld* World = GetWorld();
+	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	return GS && (GS->GetMatchPhase() == EMatchPhase::MainMenu);
+}
+
+bool UCornucopiaHUDWidget::IsMatchEndVisible() const
+{
+	if (IsMainMenuVisible())
+	{
+		return false;
+	}
+	const UWorld* World = GetWorld();
+	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	if (GS && GS->GetMatchPhase() == EMatchPhase::MatchEnded)
+	{
+		return true;
+	}
+	const ATributeCharacter* Tribute = BoundTribute.Get();
+	return IsValid(Tribute) && Tribute->IsDead();
+}
+
+bool UCornucopiaHUDWidget::IsPlayerVictor() const
+{
+	const UWorld* World = GetWorld();
+	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	const ATributeCharacter* Tribute = BoundTribute.Get();
+	const int32 PlayerId = IsValid(Tribute) ? Tribute->GetTributeId() : 0;
+	return GS && GS->GetMatchPhase() == EMatchPhase::MatchEnded && GS->GetVictorTributeId() == PlayerId &&
+	       (!IsValid(Tribute) || !Tribute->IsDead());
+}
+
+TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMainMenuOverlay()
+{
+	const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+	const FSlateFontInfo FontTitle = FCoreStyle::GetDefaultFontStyle("Mono", 22);
+	const FSlateFontInfo FontSub = FCoreStyle::GetDefaultFontStyle("Mono", 10);
+	const FSlateFontInfo FontLabel = FCoreStyle::GetDefaultFontStyle("Mono", 10);
+	const FSlateFontInfo FontValue = FCoreStyle::GetDefaultFontStyle("Mono", 12);
+
+	return SNew(SBorder)
+	    .BorderImage(WhiteBrush)
+	    .BorderBackgroundColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.88f))
+	    .HAlign(HAlign_Center)
+	    .VAlign(VAlign_Center)
+	    .Visibility_Lambda([this]() { return IsMainMenuVisible() ? EVisibility::Visible : EVisibility::Collapsed; })
+	        [SNew(SBorder)
+	             .BorderImage(WhiteBrush)
+	             .BorderBackgroundColor(HudGold)
+	             .Padding(FMargin(1.5f))
+	                 [SNew(SBorder)
+	                      .BorderImage(WhiteBrush)
+	                      .BorderBackgroundColor(FLinearColor(0.027f, 0.031f, 0.039f, 0.98f))
+	                      .Padding(FMargin(32.0f, 28.0f))[SNew(SBox).MinDesiredWidth(540.0f).MaxDesiredWidth(
+	                          600.0f)[SNew(SVerticalBox)
+
+	                                  // Header
+	                                  + SVerticalBox::Slot().AutoHeight().HAlign(
+	                                        HAlign_Center)[SNew(STextBlock)
+	                                                           .Text(FText::FromString(TEXT("PROJECT CORNUCOPIA")))
+	                                                           .Font(FontTitle)
+	                                                           .ColorAndOpacity(HudGold)] +
+	                                  SVerticalBox::Slot()
+	                                      .AutoHeight()
+	                                      .HAlign(HAlign_Center)
+	                                      .Padding(0, 4, 0,
+	                                               20)[SNew(STextBlock)
+	                                                       .Text(FText::FromString(TEXT("HUNGER GAMES ARENA  //  "
+	                                                                                    "CAPITOL SIMULATION TERMINAL")))
+	                                                       .Font(FontSub)
+	                                                       .ColorAndOpacity(HudTextDim)]
+
+	                                  // Game Mode selector
+	                                  + SVerticalBox::Slot().AutoHeight().Padding(
+	                                        0, 0, 0, 6)[SNew(STextBlock)
+	                                                        .Text(FText::FromString(TEXT("GAME MODE")))
+	                                                        .Font(FontLabel)
+	                                                        .ColorAndOpacity(HudTextDim)] +
+	                                  SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 16)
+	                                      [SNew(SHorizontalBox) +
+	                                       SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 6, 0)
+	                                           [SNew(SBorder)
+	                                                .BorderImage(WhiteBrush)
+	                                                .BorderBackgroundColor_Lambda(
+	                                                    [this]()
+	                                                    {
+		                                                    return (SelectedMenuMode == EMatchMode::Standard24)
+		                                                               ? HudGold
+		                                                               : HudBorderHairline;
+	                                                    })
+	                                                .Padding(FMargin(1.5f))
+	                                                    [SNew(SButton)
+	                                                         .ButtonStyle(
+	                                                             &FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBor"
+	                                                                                                             "der"))
+	                                                         .OnClicked_Lambda(
+	                                                             [this]()
+	                                                             {
+		                                                             SelectedMenuMode = EMatchMode::Standard24;
+		                                                             return FReply::Handled();
+	                                                             })[SNew(SBorder)
+	                                                                    .BorderImage(WhiteBrush)
+	                                                                    .BorderBackgroundColor_Lambda(
+	                                                                        [this]()
+	                                                                        {
+		                                                                        return (SelectedMenuMode ==
+		                                                                                EMatchMode::Standard24)
+		                                                                                   ? FLinearColor(0.08f, 0.07f,
+		                                                                                                  0.03f, 0.98f)
+		                                                                                   : HudBgVoid;
+	                                                                        })
+	                                                                    .Padding(FMargin(10.0f, 10.0f))
+	                                                                    .HAlign(HAlign_Center)
+	                                                                        [SNew(STextBlock)
+	                                                                             .Text(FText::FromString(
+	                                                                                 TEXT("STANDARD (24 TRIBUTES)")))
+	                                                                             .Font(FontLabel)
+	                                                                             .ColorAndOpacity_Lambda(
+	                                                                                 [this]()
+	                                                                                 {
+		                                                                                 return (SelectedMenuMode ==
+		                                                                                         EMatchMode::Standard24)
+		                                                                                            ? HudGold
+		                                                                                            : HudTextDim;
+	                                                                                 })]]]] +
+	                                       SHorizontalBox::Slot().FillWidth(1.0f).Padding(6, 0, 0, 0)
+	                                           [SNew(SBorder)
+	                                                .BorderImage(WhiteBrush)
+	                                                .BorderBackgroundColor_Lambda(
+	                                                    [this]()
+	                                                    {
+		                                                    return (SelectedMenuMode == EMatchMode::QuarterQuell48)
+		                                                               ? HudCrimson
+		                                                               : HudBorderHairline;
+	                                                    })
+	                                                .Padding(FMargin(1.5f))
+	                                                    [SNew(SButton)
+	                                                         .ButtonStyle(
+	                                                             &FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBor"
+	                                                                                                             "der"))
+	                                                         .OnClicked_Lambda(
+	                                                             [this]()
+	                                                             {
+		                                                             SelectedMenuMode = EMatchMode::QuarterQuell48;
+		                                                             return FReply::Handled();
+	                                                             })[SNew(SBorder)
+	                                                                    .BorderImage(WhiteBrush)
+	                                                                    .BorderBackgroundColor_Lambda(
+	                                                                        [this]()
+	                                                                        {
+		                                                                        return (SelectedMenuMode ==
+		                                                                                EMatchMode::QuarterQuell48)
+		                                                                                   ? FLinearColor(0.10f, 0.03f,
+		                                                                                                  0.03f, 0.98f)
+		                                                                                   : HudBgVoid;
+	                                                                        })
+	                                                                    .Padding(FMargin(10.0f, 10.0f))
+	                                                                    .HAlign(HAlign_Center)
+	                                                                        [SNew(STextBlock)
+	                                                                             .Text(FText::FromString(
+	                                                                                 TEXT("50TH QUARTER QUELL (48)")))
+	                                                                             .Font(FontLabel)
+	                                                                             .ColorAndOpacity_Lambda(
+	                                                                                 [this]()
+	                                                                                 {
+		                                                                                 return (SelectedMenuMode ==
+		                                                                                         EMatchMode::
+		                                                                                             QuarterQuell48)
+		                                                                                            ? HudCrimson
+		                                                                                            : HudTextDim;
+	                                                                                 })]]]]]
+
+	                                  // Arena Seed selector
+	                                  + SVerticalBox::Slot().AutoHeight().Padding(
+	                                        0, 0, 0, 6)[SNew(STextBlock)
+	                                                        .Text(FText::FromString(TEXT("ARENA SEED")))
+	                                                        .Font(FontLabel)
+	                                                        .ColorAndOpacity(HudTextDim)] +
+	                                  SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 16)
+	                                      [SNew(SHorizontalBox) +
+	                                       SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 8, 0)
+	                                           [SNew(SBorder)
+	                                                .BorderImage(WhiteBrush)
+	                                                .BorderBackgroundColor(HudBorderHairline)
+	                                                .Padding(FMargin(1.0f))
+	                                                    [SAssignNew(SeedInputBox, SEditableTextBox)
+	                                                         .Font(FontValue)
+	                                                         .Text_Lambda([this]()
+	                                                                      { return FText::AsNumber(SelectedMenuSeed); })
+	                                                         .OnTextCommitted_Lambda(
+	                                                             [this](const FText& NewText, ETextCommit::Type)
+	                                                             {
+		                                                             const FString Clean =
+		                                                                 NewText.ToString().TrimStartAndEnd();
+		                                                             if (Clean.IsNumeric())
+		                                                             {
+			                                                             SelectedMenuSeed =
+			                                                                 FMath::Max(1, FCString::Atoi(*Clean));
+		                                                             }
+	                                                             })]] +
+	                                       SHorizontalBox::Slot().AutoWidth()[MakeCornucopiaMenuButton(
+	                                           FText::FromString(TEXT("RANDOMIZE")), HudGold, HudGold,
+	                                           FOnClicked::CreateLambda(
+	                                               [this]()
+	                                               {
+		                                               SelectedMenuSeed = FMath::RandRange(1000, 999999);
+		                                               if (SeedInputBox.IsValid())
+		                                               {
+			                                               SeedInputBox->SetText(FText::AsNumber(SelectedMenuSeed));
+		                                               }
+		                                               return FReply::Handled();
+	                                               }),
+	                                           36.0f)]]
+
+	                                  // Tribute Token selector
+	                                  + SVerticalBox::Slot().AutoHeight().Padding(
+	                                        0, 0, 0, 6)[SNew(STextBlock)
+	                                                        .Text(FText::FromString(TEXT("TRIBUTE TOKEN (BOUNDED "
+	                                                                                     "5%-15% PASSIVE)")))
+	                                                        .Font(FontLabel)
+	                                                        .ColorAndOpacity(HudTextDim)] +
+	                                  SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 22)
+	                                      [SNew(SBorder)
+	                                           .BorderImage(WhiteBrush)
+	                                           .BorderBackgroundColor(HudBorderHairline)
+	                                           .Padding(FMargin(1.0f))
+	                                               [SNew(SBorder)
+	                                                    .BorderImage(WhiteBrush)
+	                                                    .BorderBackgroundColor(HudBgVoid)
+	                                                    .Padding(FMargin(10.0f))
+	                                                        [SNew(SHorizontalBox) +
+	                                                         SHorizontalBox::Slot().AutoWidth().VAlign(
+	                                                             VAlign_Center)[MakeCornucopiaMenuButton(
+	                                                             FText::FromString(TEXT("<")), HudBorderHairline,
+	                                                             HudTextBright,
+	                                                             FOnClicked::CreateLambda(
+	                                                                 [this]()
+	                                                                 {
+		                                                                 RefreshTokenCatalog();
+		                                                                 if (!TokenCatalog.IsEmpty())
+		                                                                 {
+			                                                                 SelectedTokenIndex =
+			                                                                     (SelectedTokenIndex - 1 +
+			                                                                      TokenCatalog.Num()) %
+			                                                                     TokenCatalog.Num();
+		                                                                 }
+		                                                                 return FReply::Handled();
+	                                                                 }),
+	                                                             36.0f)] +
+	                                                         SHorizontalBox::Slot()
+	                                                             .FillWidth(1.0f)
+	                                                             .VAlign(VAlign_Center)
+	                                                             .Padding(12, 0)
+	                                                                 [SNew(SVerticalBox) +
+	                                                                  SVerticalBox::Slot().AutoHeight().HAlign(
+	                                                                      HAlign_Center)
+	                                                                      [SNew(STextBlock)
+	                                                                           .Text_Lambda(
+	                                                                               [this]()
+	                                                                               {
+		                                                                               if (TokenCatalog.IsValidIndex(
+		                                                                                       SelectedTokenIndex))
+		                                                                               {
+			                                                                               return FText::FromString(
+			                                                                                   FString::Printf(
+			                                                                                       TEXT("%s  (%d/%d)"),
+			                                                                                       *TokenCatalog
+			                                                                                            [SelectedTokenIndex]
+			                                                                                                .Row
+			                                                                                                .DisplayName
+			                                                                                                .ToUpper(),
+			                                                                                       SelectedTokenIndex +
+			                                                                                           1,
+			                                                                                       TokenCatalog.Num()));
+		                                                                               }
+		                                                                               return FText::FromString(
+		                                                                                   TEXT("MOCKINGJAY PIN"));
+	                                                                               })
+	                                                                           .Font(FontValue)
+	                                                                           .ColorAndOpacity(HudGold)] +
+	                                                                  SVerticalBox::Slot()
+	                                                                      .AutoHeight()
+	                                                                      .HAlign(HAlign_Center)
+	                                                                      .Padding(0, 4, 0, 0)
+	                                                                          [SNew(STextBlock)
+	                                                                               .Text_Lambda(
+	                                                                                   [this]()
+	                                                                                   {
+		                                                                                   return FText::FromString(
+		                                                                                       FormatSelectedTokenBuffReadout());
+	                                                                                   })
+	                                                                               .Font(FontSub)
+	                                                                               .ColorAndOpacity(HudTextBright)]] +
+	                                                         SHorizontalBox::Slot().AutoWidth().VAlign(
+	                                                             VAlign_Center)[MakeCornucopiaMenuButton(
+	                                                             FText::FromString(TEXT(">")), HudBorderHairline,
+	                                                             HudTextBright,
+	                                                             FOnClicked::CreateLambda(
+	                                                                 [this]()
+	                                                                 {
+		                                                                 RefreshTokenCatalog();
+		                                                                 if (!TokenCatalog.IsEmpty())
+		                                                                 {
+			                                                                 SelectedTokenIndex =
+			                                                                     (SelectedTokenIndex + 1) %
+			                                                                     TokenCatalog.Num();
+		                                                                 }
+		                                                                 return FReply::Handled();
+	                                                                 }),
+	                                                             36.0f)]]]]
+
+	                                  // Action buttons: ENTER ARENA + QUIT
+	                                  + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)[MakeCornucopiaMenuButton(
+	                                        FText::FromString(TEXT("ENTER ARENA")), HudGold, HudGold,
+	                                        FOnClicked::CreateLambda(
+	                                            [this]()
+	                                            {
+		                                            if (SeedInputBox.IsValid())
+		                                            {
+			                                            const FString Raw =
+			                                                SeedInputBox->GetText().ToString().TrimStartAndEnd();
+			                                            if (Raw.IsNumeric())
+			                                            {
+				                                            SelectedMenuSeed = FMath::Max(1, FCString::Atoi(*Raw));
+			                                            }
+		                                            }
+		                                            RefreshTokenCatalog();
+		                                            const FName ChosenToken =
+		                                                TokenCatalog.IsValidIndex(SelectedTokenIndex)
+		                                                    ? TokenCatalog[SelectedTokenIndex].TokenId
+		                                                    : FName(TEXT("TOK_MockingjayPin"));
+		                                            if (UWorld* World = GetWorld())
+		                                            {
+			                                            if (ACornucopiaGameMode* GM =
+			                                                    World->GetAuthGameMode<ACornucopiaGameMode>())
+			                                            {
+				                                            GM->StartMatchFromMenu(SelectedMenuMode, SelectedMenuSeed,
+				                                                                   ChosenToken);
+			                                            }
+		                                            }
+		                                            return FReply::Handled();
+	                                            }),
+	                                        48.0f)] +
+	                                  SVerticalBox::Slot().AutoHeight()[MakeCornucopiaMenuButton(
+	                                      FText::FromString(TEXT("QUIT")), HudCrimson, HudCrimson,
+	                                      FOnClicked::CreateLambda(
+	                                          [this]()
+	                                          {
+		                                          UKismetSystemLibrary::QuitGame(GetWorld(), GetOwningPlayer(),
+		                                                                         EQuitPreference::Quit, false);
+		                                          return FReply::Handled();
+	                                          }),
+	                                      40.0f)]]]]];
+}
+
+TSharedRef<SWidget> UCornucopiaHUDWidget::BuildPauseMenuOverlay()
+{
+	const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+	const FSlateFontInfo FontTitle = FCoreStyle::GetDefaultFontStyle("Mono", 18);
+	const FSlateFontInfo FontSub = FCoreStyle::GetDefaultFontStyle("Mono", 10);
+
+	return SNew(SBorder)
+	    .BorderImage(WhiteBrush)
+	    .BorderBackgroundColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.72f))
+	    .HAlign(HAlign_Center)
+	    .VAlign(VAlign_Center)
+	    .Visibility_Lambda(
+	        [this]()
+	        {
+		        return (bPauseMenuOpen && !IsMainMenuVisible() && !IsMatchEndVisible()) ? EVisibility::Visible
+		                                                                                : EVisibility::Collapsed;
+	        })[SNew(SBorder)
+	               .BorderImage(WhiteBrush)
+	               .BorderBackgroundColor(HudGold)
+	               .Padding(FMargin(1.5f))
+	                   [SNew(SBorder)
+	                        .BorderImage(WhiteBrush)
+	                        .BorderBackgroundColor(FLinearColor(0.027f, 0.031f, 0.039f, 0.98f))
+	                        .Padding(FMargin(28.0f, 24.0f))[SNew(SBox).MinDesiredWidth(
+	                            360.0f)[SNew(SVerticalBox) +
+	                                    SVerticalBox::Slot().AutoHeight().HAlign(
+	                                        HAlign_Center)[SNew(STextBlock)
+	                                                           .Text(FText::FromString(TEXT("MATCH PAUSED")))
+	                                                           .Font(FontTitle)
+	                                                           .ColorAndOpacity(HudGold)] +
+	                                    SVerticalBox::Slot()
+	                                        .AutoHeight()
+	                                        .HAlign(HAlign_Center)
+	                                        .Padding(0, 4, 0,
+	                                                 18)[SNew(STextBlock)
+	                                                         .Text_Lambda(
+	                                                             [this]()
+	                                                             {
+		                                                             const UWorld* World = GetWorld();
+		                                                             const ACornucopiaGameState* GS =
+		                                                                 World ? World->GetGameState<
+		                                                                             ACornucopiaGameState>()
+		                                                                       : nullptr;
+		                                                             const TCHAR* ModeStr =
+		                                                                 (GS && GS->GetMatchMode() ==
+		                                                                            EMatchMode::QuarterQuell48)
+		                                                                     ? TEXT("QUARTER QUELL 48")
+		                                                                     : TEXT("STANDARD 24");
+		                                                             return FText::FromString(FString::Printf(
+		                                                                 TEXT("%s  //  SEED %d"), ModeStr,
+		                                                                 GS ? GS->GetMatchSeed() : SelectedMenuSeed));
+	                                                             })
+	                                                         .Font(FontSub)
+	                                                         .ColorAndOpacity(HudTextDim)] +
+	                                    SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)[MakeCornucopiaMenuButton(
+	                                        FText::FromString(TEXT("RESUME")), HudGold, HudGold,
+	                                        FOnClicked::CreateLambda(
+	                                            [this]()
+	                                            {
+		                                            if (ATributePlayerController* PC =
+		                                                    Cast<ATributePlayerController>(GetOwningPlayer()))
+		                                            {
+			                                            PC->SetPauseMenuOpen(false);
+		                                            }
+		                                            return FReply::Handled();
+	                                            }))] +
+	                                    SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)[MakeCornucopiaMenuButton(
+	                                        FText::FromString(TEXT("RESTART MATCH")), HudBorderHairline, HudTextBright,
+	                                        FOnClicked::CreateLambda(
+	                                            [this]()
+	                                            {
+		                                            if (UWorld* World = GetWorld())
+		                                            {
+			                                            if (ACornucopiaGameMode* GM =
+			                                                    World->GetAuthGameMode<ACornucopiaGameMode>())
+			                                            {
+				                                            GM->StartMatchFromMenu(GM->GetMatchConfig().MatchMode,
+				                                                                   GM->GetMatchConfig().MatchSeed,
+				                                                                   GM->GetSelectedPlayerToken());
+			                                            }
+		                                            }
+		                                            return FReply::Handled();
+	                                            }))] +
+	                                    SVerticalBox::Slot().AutoHeight()[MakeCornucopiaMenuButton(
+	                                        FText::FromString(TEXT("MAIN MENU")), HudCrimson, HudCrimson,
+	                                        FOnClicked::CreateLambda(
+	                                            [this]()
+	                                            {
+		                                            SyncMenuSelectionFromGameMode();
+		                                            if (UWorld* World = GetWorld())
+		                                            {
+			                                            if (ACornucopiaGameMode* GM =
+			                                                    World->GetAuthGameMode<ACornucopiaGameMode>())
+			                                            {
+				                                            GM->ReturnToMainMenu();
+			                                            }
+		                                            }
+		                                            return FReply::Handled();
+	                                            }))]]]]];
+}
+
+TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMatchEndOverlay()
+{
+	const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+	const FSlateFontInfo FontHeadline = FCoreStyle::GetDefaultFontStyle("Mono", 20);
+	const FSlateFontInfo FontSub = FCoreStyle::GetDefaultFontStyle("Mono", 11);
+	const FSlateFontInfo FontStat = FCoreStyle::GetDefaultFontStyle("Mono", 10);
+
+	return SNew(SBorder)
+	    .BorderImage(WhiteBrush)
+	    .BorderBackgroundColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.80f))
+	    .HAlign(HAlign_Center)
+	    .VAlign(VAlign_Center)
+	    .Visibility_Lambda([this]() { return IsMatchEndVisible() ? EVisibility::Visible : EVisibility::Collapsed; })
+	        [SNew(SBorder)
+	             .BorderImage(WhiteBrush)
+	             .BorderBackgroundColor_Lambda([this]() { return IsPlayerVictor() ? HudGold : HudCrimson; })
+	             .Padding(FMargin(1.5f))
+	                 [SNew(SBorder)
+	                      .BorderImage(WhiteBrush)
+	                      .BorderBackgroundColor(FLinearColor(0.027f, 0.031f, 0.039f, 0.98f))
+	                      .Padding(FMargin(32.0f, 26.0f))[SNew(SBox).MinDesiredWidth(520.0f).MaxDesiredWidth(
+	                          580.0f)[SNew(SVerticalBox)
+
+	                                  // Headline: VICTORY vs ELIMINATED
+	                                  + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+	                                        [SNew(STextBlock)
+	                                             .Text_Lambda(
+	                                                 [this]()
+	                                                 {
+		                                                 return FText::FromString(
+		                                                     IsPlayerVictor() ? TEXT("VICTOR OF THE HUNGER GAMES")
+		                                                                      : TEXT("TRIBUTE ELIMINATED"));
+	                                                 })
+	                                             .Font(FontHeadline)
+	                                             .ColorAndOpacity_Lambda(
+	                                                 [this]() { return IsPlayerVictor() ? HudGold : HudCrimson; })]
+
+	                                  // Rank + Cause subtitle
+	                                  + SVerticalBox::Slot()
+	                                        .AutoHeight()
+	                                        .HAlign(HAlign_Center)
+	                                        .Padding(0, 6, 0, 18)
+	                                            [SNew(STextBlock)
+	                                                 .Text_Lambda(
+	                                                     [this]()
+	                                                     {
+		                                                     const UWorld* World = GetWorld();
+		                                                     const ACornucopiaGameState* GS =
+		                                                         World ? World->GetGameState<ACornucopiaGameState>()
+		                                                               : nullptr;
+		                                                     const int32 Total = GS ? GS->GetTotalTributeCount() : 24;
+		                                                     if (IsPlayerVictor())
+		                                                     {
+			                                                     return FText::FromString(FString::Printf(
+			                                                         TEXT("RANK #1 / %d  //  SOLE SURVIVOR"), Total));
+		                                                     }
+		                                                     const int32 Rank =
+		                                                         (GS && GS->GetPlayerFinalRank() > 0)
+		                                                             ? GS->GetPlayerFinalRank()
+		                                                             : FMath::Max(2, GS ? GS->GetAliveTributeCount() + 1
+		                                                                                : 2);
+		                                                     const FString Cause =
+		                                                         (GS && !GS->GetPlayerEliminationCause().IsEmpty())
+		                                                             ? GS->GetPlayerEliminationCause()
+		                                                             : TEXT("ARENA ELIMINATION");
+		                                                     return FText::FromString(FString::Printf(
+		                                                         TEXT("RANK #%d / %d  //  %s"), Rank, Total, *Cause));
+	                                                     })
+	                                                 .Font(FontSub)
+	                                                 .ColorAndOpacity(HudTextBright)]
+
+	                                  // Match Summary Stats Box
+	                                  +
+	                                  SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 20)
+	                                      [SNew(SBorder)
+	                                           .BorderImage(WhiteBrush)
+	                                           .BorderBackgroundColor(HudBorderHairline)
+	                                           .Padding(FMargin(1.0f))
+	                                               [SNew(SBorder)
+	                                                    .BorderImage(WhiteBrush)
+	                                                    .BorderBackgroundColor(HudBgVoid)
+	                                                    .Padding(FMargin(14.0f, 12.0f))
+	                                                        [SNew(SVerticalBox) +
+	                                                         SVerticalBox::Slot().AutoHeight().Padding(
+	                                                             0, 2)[SNew(STextBlock)
+	                                                                       .Text_Lambda(
+	                                                                           [this]()
+	                                                                           {
+		                                                                           const UWorld* World = GetWorld();
+		                                                                           const ACornucopiaGameState* GS =
+		                                                                               World
+		                                                                                   ? World->GetGameState<
+		                                                                                         ACornucopiaGameState>()
+		                                                                                   : nullptr;
+		                                                                           const TCHAR* ModeStr =
+		                                                                               (GS &&
+		                                                                                GS->GetMatchMode() ==
+		                                                                                    EMatchMode::QuarterQuell48)
+		                                                                                   ? TEXT("50TH QUARTER QUELL "
+		                                                                                          "(48)")
+		                                                                                   : TEXT("STANDARD (24)");
+		                                                                           return FText::FromString(
+		                                                                               FString::Printf(
+		                                                                                   TEXT("MODE:          %s"),
+		                                                                                   ModeStr));
+	                                                                           })
+	                                                                       .Font(FontStat)
+	                                                                       .ColorAndOpacity(HudTextBright)] +
+	                                                         SVerticalBox::Slot().AutoHeight().Padding(
+	                                                             0, 2)[SNew(STextBlock)
+	                                                                       .Text_Lambda(
+	                                                                           [this]()
+	                                                                           {
+		                                                                           const UWorld* World = GetWorld();
+		                                                                           const ACornucopiaGameState* GS =
+		                                                                               World
+		                                                                                   ? World->GetGameState<
+		                                                                                         ACornucopiaGameState>()
+		                                                                                   : nullptr;
+		                                                                           return FText::FromString(
+		                                                                               FString::Printf(
+		                                                                                   TEXT("SEED:          %d"),
+		                                                                                   GS ? GS->GetMatchSeed()
+		                                                                                      : SelectedMenuSeed));
+	                                                                           })
+	                                                                       .Font(FontStat)
+	                                                                       .ColorAndOpacity(HudTextBright)] +
+	                                                         SVerticalBox::Slot().AutoHeight().Padding(0, 2)
+	                                                             [SNew(STextBlock)
+	                                                                  .Text_Lambda(
+	                                                                      [this]()
+	                                                                      {
+		                                                                      const UWorld* World = GetWorld();
+		                                                                      const ACornucopiaGameState* GS =
+		                                                                          World ? World->GetGameState<
+		                                                                                      ACornucopiaGameState>()
+		                                                                                : nullptr;
+		                                                                      const float SurvSec =
+		                                                                          GS ? ((GS->GetMatchEndSurvivalSeconds() >
+		                                                                                 0.0f)
+		                                                                                    ? GS->GetMatchEndSurvivalSeconds()
+		                                                                                    : FMath::Max(
+		                                                                                          0.0f,
+		                                                                                          GS->GetMatchClockSeconds()))
+		                                                                             : 0.0f;
+		                                                                      return FText::FromString(FString::Printf(
+		                                                                          TEXT("SURVIVAL TIME: %s"),
+		                                                                          *FormatClockMMSS(SurvSec)));
+	                                                                      })
+	                                                                  .Font(FontStat)
+	                                                                  .ColorAndOpacity(HudTextBright)] +
+	                                                         SVerticalBox::Slot().AutoHeight().Padding(0, 2)
+	                                                             [SNew(STextBlock)
+	                                                                  .Text_Lambda(
+	                                                                      [this]()
+	                                                                      {
+		                                                                      const UWorld* World = GetWorld();
+		                                                                      const ACornucopiaGameState* GS =
+		                                                                          World ? World->GetGameState<
+		                                                                                      ACornucopiaGameState>()
+		                                                                                : nullptr;
+		                                                                      return FText::FromString(FString::Printf(
+		                                                                          TEXT("ELIMINATIONS:  %d"),
+		                                                                          GS ? GS->GetPlayerEliminations()
+		                                                                             : 0));
+	                                                                      })
+	                                                                  .Font(FontStat)
+	                                                                  .ColorAndOpacity(HudGold)] +
+	                                                         SVerticalBox::Slot().AutoHeight().Padding(0, 2)
+	                                                             [SNew(STextBlock)
+	                                                                  .Text_Lambda(
+	                                                                      [this]()
+	                                                                      {
+		                                                                      const UWorld* World = GetWorld();
+		                                                                      const ACornucopiaGameState* GS =
+		                                                                          World ? World->GetGameState<
+		                                                                                      ACornucopiaGameState>()
+		                                                                                : nullptr;
+		                                                                      if (GS && GS->GetMatchPhase() ==
+		                                                                                    EMatchPhase::MatchEnded)
+		                                                                      {
+			                                                                      const int32 VId =
+			                                                                          GS->GetVictorTributeId();
+			                                                                      return FText::FromString(
+			                                                                          FString::Printf(
+			                                                                              TEXT("FINAL TRIBUTE: TRIBUTE "
+			                                                                                   "#%d%s"),
+			                                                                              VId,
+			                                                                              (VId == 0) ? TEXT(" (YOU)")
+			                                                                                         : TEXT("")));
+		                                                                      }
+		                                                                      return FText::FromString(FString::Printf(
+		                                                                          TEXT("FINAL TRIBUTE: %d ALIVE"),
+		                                                                          GS ? GS->GetAliveTributeCount() : 0));
+	                                                                      })
+	                                                                  .Font(FontStat)
+	                                                                  .ColorAndOpacity(HudCyan)]]]]
+
+	                                  // Action buttons: PLAY AGAIN (NEW SEED), REPLAY SAME SEED, MAIN MENU
+	                                  + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)[MakeCornucopiaMenuButton(
+	                                        FText::FromString(TEXT("PLAY AGAIN (NEW SEED)")), HudGold, HudGold,
+	                                        FOnClicked::CreateLambda(
+	                                            [this]()
+	                                            {
+		                                            const int32 NewSeed = FMath::RandRange(1000, 999999);
+		                                            SelectedMenuSeed = NewSeed;
+		                                            if (UWorld* World = GetWorld())
+		                                            {
+			                                            if (ACornucopiaGameMode* GM =
+			                                                    World->GetAuthGameMode<ACornucopiaGameMode>())
+			                                            {
+				                                            GM->StartMatchFromMenu(GM->GetMatchConfig().MatchMode,
+				                                                                   NewSeed,
+				                                                                   GM->GetSelectedPlayerToken());
+			                                            }
+		                                            }
+		                                            return FReply::Handled();
+	                                            }),
+	                                        44.0f)] +
+	                                  SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)[MakeCornucopiaMenuButton(
+	                                      FText::FromString(TEXT("REPLAY SAME SEED")), HudBorderHairline, HudTextBright,
+	                                      FOnClicked::CreateLambda(
+	                                          [this]()
+	                                          {
+		                                          if (UWorld* World = GetWorld())
+		                                          {
+			                                          if (ACornucopiaGameMode* GM =
+			                                                  World->GetAuthGameMode<ACornucopiaGameMode>())
+			                                          {
+				                                          GM->StartMatchFromMenu(GM->GetMatchConfig().MatchMode,
+				                                                                 GM->GetMatchConfig().MatchSeed,
+				                                                                 GM->GetSelectedPlayerToken());
+			                                          }
+		                                          }
+		                                          return FReply::Handled();
+	                                          }),
+	                                      40.0f)] +
+	                                  SVerticalBox::Slot().AutoHeight()[MakeCornucopiaMenuButton(
+	                                      FText::FromString(TEXT("MAIN MENU")), HudCrimson, HudCrimson,
+	                                      FOnClicked::CreateLambda(
+	                                          [this]()
+	                                          {
+		                                          SyncMenuSelectionFromGameMode();
+		                                          if (UWorld* World = GetWorld())
+		                                          {
+			                                          if (ACornucopiaGameMode* GM =
+			                                                  World->GetAuthGameMode<ACornucopiaGameMode>())
+			                                          {
+				                                          GM->ReturnToMainMenu();
+			                                          }
+		                                          }
+		                                          return FReply::Handled();
+	                                          }),
+	                                      40.0f)]]]]];
+}
+
 TSharedRef<SWidget> UCornucopiaHUDWidget::RebuildWidget()
 {
+	SyncMenuSelectionFromGameMode();
+
 	HUDCanvas = SNew(SCornucopiaHUDCanvas).OwnerWidget(this);
+	HUDCanvas->SetVisibility(EVisibility::HitTestInvisible);
 
 	if (!CraftRadialWidget && GetWorld())
 	{
@@ -1583,6 +2385,9 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::RebuildWidget()
 	{
 		RootOverlay->AddSlot()[CraftRadialWidget->TakeWidget()];
 	}
+	RootOverlay->AddSlot()[BuildMatchEndOverlay()];
+	RootOverlay->AddSlot()[BuildPauseMenuOverlay()];
+	RootOverlay->AddSlot()[BuildMainMenuOverlay()];
 	return RootOverlay;
 }
 
@@ -1590,4 +2395,5 @@ void UCornucopiaHUDWidget::ReleaseSlateResources(bool bReleaseChildren)
 {
 	Super::ReleaseSlateResources(bReleaseChildren);
 	HUDCanvas.Reset();
+	SeedInputBox.Reset();
 }

@@ -277,6 +277,7 @@ private:
 	void SyncBlackboardState();
 	void TickPerceptionMemory();
 	void TickUnstuckWatchdog(float DeltaSeconds);
+	void TickForwardStepObstacleRecovery(float DeltaSeconds);
 	void BindMatchStateDelegates();
 	void UnbindMatchStateDelegates();
 
@@ -360,6 +361,8 @@ private:
 	int32 ConsecutiveUnstuckRecoveries = 0;
 	int32 TotalUnstuckRecoveries = 0;
 	int32 StuckAgentFlagCount = 0;
+	float StepRecoveryCooldownRemaining = 0.0f;
+	float ForwardBlockageElapsed = 0.0f;
 	bool bUnstuckAnchorInitialized = false;
 
 	// Active NavMesh/Waypoint movement tracking

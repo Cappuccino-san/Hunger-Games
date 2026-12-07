@@ -162,6 +162,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	UCornucopiaHUDWidget* GetCornucopiaHUDWidget() const { return HUDWidget; }
 
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|UI")
+	void SetOverlayCursorMode(bool bShowCursorForUI);
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|UI")
+	void SetPauseMenuOpen(bool bInOpen);
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|UI")
+	void TogglePauseMenu();
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	bool IsPauseMenuOpen() const { return bIsPauseMenuOpen; }
+
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -247,6 +259,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|UI")
 	TObjectPtr<UInputAction> ToggleMinimapAction;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|UI")
+	TObjectPtr<UInputAction> PauseMenuAction;
+
 	/** Optional WidgetBlueprint override (defaults to /Game/Cornucopia/UI/WBP_CornucopiaHUD or C++
 	 * UCornucopiaHUDWidget). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|UI")
@@ -304,13 +319,19 @@ private:
 	void OnDropItemStarted(const FInputActionValue& Value);
 	void OnTruceToggleStarted(const FInputActionValue& Value);
 	void OnToggleMinimapStarted(const FInputActionValue& Value);
+	void OnPauseMenuStarted(const FInputActionValue& Value);
 
 	ATributeCharacter* FindNearestTrainingDummy() const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCornucopiaHUDWidget> HUDWidget;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> PauseMappingContext;
+
 	bool bInputAssetsBound = false;
 	bool bShowLegacyDebugText = false;
+	bool bIsPauseMenuOpen = false;
+	bool bOverlayCursorActive = false;
 	int32 NextDummyTributeId = 900;
 };

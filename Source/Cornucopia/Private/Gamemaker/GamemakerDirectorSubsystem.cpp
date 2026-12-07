@@ -682,7 +682,11 @@ FGamemakerDispatchResult UGamemakerDirectorSubsystem::DispatchEventEntry(const F
 	{
 		UClass* Cls = TryResolveOptionalGamemakerBP<AMuttationCharacter>(
 		    TEXT("/Game/Cornucopia/Blueprints/BP_MuttationHound.BP_MuttationHound_C"));
-		constexpr float PackSpawnRingCm = 1400.0f; // 14 m around target cluster
+		constexpr float PackSpawnRingCm = 1100.0f; // 11 m around target cluster for rapid PIE engagement
+		ATributeCharacter* ValidFocal = (IsValid(FocalTribute) && !FocalTribute->IsDead() &&
+		                                 !FocalTribute->IsPodiumLocked() && !FocalTribute->IsTrainingDummy())
+		                                    ? FocalTribute
+		                                    : nullptr;
 		for (int32 h = 0; h < MuttationPackCount; ++h)
 		{
 			const float Angle = DriftYaw + (static_cast<float>(h) / static_cast<float>(MuttationPackCount)) * UE_TWO_PI;
@@ -690,7 +694,7 @@ FGamemakerDispatchResult UGamemakerDirectorSubsystem::DispatchEventEntry(const F
 			                 TargetLoc.Y + FMath::Sin(Angle) * PackSpawnRingCm, TargetLoc.Z);
 			SpawnPos.Z = ResolveGroundZ(static_cast<float>(SpawnPos.X), static_cast<float>(SpawnPos.Y),
 			                            static_cast<float>(TargetLoc.Z)) +
-			             56.0f;
+			             60.0f;
 
 			const FVector ToTarget2D = (TargetLoc - SpawnPos).GetSafeNormal2D();
 			const FRotator Facing = ToTarget2D.IsNearlyZero() ? FRotator::ZeroRotator : ToTarget2D.Rotation();
@@ -699,7 +703,7 @@ FGamemakerDispatchResult UGamemakerDirectorSubsystem::DispatchEventEntry(const F
 			if (IsValid(Hound))
 			{
 				Hound->InitializeHound(h, Entry.Row.DurationSeconds, Entry.Row.EffectRadiusMeters,
-				                       Entry.Row.DamagePerSecond, FocalTribute);
+				                       Entry.Row.DamagePerSecond, ValidFocal);
 				Result.SpawnedActors.Add(Hound);
 			}
 		}

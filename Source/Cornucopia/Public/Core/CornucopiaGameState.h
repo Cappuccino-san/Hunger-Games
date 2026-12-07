@@ -11,7 +11,8 @@ enum class EMatchPhase : uint8
 	Initializing,
 	PodiumCountdown,
 	ActiveMatch,
-	MatchEnded
+	MatchEnded,
+	MainMenu
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMatchPhaseChanged, EMatchPhase, NewPhase);
@@ -58,6 +59,18 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	void MarkMatchEnded(int32 InWinnerTributeId);
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void SetMatchPhaseMainMenu();
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void SetMatchPhaseInitializing();
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void IncrementPlayerEliminations() { ++PlayerEliminations; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void RecordPlayerEliminatedOutcome(int32 InFinalRank, const FString& InCause, float InSurvivalSeconds);
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
 	EMatchPhase GetMatchPhase() const { return MatchPhase; }
@@ -106,6 +119,21 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
 	int32 GetWinnerTributeId() const { return WinnerTributeId; }
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
+	int32 GetVictorTributeId() const { return VictorTributeId; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
+	int32 GetPlayerEliminations() const { return PlayerEliminations; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
+	int32 GetPlayerFinalRank() const { return PlayerFinalRank; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
+	const FString& GetPlayerEliminationCause() const { return PlayerEliminationCause; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
+	float GetMatchEndSurvivalSeconds() const { return MatchEndSurvivalSeconds; }
+
 	UPROPERTY(BlueprintAssignable, Category = "Cornucopia|Match")
 	FOnMatchPhaseChanged OnMatchPhaseChanged;
 
@@ -150,4 +178,19 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match", meta = (AllowPrivateAccess = "true"))
 	int32 WinnerTributeId = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match", meta = (AllowPrivateAccess = "true"))
+	int32 VictorTributeId = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match", meta = (AllowPrivateAccess = "true"))
+	int32 PlayerEliminations = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match", meta = (AllowPrivateAccess = "true"))
+	int32 PlayerFinalRank = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match", meta = (AllowPrivateAccess = "true"))
+	FString PlayerEliminationCause;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match", meta = (AllowPrivateAccess = "true"))
+	float MatchEndSurvivalSeconds = 0.0f;
 };

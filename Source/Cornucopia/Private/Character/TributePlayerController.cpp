@@ -108,13 +108,12 @@ void ATributePlayerController::BeginPlay()
 		PlayerCameraManager->ViewPitchMax = ViewPitchMaxDeg;
 	}
 
-	// Capture mouse cleanly for 3P OTS gameplay
-	FInputModeGameOnly GameInputMode;
-	SetInputMode(GameInputMode);
-	bShowMouseCursor = false;
-	SetIgnoreLookInput(false);
-
+	// Capture mouse cleanly for 3P OTS gameplay unless Main Menu or Match-End overlay is active
 	EnsureHUDCreated();
+	const ACornucopiaGameState* GS = GetWorld() ? GetWorld()->GetGameState<ACornucopiaGameState>() : nullptr;
+	const bool bMenuActive =
+	    GS && (GS->GetMatchPhase() == EMatchPhase::MainMenu || GS->GetMatchPhase() == EMatchPhase::MatchEnded);
+	SetOverlayCursorMode(bMenuActive);
 }
 
 void ATributePlayerController::OnPossess(APawn* InPawn)
@@ -256,6 +255,17 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 	MakeAction(DropItemAction, TEXT("IA_DropItem_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(TruceToggleAction, TEXT("IA_TruceToggle_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(ToggleMinimapAction, TEXT("IA_ToggleMinimap_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(PauseMenuAction, TEXT("IA_PauseMenu_Runtime"), EInputActionValueType::Boolean);
+	if (PauseMenuAction)
+	{
+		PauseMenuAction->bTriggerWhenPaused = true;
+		if (!PauseMappingContext)
+		{
+			PauseMappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_TributePause_Runtime"));
+			PauseMappingContext->MapKey(PauseMenuAction, EKeys::Escape);
+			PauseMappingContext->MapKey(PauseMenuAction, EKeys::P);
+		}
+	}
 
 	if (!CombatMappingContext)
 	{
@@ -359,6 +369,10 @@ void ATributePlayerController::RegisterMappingContext()
 			if (CombatMappingContext && !InputSubsystem->HasMappingContext(CombatMappingContext))
 			{
 				InputSubsystem->AddMappingContext(CombatMappingContext, /*Priority=*/1);
+			}
+			if (PauseMappingContext && !InputSubsystem->HasMappingContext(PauseMappingContext))
+			{
+				InputSubsystem->AddMappingContext(PauseMappingContext, /*Priority=*/5);
 			}
 		}
 	}
@@ -515,12 +529,99 @@ void ATributePlayerController::SetupInputComponent()
 			EnhancedInput->BindAction(ToggleMinimapAction, ETriggerEvent::Started, this,
 			                          &ATributePlayerController::OnToggleMinimapStarted);
 		}
+		if (PauseMenuAction)
+		{
+			EnhancedInput->BindAction(PauseMenuAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnPauseMenuStarted);
+		}
 	}
+}
+
+void ATributePlayerController::SetOverlayCursorMode(bool bShowCursorForUI)
+{
+	bOverlayCursorActive = bShowCursorForUI;
+	if (!IsLocalController() || IsRunningCommandlet() || FApp::IsUnattended())
+	{
+		return;
+	}
+
+	if (bShowCursorForUI)
+	{
+		FInputModeGameAndUI InputMode;
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		InputMode.SetHideCursorDuringCapture(false);
+		SetInputMode(InputMode);
+		bShowMouseCursor = true;
+		SetIgnoreLookInput(true);
+		SetIgnoreMoveInput(true);
+	}
+	else
+	{
+		FInputModeGameOnly GameInputMode;
+		SetInputMode(GameInputMode);
+		bShowMouseCursor = false;
+		SetIgnoreLookInput(false);
+		SetIgnoreMoveInput(false);
+	}
+}
+
+void ATributePlayerController::SetPauseMenuOpen(bool bInOpen)
+{
+	if (bIsPauseMenuOpen == bInOpen)
+	{
+		return;
+	}
+	bIsPauseMenuOpen = bInOpen;
+	SetPause(bIsPauseMenuOpen);
+	if (HUDWidget)
+	{
+		HUDWidget->SetPauseMenuOpen(bIsPauseMenuOpen);
+	}
+	SetOverlayCursorMode(bIsPauseMenuOpen);
+}
+
+void ATributePlayerController::TogglePauseMenu()
+{
+	const UWorld* World = GetWorld();
+	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	const ATributeCharacter* Tribute = GetControlledTribute();
+	if (!GS || GS->GetMatchPhase() == EMatchPhase::MainMenu || GS->GetMatchPhase() == EMatchPhase::MatchEnded ||
+	    (Tribute && Tribute->IsDead()))
+	{
+		return;
+	}
+	SetPauseMenuOpen(!bIsPauseMenuOpen);
+}
+
+void ATributePlayerController::OnPauseMenuStarted(const FInputActionValue& /*Value*/)
+{
+	if (HUDWidget && HUDWidget->IsCraftRadialOpen())
+	{
+		HUDWidget->SetCraftRadialOpen(false);
+		return;
+	}
+	TogglePauseMenu();
 }
 
 void ATributePlayerController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+
+	// Keep cursor unlocked whenever Main Menu, Pause Menu, Victory, or Elimination overlay is active.
+	if (IsLocalController() && !IsRunningCommandlet() && !FApp::IsUnattended())
+	{
+		const UWorld* World = GetWorld();
+		const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+		const ATributeCharacter* Tribute = GetControlledTribute();
+		const bool bShouldUnlockCursor =
+		    bIsPauseMenuOpen ||
+		    (GS && (GS->GetMatchPhase() == EMatchPhase::MainMenu || GS->GetMatchPhase() == EMatchPhase::MatchEnded)) ||
+		    (Tribute && Tribute->IsDead());
+		if (bShouldUnlockCursor && !bOverlayCursorActive)
+		{
+			SetOverlayCursorMode(true);
+		}
+	}
 
 #if !UE_BUILD_SHIPPING
 	// When the diegetic HUD is mounted, keep legacy AddOnScreenDebugMessage lines off unless explicitly toggled

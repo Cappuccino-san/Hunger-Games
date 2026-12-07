@@ -27,6 +27,7 @@
 #include "Gamemaker/MuttationCharacter.h"
 #include "Gamemaker/SponsorParachuteActor.h"
 #include "HAL/FileManager.h"
+#include "Misc/App.h"
 #include "Misc/FileHelper.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -189,6 +190,8 @@ struct FScopedM3GamemakerTestWorld
 		const int32 Steps = FMath::Max(1, FMath::CeilToInt(TotalSeconds / StepSeconds));
 		for (int32 s = 0; s < Steps; ++s)
 		{
+			FApp::SetDeltaTime(StepSeconds);
+			++GFrameCounter;
 			World->Tick(LEVELTICK_All, StepSeconds);
 		}
 	}
@@ -678,6 +681,98 @@ bool FCornucopiaM3ZoneForcePhaseAndEQSTest::RunTest(const FString& /*Parameters*
 	    Env.World, LiveCenter + FVector(LiveRadiusCm + 5000.0f, 0.0f, 0.0f), LiveRadiusCm);
 	TestTrue(TEXT("EQS ZoneSafety scores inside-ring strictly higher than outside-ring"),
 	         InsideScore > OutsideScore + 0.5f);
+
+	return true;
+}
+
+// ============================================================================
+// Test 5: Muttation Aggro, Autonomous Pursuit & Bite + Storm-Kill Victory Detection
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM3MuttationAggroAndStormVictoryTest,
+                                 "Cornucopia.M3.MuttationAggroPursuitAndStormVictory", CornucopiaM3GamemakerTestFlags)
+
+bool FCornucopiaM3MuttationAggroAndStormVictoryTest::RunTest(const FString& /*Parameters*/)
+{
+	FScopedM3GamemakerTestWorld Env(EMatchMode::Standard24, 1088);
+	if (!Env.GameMode || !Env.GameState || !Env.GMDirector)
+	{
+		AddError(TEXT("Missing GameMode/GameState/GMDirector in test harness"));
+		return false;
+	}
+
+	// Headless guard must always bypass Main Menu during UE Automation runs
+	TestTrue(TEXT("GameMode::ShouldBypassMainMenu() returns true in headless automation tests"),
+	         Env.GameMode->ShouldBypassMainMenu());
+
+	// 1. Muttation Aggro, Autonomous Pursuit, Bite + Bleed & Immediate Re-Acquisition on Target Death
+	ATributeCharacter* PlayerTribute = Env.SpawnTribute(0, FVector(0.0f, 0.0f, 95.0f), /*bAsAIBot=*/false);
+	ATributeCharacter* DeadDecoy = Env.SpawnTribute(1, FVector(150.0f, 0.0f, 95.0f), /*bAsAIBot=*/false);
+	ATributeCharacter* FarSurvivor = Env.SpawnTribute(2, FVector(1600.0f, 0.0f, 95.0f), /*bAsAIBot=*/false);
+	TestNotNull(TEXT("Player tribute spawned"), PlayerTribute);
+	TestNotNull(TEXT("Dead decoy tribute spawned"), DeadDecoy);
+	TestNotNull(TEXT("Far survivor tribute spawned"), FarSurvivor);
+	if (!PlayerTribute || !DeadDecoy || !FarSurvivor)
+	{
+		return false;
+	}
+
+	// Kill DeadDecoy right next to the hound spawn so we prove Muttations strictly ignore State.Dead tributes
+	DeadDecoy->GetTributeAbilitySystemComponent()->ApplyDamageViaGAS(500.0f, CornucopiaTags::Damage_Melee_Heavy,
+	                                                                 PlayerTribute, PlayerTribute);
+	TestTrue(TEXT("Dead decoy is dead before hound spawns"), DeadDecoy->IsDead());
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AMuttationCharacter* Hound = Env.World->SpawnActor<AMuttationCharacter>(
+	    AMuttationCharacter::StaticClass(), FVector(520.0f, 0.0f, 60.0f), FRotator(0.0f, 180.0f, 0.0f), SpawnParams);
+	TestNotNull(TEXT("AMuttationCharacter spawned"), Hound);
+	if (!Hound)
+	{
+		return false;
+	}
+
+	Hound->InitializeHound(0, 60.0f, 110.0f, 18.0f, /*InPreferredTarget=*/nullptr);
+	TestEqual(TEXT("Hound immediately ignores DeadDecoy and locks onto nearest living PlayerTribute"),
+	          Hound->GetCurrentTargetTribute(), PlayerTribute);
+
+	const float StartDist =
+	    static_cast<float>(FVector::Dist2D(Hound->GetActorLocation(), PlayerTribute->GetActorLocation()));
+	const float HpBeforePursuit = PlayerTribute->GetTributeAttributeSet()->GetHealth();
+
+	// Tick world autonomously for 2.2 s so hound closes 520 cm and lands an autonomous GAS bite + Bleed
+	Env.TickWorld(2.2f, 0.05f);
+
+	const float EndDist =
+	    static_cast<float>(FVector::Dist2D(Hound->GetActorLocation(), PlayerTribute->GetActorLocation()));
+	TestTrue(TEXT("Muttation hound actively closed distance during autonomous pursuit"), EndDist < StartDist - 150.0f);
+	TestTrue(TEXT("Muttation hound landed >= 1 autonomous bite in Tick"), Hound->GetTotalBitesLanded() >= 1);
+	TestTrue(TEXT("Muttation autonomous bite reduced living tribute HP"),
+	         PlayerTribute->GetTributeAttributeSet()->GetHealth() < HpBeforePursuit - 10.0f);
+	TestTrue(TEXT("Muttation autonomous bite applied BleedRate"),
+	         PlayerTribute->GetTributeAttributeSet()->GetBleedRate() > 0.5f);
+
+	// Kill FarSurvivor with storm (Damage.Hazard.Zone) when AliveTributeCount == 2 -> PlayerTribute (ID 0) wins!
+	Hound->Destroy();
+	PlayerTribute->GetTributeAbilitySystemComponent()->DebugSetVitalByName(FName(TEXT("Health")), 100.0f);
+	PlayerTribute->GetTributeAbilitySystemComponent()->DebugSetVitalByName(FName(TEXT("BleedRate")), 0.0f);
+	Env.GameState->DebugSetAliveTributeCount(2);
+	TestEqual(TEXT("MatchPhase is ActiveMatch before final storm kill"), Env.GameState->GetMatchPhase(),
+	          EMatchPhase::ActiveMatch);
+
+	FarSurvivor->GetTributeAbilitySystemComponent()->ApplyDamageViaGAS(500.0f, CornucopiaTags::Damage_Hazard_Zone,
+	                                                                   nullptr, Env.HazardZone);
+	// Minimal test worlds spawn ACornucopiaGameMode without World->SetGameMode(), so dispatch NotifyTributeEliminated
+	// directly when GetAuthGameMode() is null to exercise the exact GameMode storm-kill victory path.
+	if (!Env.World->GetAuthGameMode<ACornucopiaGameMode>())
+	{
+		Env.GameMode->NotifyTributeEliminated(FarSurvivor, nullptr, Env.HazardZone, CornucopiaTags::Damage_Hazard_Zone);
+	}
+	TestTrue(TEXT("Last enemy died to Damage.Hazard.Zone (storm)"), FarSurvivor->IsDead());
+	TestEqual(TEXT("AliveTributeCount decremented to 1 after storm kill"), Env.GameState->GetAliveTributeCount(), 1);
+	TestEqual(TEXT("GameState immediately transitioned to MatchEnded on final storm kill"),
+	          Env.GameState->GetMatchPhase(), EMatchPhase::MatchEnded);
+	TestEqual(TEXT("GameState recorded sole surviving PlayerTribute (ID 0) as VictorTributeId"),
+	          Env.GameState->GetVictorTributeId(), 0);
 
 	return true;
 }

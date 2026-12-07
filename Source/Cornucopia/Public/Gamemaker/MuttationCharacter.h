@@ -58,7 +58,9 @@ public:
 
 private:
 	void BuildProceduralHoundMesh();
+	static bool IsValidLivingTributeTarget(const ATributeCharacter* Tribute);
 	ATributeCharacter* SelectBestLivingTarget() const;
+	void DrivePursuitMovement(ATributeCharacter* Target, float DeltaSeconds);
 	void HandleOutOfHealth(AActor* InstigatorActor, AActor* CauserActor, const FGameplayTag& DamageSourceTag,
 	                       float LethalDamage);
 
@@ -86,8 +88,15 @@ private:
 	float BiteDamage = 18.0f;
 	float BiteCooldownRemaining = 0.0f;
 	float TargetScanCooldownRemaining = 0.0f;
+	float NavRepathCooldownRemaining = 0.0f;
+	float LedgeJumpCooldownRemaining = 0.0f;
+	float StuckCheckElapsed = 0.0f;
+	FVector LastProgressCheckLocation = FVector::ZeroVector;
+	FVector LastNavMoveGoal = FVector::ZeroVector;
+	int32 LateralDodgeCounter = 0;
 	float PostDeathDespawnTimer = 0.0f;
 	int32 TotalBitesLanded = 0;
 	bool bIsDead = false;
 	bool bInitialized = false;
+	bool bProgressAnchorInitialized = false;
 };

@@ -230,8 +230,8 @@ ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer
 		MoveComp->MaxWalkSpeed = JogSpeedCmPerSec;
 		MoveComp->MaxWalkSpeedCrouched = CrouchSpeedCmPerSec;
 		MoveComp->MaxAcceleration = 2200.0f;
-		MoveComp->MaxStepHeight = 40.0f;
-		MoveComp->SetWalkableFloorAngle(44.0f);
+		MoveComp->MaxStepHeight = 48.0f;
+		MoveComp->SetWalkableFloorAngle(46.0f);
 		MoveComp->GravityScale = DefaultGravityScale;
 		MoveComp->JumpZVelocity = DefaultJumpZVelocity;
 		MoveComp->AirControl = 0.35f;

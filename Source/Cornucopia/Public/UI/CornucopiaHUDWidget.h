@@ -2,10 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Core/CornucopiaTypes.h"
+#include "GAS/TributeTokenComponent.h"
 #include "CornucopiaHUDWidget.generated.h"
 
 class ATributeCharacter;
 class SCornucopiaHUDCanvas;
+class SEditableTextBox;
 class UFieldCraftRadialWidget;
 
 /**
@@ -54,15 +57,38 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	bool IsMinimapVisible() const { return bMinimapVisible; }
 
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|UI")
+	void SetPauseMenuOpen(bool bInOpen) { bPauseMenuOpen = bInOpen; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	bool IsPauseMenuOpen() const { return bPauseMenuOpen; }
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
 
 private:
+	TSharedRef<SWidget> BuildMainMenuOverlay();
+	TSharedRef<SWidget> BuildPauseMenuOverlay();
+	TSharedRef<SWidget> BuildMatchEndOverlay();
+
+	void RefreshTokenCatalog();
+	void SyncMenuSelectionFromGameMode();
+	FString FormatSelectedTokenBuffReadout() const;
+	bool IsMainMenuVisible() const;
+	bool IsMatchEndVisible() const;
+	bool IsPlayerVictor() const;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UFieldCraftRadialWidget> CraftRadialWidget;
 
 	TWeakObjectPtr<ATributeCharacter> BoundTribute;
 	TSharedPtr<SCornucopiaHUDCanvas> HUDCanvas;
+	TSharedPtr<SEditableTextBox> SeedInputBox;
+	TArray<FNamedTributeTokenEntry> TokenCatalog;
+	EMatchMode SelectedMenuMode = EMatchMode::Standard24;
+	int32 SelectedMenuSeed = 1001;
+	int32 SelectedTokenIndex = 0;
 	bool bMinimapVisible = true;
+	bool bPauseMenuOpen = false;
 };

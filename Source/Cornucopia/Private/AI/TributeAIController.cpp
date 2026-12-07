@@ -402,6 +402,7 @@ void ATributeAIController::Tick(float DeltaSeconds)
 	}
 
 	TickPerceptionMemory();
+	TickForwardStepObstacleRecovery(DeltaSeconds);
 	TickUnstuckWatchdog(DeltaSeconds);
 }
 
@@ -1106,6 +1107,49 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 	ActiveMoveDestination = Destination;
 	bHasActiveMoveDestination = true;
 
+	// Cornucopia Star-Plinth Stair Centerline Routing: when a bot outside the Star Plinth targets loot on the plinth
+	// deck, steer first toward the nearest stair entryway centerline rather than straight into the vertical plinth wall
+	// or stair side.
+	FVector EffectiveDestination = Destination;
+	if (const ACornucopiaGenerator* Gen = FindCornucopiaGenerator())
+	{
+		if (Gen->IsGenerated())
+		{
+			const bool bBotOnPlinth =
+			    Gen->IsLocationOnWalkablePlinth(CurrentLoc) && (CurrentLoc.Z >= Gen->GetPlinthDeckWorldZ() - 18.0f);
+			const bool bDestOnPlinth =
+			    Gen->IsLocationOnWalkablePlinth(Destination) ||
+			    (Destination.Z >= Gen->GetPlinthDeckWorldZ() - 18.0f &&
+			     FVector::Dist2D(Destination, Gen->GetActorLocation()) <= Gen->GetPlinthOuterRadiusCm() + 45.0f);
+
+			if (!bBotOnPlinth && bDestOnPlinth)
+			{
+				FStairEntrywayInfo Entryway;
+				if (Gen->FindNearestStairEntryway(CurrentLoc, Entryway))
+				{
+					const FVector Seg = Entryway.TopLandingWorld - Entryway.OuterApproachWorld;
+					const float SegLen = static_cast<float>(Seg.Size2D());
+					const FVector SegDir = (SegLen > KINDA_SMALL_NUMBER) ? Seg.GetSafeNormal2D() : Entryway.InwardDir2D;
+					const FVector Rel = CurrentLoc - Entryway.OuterApproachWorld;
+					const float Along = static_cast<float>(FVector::DotProduct(FVector(Rel.X, Rel.Y, 0.0), SegDir));
+					const FVector LateralVec = FVector(Rel.X, Rel.Y, 0.0) - SegDir * Along;
+					const float LateralDist = static_cast<float>(LateralVec.Size2D());
+
+					const bool bInStairCorridor =
+					    (Along >= -80.0f && Along <= SegLen + 40.0f && LateralDist <= Entryway.StairWidthCm * 0.42f);
+					if (!bInStairCorridor)
+					{
+						EffectiveDestination = Entryway.OuterApproachWorld;
+					}
+					else if (CurrentLoc.Z < Gen->GetPlinthDeckWorldZ() - 18.0f)
+					{
+						EffectiveDestination = Entryway.TopLandingWorld;
+					}
+				}
+			}
+		}
+	}
+
 	// Manage sprint gait safely (never sprint while consuming/crafting/exhausted/overloaded)
 	const bool bCanSprint = bShouldSprint && !Tribute->IsConsuming() && !Tribute->IsCrafting() &&
 	                        Tribute->GetEncumbranceRatio() < 1.0f && Tribute->GetLocomotionStamina() > 24.0f;
@@ -1123,7 +1167,7 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 			const FVector QueryExtent(300.0f, 300.0f, 400.0f);
 			if (NavSys->GetDefaultNavDataInstance() != nullptr &&
 			    NavSys->ProjectPointToNavigation(CurrentLoc, ProjectedStart, QueryExtent) &&
-			    NavSys->ProjectPointToNavigation(Destination, ProjectedGoal, QueryExtent))
+			    NavSys->ProjectPointToNavigation(EffectiveDestination, ProjectedGoal, QueryExtent))
 			{
 				const double Now = World->GetTimeSeconds();
 				const bool bGoalMoved = FVector::DistSquared2D(LastIssuedMoveGoal, ProjectedGoal.Location) > 22500.0f;
@@ -1153,7 +1197,7 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 	if (!bUsedNavMesh)
 	{
 		// Seamless coarse WaypointGraph or direct steering fallback (guarantees smooth movement without NavMesh lag)
-		FVector SteerTarget = Destination;
+		FVector SteerTarget = EffectiveDestination;
 		if (const UWorld* World = GetWorld())
 		{
 			if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
@@ -1162,15 +1206,15 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 				{
 					if (Graph->IsValidated() && Dist2D > 3500.0f)
 					{
-						const bool bNeedReplan =
-						    FallbackWaypointPath.IsEmpty() ||
-						    !FallbackWaypointPath.IsValidIndex(FallbackWaypointIndex) ||
-						    FVector::DistSquared2D(FallbackWaypointPath.Last(), Destination) > (4500.0f * 4500.0f);
+						const bool bNeedReplan = FallbackWaypointPath.IsEmpty() ||
+						                         !FallbackWaypointPath.IsValidIndex(FallbackWaypointIndex) ||
+						                         FVector::DistSquared2D(FallbackWaypointPath.Last(),
+						                                                EffectiveDestination) > (4500.0f * 4500.0f);
 						if (bNeedReplan)
 						{
 							FallbackWaypointPath.Reset();
 							FallbackWaypointIndex = 0;
-							Graph->FindPath(CurrentLoc, Destination, FallbackWaypointPath);
+							Graph->FindPath(CurrentLoc, EffectiveDestination, FallbackWaypointPath);
 							if (FallbackWaypointPath.Num() > 1 &&
 							    FVector::Dist2D(CurrentLoc, FallbackWaypointPath[0]) < 600.0f)
 							{
@@ -1230,6 +1274,93 @@ void ATributeAIController::ResetUnstuckWatchdog()
 	UnstuckElapsedSeconds = 0.0f;
 	LongStuckElapsedSeconds = 0.0f;
 	ConsecutiveUnstuckRecoveries = 0;
+}
+
+void ATributeAIController::TickForwardStepObstacleRecovery(float DeltaSeconds)
+{
+	if (StepRecoveryCooldownRemaining > 0.0f)
+	{
+		StepRecoveryCooldownRemaining = FMath::Max(0.0f, StepRecoveryCooldownRemaining - DeltaSeconds);
+	}
+
+	ATributeCharacter* Tribute = GetControlledTribute();
+	UCharacterMovementComponent* MoveComp = Tribute ? Tribute->GetCharacterMovement() : nullptr;
+	if (!IsValid(Tribute) || !MoveComp || Tribute->IsDead() || Tribute->IsPodiumLocked() ||
+	    !bHasActiveMoveDestination || DeltaSeconds <= 0.0f)
+	{
+		ForwardBlockageElapsed = 0.0f;
+		return;
+	}
+
+	const bool bStationaryIntent = (CurrentTacticalState == ETributeAITacticalState::PodiumLocked) ||
+	                               (CurrentTacticalState == ETributeAITacticalState::AmbushHold) ||
+	                               (CurrentTacticalState == ETributeAITacticalState::ConsumeSurvivalItem) ||
+	                               (CurrentTacticalState == ETributeAITacticalState::FieldCraft) ||
+	                               Tribute->IsConsuming() || Tribute->IsCrafting() || Tribute->IsAttacking() ||
+	                               Tribute->IsBowDrawing() || Tribute->IsParryStaggered();
+	if (bStationaryIntent || !MoveComp->IsMovingOnGround())
+	{
+		ForwardBlockageElapsed = 0.0f;
+		return;
+	}
+
+	const FVector CurrentLoc = Tribute->GetActorLocation();
+	const FVector DesiredDir2D = (ActiveMoveDestination - CurrentLoc).GetSafeNormal2D();
+	if (DesiredDir2D.IsNearlyZero() || FVector::Dist2D(CurrentLoc, ActiveMoveDestination) < 120.0f)
+	{
+		ForwardBlockageElapsed = 0.0f;
+		return;
+	}
+
+	const float Speed2D = static_cast<float>(MoveComp->Velocity.Size2D());
+	if (Speed2D < 85.0f)
+	{
+		ForwardBlockageElapsed += DeltaSeconds;
+	}
+	else
+	{
+		ForwardBlockageElapsed = FMath::Max(0.0f, ForwardBlockageElapsed - DeltaSeconds * 2.0f);
+	}
+
+	if (StepRecoveryCooldownRemaining > 0.0f || ForwardBlockageElapsed < 0.35f)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaAIStepProbe), /*bTraceComplex=*/true);
+	Params.AddIgnoredActor(Tribute);
+
+	// Probe low shin/step height vs. chest/head clearance directly ahead along desired movement direction.
+	const FVector LowStart = CurrentLoc + FVector(0.0f, 0.0f, -44.0f);
+	const FVector LowEnd = LowStart + DesiredDir2D * 90.0f;
+	const FVector HighStart = CurrentLoc + FVector(0.0f, 0.0f, 38.0f);
+	const FVector HighEnd = HighStart + DesiredDir2D * 100.0f;
+
+	FHitResult LowHit;
+	FHitResult HighHit;
+	const bool bLowBlocked = World->LineTraceSingleByChannel(LowHit, LowStart, LowEnd, ECC_WorldStatic, Params);
+	const bool bHighBlocked = World->LineTraceSingleByChannel(HighHit, HighStart, HighEnd, ECC_WorldStatic, Params);
+
+	if (bLowBlocked)
+	{
+		bool bRecovered = false;
+		if (!bHighBlocked)
+		{
+			bRecovered = Tribute->TryStartMantle();
+		}
+		if (!bRecovered)
+		{
+			Tribute->Jump();
+		}
+		StepRecoveryCooldownRemaining = 0.85f;
+		ForwardBlockageElapsed = 0.0f;
+	}
 }
 
 void ATributeAIController::TickUnstuckWatchdog(float DeltaSeconds)

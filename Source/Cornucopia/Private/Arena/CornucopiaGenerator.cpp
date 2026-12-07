@@ -586,6 +586,13 @@ ACornucopiaGenerator::ACornucopiaGenerator()
 	CoverAndPedestalsMeshComponent->SetupAttachment(SceneRoot);
 	ConfigureCornucopiaDynamicMeshCollision(CoverAndPedestalsMeshComponent);
 
+	StairRampCollisionComponent = CreateDefaultSubobject<UDynamicMeshComponent>(TEXT("StairRampCollisionComponent"));
+	StairRampCollisionComponent->SetupAttachment(SceneRoot);
+	ConfigureCornucopiaDynamicMeshCollision(StairRampCollisionComponent);
+	StairRampCollisionComponent->SetHiddenInGame(true);
+	StairRampCollisionComponent->SetVisibility(false, /*bPropagateToChildren=*/false);
+	StairRampCollisionComponent->SetCastShadow(false);
+
 	CoverISMComponent = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("CoverISMComponent"));
 	CoverISMComponent->SetupAttachment(SceneRoot);
 	CoverISMComponent->SetMobility(EComponentMobility::Movable);
@@ -633,6 +640,7 @@ void ACornucopiaGenerator::ClearGeneratedCornucopia()
 	SpawnedLootActors.Reset();
 	SpawnedLootRecords.Reset();
 	LootReservationsBySlot.Reset();
+	StairEntryways.Reset();
 
 	if (StructureMeshComponent)
 	{
@@ -643,6 +651,11 @@ void ACornucopiaGenerator::ClearGeneratedCornucopia()
 	{
 		CoverAndPedestalsMeshComponent->SetMesh(UE::Geometry::FDynamicMesh3());
 		CoverAndPedestalsMeshComponent->UpdateCollision(false);
+	}
+	if (StairRampCollisionComponent)
+	{
+		StairRampCollisionComponent->SetMesh(UE::Geometry::FDynamicMesh3());
+		StairRampCollisionComponent->UpdateCollision(false);
 	}
 	if (CoverISMComponent)
 	{
@@ -1241,6 +1254,10 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 	UE::Geometry::FDynamicMesh3 CoverMesh;
 	InitializeMeshWithMaterialAttributes(CoverMesh);
 
+	UE::Geometry::FDynamicMesh3 StairRampMesh;
+	InitializeMeshWithMaterialAttributes(StairRampMesh);
+	StairEntryways.Reset();
+
 	// Scale Star Plinth cleanly for QuarterQuell48 (76 items) vs Standard24 (42 items) so all 3 loot tiers
 	// fit comfortably inside the Cornucopia pavilion with zero outer-terrain spillover.
 	const float ModePlinthScale = (Mode == EMatchMode::QuarterQuell48) ? 1.26f : 1.06f;
@@ -1313,7 +1330,8 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 	}
 	const float PlinthSkirtBottomLocalZ = (MinPlinthFootprintWorldZ - ActorOrigin.Z) - 240.0f;
 
-	// Helper to place a recessed stepped entry staircase in a star valley, individually ground-traced and skirted.
+	// Helper to place a recessed stepped entry staircase in a star valley, individually ground-traced and skirted,
+	// paired with a flush invisible walkable collision ramp (<= 32 deg) and zero snagging side-lip edges.
 	auto AddGroundedValleyStaircase = [&](float ValleyAngleRad, float StartRadiusCm, float PlinthDeckZ, float WidthCm)
 	{
 		constexpr int32 NumSteps = 4;
@@ -1340,18 +1358,72 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 			                     FRotator(0.0f, ValleyDeg, 0.0f), Color_WhiteTrim, MatSlot_WhiteTrim);
 		}
 
-		// Low brushed-gold cheek walls framing the recessed entry staircase (sunk to StairSkirtBottomZ).
-		const float CheekLen = StepRunCm * static_cast<float>(NumSteps) * 0.52f;
-		const float CheekTopZ = PlinthDeckZ + 8.0f;
-		const float CheekH = FMath::Max(40.0f, CheekTopZ - StairSkirtBottomZ);
+		// Flush brushed-gold cheek trims kept below the plinth deck (no protruding +8 cm side-lip snagging edges).
+		const float CheekLen = StepRunCm * static_cast<float>(NumSteps) * 0.50f;
+		const float CheekTopZ = FMath::Max(StairSkirtBottomZ + 24.0f, PlinthDeckZ - 6.0f);
+		const float CheekH = FMath::Max(24.0f, CheekTopZ - StairSkirtBottomZ);
 		for (int32 Side = -1; Side <= 1; Side += 2)
 		{
 			const FVector CheekCenter = RadDir * (StartRadiusCm + CheekLen) +
-			                            TanDir * (static_cast<float>(Side) * (WidthCm * 0.5f + 22.0f)) +
+			                            TanDir * (static_cast<float>(Side) * (WidthCm * 0.5f + 26.0f)) +
 			                            FVector(0.0f, 0.0f, StairSkirtBottomZ + CheekH * 0.5f);
-			AddLocalStructureBox(CheekCenter, FVector(CheekLen + 14.0f, 22.0f, CheekH * 0.5f),
-			                     FRotator(0.0f, ValleyDeg, 0.0f), Color_CapitolGold, MatSlot_CapitolGold);
+			AddLocalStructureBox(CheekCenter, FVector(CheekLen, 18.0f, CheekH * 0.5f), FRotator(0.0f, ValleyDeg, 0.0f),
+			                     Color_CapitolGold, MatSlot_CapitolGold);
 		}
+
+		// Smooth invisible collision ramp slope (strictly <= 28 deg <= 32 deg) bridging terrain smoothly onto
+		// PlinthDeckZ so NavMesh & UCharacterMovementComponent never snag on discrete stair risers.
+		const float BottomLocalZ = FMath::Min(0.0f, StairMinWorldZ - ActorOrigin.Z) - 6.0f;
+		const float RampRiseCm = FMath::Max(24.0f, (PlinthDeckZ + 1.0f) - BottomLocalZ);
+		const float MinRunFor28Deg = RampRiseCm / FMath::Tan(FMath::DegreesToRadians(28.0f));
+		const float RampTopR = StartRadiusCm - 24.0f;
+		const float RampBottomR =
+		    StartRadiusCm + FMath::Max(StepRunCm * static_cast<float>(NumSteps) + 30.0f, MinRunFor28Deg);
+		const float RampHalfW = WidthCm * 0.5f + 6.0f;
+		const float RampFloorZ = StairSkirtBottomZ;
+
+		const FVector LocalRampPts[6] = {
+		    RadDir * RampTopR - TanDir * RampHalfW + FVector(0.0f, 0.0f, PlinthDeckZ + 1.0f), // 0: Top-Left
+		    RadDir * RampTopR + TanDir * RampHalfW + FVector(0.0f, 0.0f, PlinthDeckZ + 1.0f), // 1: Top-Right
+		    RadDir * RampBottomR + TanDir * RampHalfW + FVector(0.0f, 0.0f, BottomLocalZ),    // 2: Bot-Right
+		    RadDir * RampBottomR - TanDir * RampHalfW + FVector(0.0f, 0.0f, BottomLocalZ),    // 3: Bot-Left
+		    RadDir * RampTopR - TanDir * RampHalfW + FVector(0.0f, 0.0f, RampFloorZ),         // 4: BaseTop-Left
+		    RadDir * RampTopR + TanDir * RampHalfW + FVector(0.0f, 0.0f, RampFloorZ),         // 5: BaseTop-Right
+		};
+		int32 RV[6];
+		for (int32 k = 0; k < 6; ++k)
+		{
+			const FVector W = StructureQuat.RotateVector(LocalRampPts[k]);
+			RV[k] = StairRampMesh.AppendVertex(FVector3d(W.X, W.Y, W.Z));
+		}
+		const FVector WorldRad = StructureQuat.RotateVector(RadDir).GetSafeNormal();
+		const FVector WorldTan = StructureQuat.RotateVector(TanDir).GetSafeNormal();
+		const FVector3d SlopeUpHint(WorldRad.X * 0.35, WorldRad.Y * 0.35, 1.0);
+		// Walkable top sloped surface
+		AppendQuadOutward(StairRampMesh, RV[0], RV[1], RV[2], RV[3], SlopeUpHint, Color_WhiteTrim, MatSlot_WhiteTrim);
+		// Side & back faces to form a solid collision wedge
+		AppendTriangleOutward(StairRampMesh, RV[0], RV[3], RV[4], FVector3d(-WorldTan.X, -WorldTan.Y, 0.0),
+		                      Color_WhiteTrim, MatSlot_WhiteTrim);
+		AppendTriangleOutward(StairRampMesh, RV[1], RV[5], RV[2], FVector3d(WorldTan.X, WorldTan.Y, 0.0),
+		                      Color_WhiteTrim, MatSlot_WhiteTrim);
+		AppendQuadOutward(StairRampMesh, RV[0], RV[4], RV[5], RV[1], FVector3d(-WorldRad.X, -WorldRad.Y, 0.0),
+		                  Color_WhiteTrim, MatSlot_WhiteTrim);
+		AppendQuadOutward(StairRampMesh, RV[4], RV[3], RV[2], RV[5], FVector3d(0.0, 0.0, -1.0), Color_WhiteTrim,
+		                  MatSlot_WhiteTrim);
+
+		// Record world-space stair entryway centerline anchors for AI opening-rush stair routing.
+		FStairEntrywayInfo EntryInfo;
+		const FVector OuterLocal = RadDir * (RampBottomR + 75.0f);
+		const FVector TopLocal = RadDir * FMath::Max(60.0f, StartRadiusCm - 70.0f);
+		const FVector2D OuterXY = LocalToWorldXY(OuterLocal);
+		const FVector2D TopXY = LocalToWorldXY(TopLocal);
+		float OuterGroundZ = SampleTerrainHeightOrZero(OuterXY.X, OuterXY.Y);
+		TraceTerrainGroundZ(OuterXY.X, OuterXY.Y, OuterGroundZ, OuterGroundZ);
+		EntryInfo.OuterApproachWorld = FVector(OuterXY.X, OuterXY.Y, OuterGroundZ);
+		EntryInfo.TopLandingWorld = FVector(TopXY.X, TopXY.Y, ActorOrigin.Z + PlinthDeckZ);
+		EntryInfo.InwardDir2D = (-WorldRad).GetSafeNormal2D();
+		EntryInfo.StairWidthCm = WidthCm;
+		StairEntryways.Add(EntryInfo);
 	};
 
 	// Build 1 of 5 distinct Star-Spire Pavilion archetypes in UDynamicMeshComponent.
@@ -1685,6 +1757,11 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 		StructureMeshComponent->SetMesh(MoveTemp(StructureMesh));
 		ApplyProceduralMaterialsToMesh(StructureMeshComponent, StructureMaterial);
 		StructureMeshComponent->UpdateCollision(false);
+	}
+	if (StairRampCollisionComponent)
+	{
+		StairRampCollisionComponent->SetMesh(MoveTemp(StairRampMesh));
+		StairRampCollisionComponent->UpdateCollision(false);
 	}
 
 	// Populate cover/pedestal geometry either via ISM (when designer static meshes are set) or batched DynamicMesh.
@@ -2559,4 +2636,42 @@ bool ACornucopiaGenerator::TryReserveBestAvailableLoot(int32 TributeId, const FV
 	}
 
 	return false;
+}
+
+bool ACornucopiaGenerator::FindNearestStairEntryway(const FVector& FromWorldLocation,
+                                                    FStairEntrywayInfo& OutEntryway) const
+{
+	if (StairEntryways.IsEmpty())
+	{
+		return false;
+	}
+
+	int32 BestIdx = INDEX_NONE;
+	float BestDistSq = TNumericLimits<float>::Max();
+	for (int32 i = 0; i < StairEntryways.Num(); ++i)
+	{
+		const float DistSq =
+		    static_cast<float>(FVector::DistSquared2D(FromWorldLocation, StairEntryways[i].OuterApproachWorld));
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			BestIdx = i;
+		}
+	}
+
+	if (StairEntryways.IsValidIndex(BestIdx))
+	{
+		OutEntryway = StairEntryways[BestIdx];
+		return true;
+	}
+	return false;
+}
+
+bool ACornucopiaGenerator::IsLocationOnWalkablePlinth(const FVector& WorldLocation) const
+{
+	if (!bIsGenerated || ActivePlinthBounds.WalkablePolyWorldXY.Num() < 3)
+	{
+		return false;
+	}
+	return IsPointInsideWalkablePlinth(FVector2D(WorldLocation.X, WorldLocation.Y));
 }

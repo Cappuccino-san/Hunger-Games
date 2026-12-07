@@ -18,6 +18,11 @@ void ACornucopiaGameState::InitializeMatchState(const FMatchConfiguration& InCon
 	CornucopiaArchetype = InCornucopiaArchetype;
 	LootManifestHash = InLootManifestHash;
 	WinnerTributeId = INDEX_NONE;
+	VictorTributeId = INDEX_NONE;
+	PlayerEliminations = 0;
+	PlayerFinalRank = 0;
+	PlayerEliminationCause.Reset();
+	MatchEndSurvivalSeconds = 0.0f;
 
 	OnAliveTributeCountChanged.Broadcast(AliveTributeCount, TotalTributeCount);
 
@@ -49,7 +54,8 @@ void ACornucopiaGameState::BeginPodiumCountdown(float DurationSeconds)
 
 void ACornucopiaGameState::AdvanceMatchClock(float DeltaSeconds)
 {
-	if (DeltaSeconds <= 0.0f || MatchPhase == EMatchPhase::Initializing || MatchPhase == EMatchPhase::MatchEnded)
+	if (DeltaSeconds <= 0.0f || MatchPhase == EMatchPhase::Initializing || MatchPhase == EMatchPhase::MatchEnded ||
+	    MatchPhase == EMatchPhase::MainMenu)
 	{
 		return;
 	}
@@ -94,7 +100,43 @@ void ACornucopiaGameState::DebugSetAliveTributeCount(int32 NewAliveCount)
 void ACornucopiaGameState::MarkMatchEnded(int32 InWinnerTributeId)
 {
 	WinnerTributeId = InWinnerTributeId;
+	VictorTributeId = InWinnerTributeId;
+	if (MatchEndSurvivalSeconds <= 0.0f)
+	{
+		MatchEndSurvivalSeconds = FMath::Max(0.0f, MatchClockSeconds);
+	}
+	if (InWinnerTributeId == 0 && PlayerFinalRank <= 0)
+	{
+		PlayerFinalRank = 1;
+	}
 	SetMatchPhaseInternal(EMatchPhase::MatchEnded);
+}
+
+void ACornucopiaGameState::SetMatchPhaseMainMenu()
+{
+	SetMatchPhaseInternal(EMatchPhase::MainMenu);
+}
+
+void ACornucopiaGameState::SetMatchPhaseInitializing()
+{
+	SetMatchPhaseInternal(EMatchPhase::Initializing);
+}
+
+void ACornucopiaGameState::RecordPlayerEliminatedOutcome(int32 InFinalRank, const FString& InCause,
+                                                         float InSurvivalSeconds)
+{
+	if (PlayerFinalRank <= 0)
+	{
+		PlayerFinalRank = FMath::Max(1, InFinalRank);
+	}
+	if (PlayerEliminationCause.IsEmpty())
+	{
+		PlayerEliminationCause = InCause;
+	}
+	if (MatchEndSurvivalSeconds <= 0.0f)
+	{
+		MatchEndSurvivalSeconds = FMath::Max(0.0f, InSurvivalSeconds);
+	}
 }
 
 void ACornucopiaGameState::SetMatchPhaseInternal(EMatchPhase NewPhase)

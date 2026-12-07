@@ -95,6 +95,19 @@ public:
 	void NotifyTributeEliminated(ATributeCharacter* Victim, AActor* InstigatorActor, AActor* CauserActor,
 	                             const FGameplayTag& DamageSourceTag);
 
+	/** Returns true when running headless soak, -NullRHI, commandlets, or UE Automation tests (bypasses Main Menu). */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
+	bool ShouldBypassMainMenu() const;
+
+	/** Launches or cleanly rebuilds a match from the Main Menu / Pause / Match-End overlay with chosen Mode/Seed/Token.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void StartMatchFromMenu(EMatchMode SelectedMode, int32 SelectedSeed, FName SelectedTokenRowName);
+
+	/** Returns from active/ended match back to the interactive Main Menu overlay. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void ReturnToMainMenu();
+
 	UPROPERTY(BlueprintAssignable, Category = "Cornucopia|Arena")
 	FOnPodiumsPlaced OnPodiumsPlaced;
 
@@ -112,6 +125,10 @@ private:
 	void SeatPlayerTributesOnPodiums();
 	void ConvertPlayerTributeToAIBotForSoak();
 	void EvaluateMatchTermination(float DeltaSeconds);
+	void FinalizeSoakTelemetryAndExit(int32 WinnerId);
+	void CleanupDynamicMatchActors();
+	void UnlockLocalPlayerCursorForOverlay();
+	static FString FormatEliminationCauseLabel(const FGameplayTag& DamageSourceTag, int32 AttackerId);
 
 	FMatchConfiguration MatchConfig;
 

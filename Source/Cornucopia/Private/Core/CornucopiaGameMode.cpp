@@ -5,8 +5,14 @@
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/ArenaHazardZoneActor.h"
 #include "Arena/CornucopiaGenerator.h"
+#include "Arena/LootPickupActor.h"
 #include "Arena/PodiumActor.h"
+#include "Character/BallisticProjectile.h"
 #include "Gamemaker/GamemakerDirectorSubsystem.h"
+#include "Gamemaker/HazardFirestormActor.h"
+#include "Gamemaker/HazardToxicFogActor.h"
+#include "Gamemaker/MuttationCharacter.h"
+#include "Gamemaker/SponsorParachuteActor.h"
 #include "Character/TributeCharacter.h"
 #include "Character/TributePlayerController.h"
 #include "Core/CornucopiaGameState.h"
@@ -14,6 +20,7 @@
 #include "Core/CornucopiaModule.h"
 #include "Core/CornucopiaRNGSubsystem.h"
 #include "Core/CornucopiaTelemetrySubsystem.h"
+#include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -139,23 +146,237 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 	       static_cast<int32>(MatchConfig.MatchMode), MatchConfig.GetTotalTributeCount());
 }
 
+bool ACornucopiaGameMode::ShouldBypassMainMenu() const
+{
+	const TCHAR* CmdLine = FCommandLine::Get();
+	return bAutoSoakAllBots || FParse::Param(CmdLine, TEXT("NullRHI")) || IsRunningCommandlet() ||
+	       FApp::IsUnattended() || GIsAutomationTesting || !GEngine || !GEngine->GameViewport;
+}
+
+void ACornucopiaGameMode::CleanupDynamicMatchActors()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	auto DestroyAllOfClass = [World](UClass* ActorClass)
+	{
+		TArray<AActor*> ToDestroy;
+		for (TActorIterator<AActor> It(World, ActorClass); It; ++It)
+		{
+			if (IsValid(*It))
+			{
+				ToDestroy.Add(*It);
+			}
+		}
+		for (AActor* Actor : ToDestroy)
+		{
+			if (IsValid(Actor))
+			{
+				Actor->Destroy();
+			}
+		}
+	};
+
+	DestroyAllOfClass(AMuttationCharacter::StaticClass());
+	DestroyAllOfClass(AHazardFirestormActor::StaticClass());
+	DestroyAllOfClass(AHazardToxicFogActor::StaticClass());
+	DestroyAllOfClass(ASponsorParachuteActor::StaticClass());
+	DestroyAllOfClass(ABallisticProjectile::StaticClass());
+	DestroyAllOfClass(ALootPickupActor::StaticClass());
+}
+
+void ACornucopiaGameMode::UnlockLocalPlayerCursorForOverlay()
+{
+	if (ShouldBypassMainMenu())
+	{
+		return;
+	}
+	if (UWorld* World = GetWorld())
+	{
+		if (ATributePlayerController* PC = Cast<ATributePlayerController>(World->GetFirstPlayerController()))
+		{
+			PC->SetOverlayCursorMode(true);
+		}
+	}
+}
+
+FString ACornucopiaGameMode::FormatEliminationCauseLabel(const FGameplayTag& DamageSourceTag, int32 AttackerId)
+{
+	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_Zone)
+	{
+		return TEXT("ARENA STORM / HAZARD ZONE");
+	}
+	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_Muttation)
+	{
+		return TEXT("CAPITOL MUTTATION HOUND");
+	}
+	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_Firestorm)
+	{
+		return TEXT("GAMEMAKER FIRESTORM");
+	}
+	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_ToxicFog)
+	{
+		return TEXT("TOXIC FOG BANK");
+	}
+	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_AcidSquall)
+	{
+		return TEXT("CORROSIVE ACID SQUALL");
+	}
+	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_Landmine)
+	{
+		return TEXT("PODIUM LANDMINE");
+	}
+	if (DamageSourceTag == CornucopiaTags::Damage_Survival_Bleed)
+	{
+		return TEXT("EXSANGUINATION (BLEED)");
+	}
+	if (DamageSourceTag == CornucopiaTags::Damage_Survival_Toxicity)
+	{
+		return TEXT("SEVERE TOXICITY");
+	}
+	if (DamageSourceTag == CornucopiaTags::Damage_Survival_Dehydration)
+	{
+		return TEXT("SEVERE DEHYDRATION");
+	}
+	if (DamageSourceTag == CornucopiaTags::Damage_Survival_Starvation)
+	{
+		return TEXT("STARVATION");
+	}
+	if (AttackerId != INDEX_NONE)
+	{
+		return FString::Printf(TEXT("ELIMINATED BY TRIBUTE #%d"), AttackerId);
+	}
+	return DamageSourceTag.IsValid() ? DamageSourceTag.ToString().ToUpper() : TEXT("ARENA ELIMINATION");
+}
+
+void ACornucopiaGameMode::StartMatchFromMenu(EMatchMode SelectedMode, int32 SelectedSeed, FName SelectedTokenRowName)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	UGameplayStatics::SetGamePaused(World, false);
+
+	MatchConfig.MatchMode = SelectedMode;
+	MatchConfig.MatchSeed = FMath::Max(1, SelectedSeed);
+	if (!SelectedTokenRowName.IsNone())
+	{
+		SetSelectedPlayerToken(SelectedTokenRowName);
+	}
+	LastEliminatedTributeId = INDEX_NONE;
+
+	if (UGameInstance* GI = GetGameInstance())
+	{
+		if (UCornucopiaRNGSubsystem* RNG = GI->GetSubsystem<UCornucopiaRNGSubsystem>())
+		{
+			RNG->InitializeMatchSeed(MatchConfig.MatchSeed);
+		}
+	}
+
+	ClearSpawnedAITributes();
+	ClearPodiums();
+	CleanupDynamicMatchActors();
+	if (IsValid(CornucopiaGenerator))
+	{
+		CornucopiaGenerator->ClearGeneratedCornucopia();
+	}
+
+	// Respawn local player pawn cleanly so all GAS vitals/tags/inventory/ragdoll states start pristine.
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
+		{
+			PC->SetPauseMenuOpen(false);
+			PC->SetOverlayCursorMode(false);
+			if (APawn* OldPawn = PC->GetPawn())
+			{
+				PC->UnPossess();
+				OldPawn->Destroy();
+			}
+			RestartPlayer(PC);
+		}
+	}
+
+	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+	{
+		GS->SetMatchPhaseInitializing();
+	}
+
+	if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		ArenaGenerationStartSeconds = FPlatformTime::Seconds();
+		ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
+		ArenaGen->OnArenaReady.AddDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
+		CachedArenaLayoutHash = ArenaGen->GenerateArena(MatchConfig.MatchSeed, MatchConfig.MatchMode);
+	}
+
+	UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameMode::StartMatchFromMenu Seed=%d Mode=%s Token=%s"),
+	       MatchConfig.MatchSeed,
+	       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
+	       *MatchConfig.PlayerTokenRowName.ToString());
+}
+
+void ACornucopiaGameMode::ReturnToMainMenu()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	UGameplayStatics::SetGamePaused(World, false);
+	ClearSpawnedAITributes();
+	CleanupDynamicMatchActors();
+
+	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+	{
+		GS->SetMatchPhaseMainMenu();
+	}
+
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
+		{
+			PC->SetPauseMenuOpen(false);
+			PC->SetOverlayCursorMode(true);
+		}
+	}
+}
+
 void ACornucopiaGameMode::StartPlay()
 {
 	ApplyRenderTierPreset(MatchConfig.RenderTier);
 
-	if (UWorld* World = GetWorld())
+	if (ShouldBypassMainMenu())
 	{
-		if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+		if (UWorld* World = GetWorld())
 		{
-			ArenaGenerationStartSeconds = FPlatformTime::Seconds();
-			// Bind Stage 2 (Cornucopia + loot) strictly behind [M1.01] 64/64 terrain collision completion.
-			ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
-			ArenaGen->OnArenaReady.AddDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
-			CachedArenaLayoutHash = ArenaGen->GenerateArena(MatchConfig.MatchSeed, MatchConfig.MatchMode);
+			if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+			{
+				ArenaGenerationStartSeconds = FPlatformTime::Seconds();
+				// Bind Stage 2 (Cornucopia + loot) strictly behind [M1.01] 64/64 terrain collision completion.
+				ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
+				ArenaGen->OnArenaReady.AddDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
+				CachedArenaLayoutHash = ArenaGen->GenerateArena(MatchConfig.MatchSeed, MatchConfig.MatchMode);
+			}
 		}
+	}
+	else if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+	{
+		GS->SetMatchPhaseMainMenu();
 	}
 
 	Super::StartPlay();
+
+	if (!ShouldBypassMainMenu())
+	{
+		UnlockLocalPlayerCursorForOverlay();
+	}
 }
 
 void ACornucopiaGameMode::HandleArenaReady(const FString& ArenaLayoutHash, UArenaWaypointGraph* /*WaypointGraph*/)
@@ -471,6 +692,44 @@ void ACornucopiaGameMode::ConvertPlayerTributeToAIBotForSoak()
 	}
 }
 
+void ACornucopiaGameMode::FinalizeSoakTelemetryAndExit(int32 WinnerId)
+{
+	if (!bAutoSoakAllBots || bSoakTelemetryExported)
+	{
+		return;
+	}
+
+	bSoakTelemetryExported = true;
+	bSoakMatchRunning = false;
+
+	UWorld* World = GetWorld();
+	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	const float ZoneTime =
+	    GS ? FMath::Max(0.0f, GS->GetMatchClockSeconds() + AArenaHazardZoneActor::PodiumDurationOffsetSeconds) : 0.0f;
+	const float TotalDurationSeconds = FMath::Clamp(ZoneTime, 0.0f, AArenaHazardZoneActor::HardMatchCapSeconds);
+
+	FString ExportedPath;
+	int32 ElimCount = 0;
+	int32 GmCount = 0;
+	FString WinnerToken;
+	if (UCornucopiaTelemetrySubsystem* Telemetry =
+	        World ? World->GetSubsystem<UCornucopiaTelemetrySubsystem>() : nullptr)
+	{
+		ElimCount = Telemetry->GetEliminations().Num();
+		GmCount = Telemetry->GetGamemakerTriggers().Num();
+		WinnerToken = Telemetry->GetEquippedTokenForTribute(WinnerId);
+		Telemetry->FinalizeAndExportJson(WinnerId, TotalDurationSeconds, ExportedPath, TelemetryFileSuffix);
+	}
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("[Soak] COMPLETE | Seed=%d Mode=%s Winner=%d (%s) Duration=%.1f s Elims=%d GM=%d -> %s"),
+	       MatchConfig.MatchSeed,
+	       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"), WinnerId,
+	       *WinnerToken, TotalDurationSeconds, ElimCount, GmCount, *ExportedPath);
+
+	FPlatformMisc::RequestExit(/*Force=*/false);
+}
+
 void ACornucopiaGameMode::EvaluateMatchTermination(float /*DeltaSeconds*/)
 {
 	UWorld* World = GetWorld();
@@ -536,33 +795,8 @@ void ACornucopiaGameMode::EvaluateMatchTermination(float /*DeltaSeconds*/)
 	{
 		const int32 WinnerId = (Living.Num() == 1) ? Living[0]->GetTributeId() : LastEliminatedTributeId;
 		GS->MarkMatchEnded(WinnerId);
-
-		if (bAutoSoakAllBots && !bSoakTelemetryExported)
-		{
-			bSoakTelemetryExported = true;
-			bSoakMatchRunning = false;
-
-			const float TotalDurationSeconds = FMath::Clamp(ZoneTime, 0.0f, AArenaHazardZoneActor::HardMatchCapSeconds);
-			FString ExportedPath;
-			int32 ElimCount = 0;
-			int32 GmCount = 0;
-			FString WinnerToken;
-			if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
-			{
-				ElimCount = Telemetry->GetEliminations().Num();
-				GmCount = Telemetry->GetGamemakerTriggers().Num();
-				WinnerToken = Telemetry->GetEquippedTokenForTribute(WinnerId);
-				Telemetry->FinalizeAndExportJson(WinnerId, TotalDurationSeconds, ExportedPath, TelemetryFileSuffix);
-			}
-
-			UE_LOG(LogCornucopia, Log,
-			       TEXT("[Soak] COMPLETE | Seed=%d Mode=%s Winner=%d (%s) Duration=%.1f s Elims=%d GM=%d -> %s"),
-			       MatchConfig.MatchSeed,
-			       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
-			       WinnerId, *WinnerToken, TotalDurationSeconds, ElimCount, GmCount, *ExportedPath);
-
-			FPlatformMisc::RequestExit(/*Force=*/false);
-		}
+		UnlockLocalPlayerCursorForOverlay();
+		FinalizeSoakTelemetryAndExit(WinnerId);
 	}
 }
 
@@ -1083,17 +1317,15 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 		return;
 	}
 
-	// APodiumActor::DetonateLandmine already records telemetry & decrements AliveTributeCount for landmine step-offs.
-	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_Landmine && Cast<APodiumActor>(CauserActor) != nullptr)
-	{
-		return;
-	}
-
 	UWorld* World = GetWorld();
 	if (!World)
 	{
 		return;
 	}
+
+	ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>();
+	const bool bAlreadyRecordedLandmine =
+	    (DamageSourceTag == CornucopiaTags::Damage_Hazard_Landmine && Cast<APodiumActor>(CauserActor) != nullptr);
 
 	LastEliminatedTributeId = Victim->GetTributeId();
 
@@ -1101,32 +1333,52 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 	const int32 AttackerId =
 	    (AttackerTribute && AttackerTribute != Victim) ? AttackerTribute->GetTributeId() : INDEX_NONE;
 
-	if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
+	if (GS)
 	{
-		FEliminationTelemetryRecord Record;
-		if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
+		if (AttackerId == 0 && Victim->GetTributeId() != 0)
 		{
-			Record.MatchTimestampSeconds = GS->GetMatchClockSeconds();
+			GS->IncrementPlayerEliminations();
 		}
-		Record.VictimId = Victim->GetTributeId();
-		Record.AttackerId = AttackerId;
-		const FName VictimTokenId = Victim->GetEquippedTokenId();
-		Record.VictimToken =
-		    !VictimTokenId.IsNone() ? VictimTokenId.ToString() : AssignedTokensByTributeId.FindRef(Record.VictimId);
-		if (AttackerTribute && AttackerId != INDEX_NONE)
+		if (Victim->GetTributeId() == 0)
 		{
-			const FName AttackerTokenId = AttackerTribute->GetEquippedTokenId();
-			Record.AttackerToken =
-			    !AttackerTokenId.IsNone() ? AttackerTokenId.ToString() : AssignedTokensByTributeId.FindRef(AttackerId);
+			const int32 Rank =
+			    FMath::Max(2, bAlreadyRecordedLandmine ? (GS->GetAliveTributeCount() + 1) : GS->GetAliveTributeCount());
+			GS->RecordPlayerEliminatedOutcome(Rank, FormatEliminationCauseLabel(DamageSourceTag, AttackerId),
+			                                  FMath::Max(0.0f, GS->GetMatchClockSeconds()));
+			UnlockLocalPlayerCursorForOverlay();
 		}
-		Record.DamageSourceTag = DamageSourceTag.IsValid() ? DamageSourceTag.ToString() : TEXT("Damage.Unknown");
-		Record.WorldLocation = Victim->GetActorLocation();
-		Telemetry->RecordElimination(Record);
 	}
 
-	if (ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
+	// APodiumActor::DetonateLandmine already records telemetry & decrements AliveTributeCount for landmine step-offs.
+	if (!bAlreadyRecordedLandmine)
 	{
-		GS->RecordTributeEliminated();
+		if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
+		{
+			FEliminationTelemetryRecord Record;
+			if (GS)
+			{
+				Record.MatchTimestampSeconds = GS->GetMatchClockSeconds();
+			}
+			Record.VictimId = Victim->GetTributeId();
+			Record.AttackerId = AttackerId;
+			const FName VictimTokenId = Victim->GetEquippedTokenId();
+			Record.VictimToken =
+			    !VictimTokenId.IsNone() ? VictimTokenId.ToString() : AssignedTokensByTributeId.FindRef(Record.VictimId);
+			if (AttackerTribute && AttackerId != INDEX_NONE)
+			{
+				const FName AttackerTokenId = AttackerTribute->GetEquippedTokenId();
+				Record.AttackerToken = !AttackerTokenId.IsNone() ? AttackerTokenId.ToString()
+				                                                 : AssignedTokensByTributeId.FindRef(AttackerId);
+			}
+			Record.DamageSourceTag = DamageSourceTag.IsValid() ? DamageSourceTag.ToString() : TEXT("Damage.Unknown");
+			Record.WorldLocation = Victim->GetActorLocation();
+			Telemetry->RecordElimination(Record);
+		}
+
+		if (GS)
+		{
+			GS->RecordTributeEliminated();
+		}
 	}
 
 	if (UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
@@ -1137,11 +1389,37 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 	if (UGamemakerDirectorSubsystem* GMDirector = World->GetSubsystem<UGamemakerDirectorSubsystem>())
 	{
 		float EffTime = 0.0f;
-		if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
+		if (GS)
 		{
 			EffTime = FMath::Max(0.0f, GS->GetMatchClockSeconds() + AArenaHazardZoneActor::PodiumDurationOffsetSeconds);
 		}
 		GMDirector->NotifyEliminationOccurred(EffTime);
+	}
+
+	// Reliable Victory / Match-End Detection (including player combat, AI combat, Muttations, and Storm / Hazard Zone):
+	// whenever AliveTributeCount <= 1 during an ActiveMatch, immediately transition GameState to MatchEnded,
+	// record VictorTributeId (sole surviving tribute), and unlock cursor for the Victory / Elimination overlay.
+	if (GS && GS->GetMatchPhase() == EMatchPhase::ActiveMatch && GS->GetAliveTributeCount() <= 1)
+	{
+		int32 VictorId = INDEX_NONE;
+		for (TActorIterator<ATributeCharacter> It(World); It; ++It)
+		{
+			const ATributeCharacter* Candidate = *It;
+			if (IsValid(Candidate) && Candidate != Victim && !Candidate->IsDead() && !Candidate->IsTrainingDummy())
+			{
+				if (VictorId == INDEX_NONE || Candidate->GetTributeId() < VictorId)
+				{
+					VictorId = Candidate->GetTributeId();
+				}
+			}
+		}
+		if (VictorId == INDEX_NONE)
+		{
+			VictorId = LastEliminatedTributeId;
+		}
+		GS->MarkMatchEnded(VictorId);
+		UnlockLocalPlayerCursorForOverlay();
+		FinalizeSoakTelemetryAndExit(VictorId);
 	}
 
 	UE_LOG(LogCornucopia, Warning, TEXT("ACornucopiaGameMode::NotifyTributeEliminated Victim=%d Attacker=%d Tag=%s"),

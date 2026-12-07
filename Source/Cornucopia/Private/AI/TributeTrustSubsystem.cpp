@@ -1261,6 +1261,13 @@ void UTributeTrustSubsystem::EvaluateOrganicProximityAndMutualThreats(float Step
 	const float CohesionSq = AllyCohesionRadiusCm * AllyCohesionRadiusCm;
 	const float SeparationSq = AllySeparationRadiusCm * AllySeparationRadiusCm;
 
+	const UWorld* World = GetWorld();
+	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	// Suppress passive proximity alliance formation during the opening bloodbath (MatchTime < 30.0 s) so bots rushing
+	// the Cornucopia don't stall out forming premature truces on the stairs.
+	const bool bOpeningBloodbathWindow =
+	    (GS && GS->GetMatchPhase() == EMatchPhase::ActiveMatch && GS->GetMatchClockSeconds() < 30.0f);
+
 	for (int32 i = 0; i < LivingIds.Num(); ++i)
 	{
 		const int32 IdA = LivingIds[i];
@@ -1318,8 +1325,9 @@ void UTributeTrustSubsystem::EvaluateOrganicProximityAndMutualThreats(float Step
 				}
 			}
 
-			// 2. Non-aggressive proximity (both AI, or player near calm AI)
-			if (DistSq <= ProximitySq && !CharA->IsAttacking() && !CharB->IsAttacking())
+			// 2. Non-aggressive proximity (both AI, or player near calm AI) — suppressed during opening bloodbath
+			// (<30s)
+			if (!bOpeningBloodbathWindow && DistSq <= ProximitySq && !CharA->IsAttacking() && !CharB->IsAttacking())
 			{
 				// Only auto-bond AI-with-AI via proximity so the human player explicitly opts into truces via [T]
 				// (player still builds trust passively so proposing a truce via [T] succeeds readily!).

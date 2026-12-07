@@ -18,6 +18,24 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnCornucopiaGenerated, const FSt
                                                LootManifestHash, int32, SpawnedLootCount);
 
 USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FStairEntrywayInfo
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	FVector OuterApproachWorld = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	FVector TopLandingWorld = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	FVector InwardDir2D = FVector::ForwardVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	float StairWidthCm = 280.0f;
+};
+
+USTRUCT(BlueprintType)
 struct CORNUCOPIA_API FSpawnedLootRecord
 {
 	GENERATED_BODY()
@@ -206,6 +224,21 @@ public:
 
 	const TArray<TObjectPtr<ALootPickupActor>>& GetSpawnedLootActors() const { return SpawnedLootActors; }
 	const TArray<FSpawnedLootRecord>& GetSpawnedLootRecords() const { return SpawnedLootRecords; }
+	const TArray<FStairEntrywayInfo>& GetStairEntryways() const { return StairEntryways; }
+
+	/** Finds the nearest Cornucopia stair entryway centerline from FromWorldLocation for AI plinth routing. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	bool FindNearestStairEntryway(const FVector& FromWorldLocation, FStairEntrywayInfo& OutEntryway) const;
+
+	/** Returns true if WorldLocation lies atop the Star Plinth walkable deck polygon (within deck Z band). */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	bool IsLocationOnWalkablePlinth(const FVector& WorldLocation) const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	float GetPlinthDeckWorldZ() const { return ActivePlinthBounds.PlinthDeckWorldZ; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	float GetPlinthOuterRadiusCm() const { return ActivePlinthBounds.OuterPointRadiusCm; }
 
 	/** Deterministically computes the scaled loot slot count for a given archetype row and match mode. */
 	static void ComputeModeScaledRingCounts(const FCornucopiaArchetypeRow& ArchetypeRow, EMatchMode Mode,
@@ -302,6 +335,10 @@ private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UDynamicMeshComponent> CoverAndPedestalsMeshComponent;
 
+	/** Invisible flush collision-only smooth stair ramp slopes (<= 32 deg) for snag-free NavMesh & CMC climbing. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UDynamicMeshComponent> StairRampCollisionComponent;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInstancedStaticMeshComponent> CoverISMComponent;
 
@@ -339,6 +376,7 @@ private:
 	TArray<FSpawnedLootRecord> SpawnedLootRecords;
 
 	TMap<int32, TArray<int32>> LootReservationsBySlot;
+	TArray<FStairEntrywayInfo> StairEntryways;
 
 	FWalkablePlinthBounds ActivePlinthBounds;
 	FCornucopiaArchetypeRow ActiveArchetypeRow;

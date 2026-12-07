@@ -1,4 +1,6 @@
 #include "Gamemaker/MuttationCharacter.h"
+#include "AIController.h"
+#include "Arena/ArenaGeneratorSubsystem.h"
 #include "Character/TributeCharacter.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/DynamicMeshComponent.h"
@@ -13,6 +15,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Navigation/PathFollowingComponent.h"
+#include "NavigationSystem.h"
 #include "Perception/AISense_Hearing.h"
 
 namespace
@@ -97,7 +101,8 @@ void AppendHoundBox(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Center, 
 AMuttationCharacter::AMuttationCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
-	AutoPossessAI = EAutoPossessAI::Disabled;
+	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+	AIControllerClass = AAIController::StaticClass();
 
 	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
 	{
@@ -112,8 +117,13 @@ AMuttationCharacter::AMuttationCharacter()
 		MoveComp->RotationRate = FRotator(0.0f, 720.0f, 0.0f);
 		MoveComp->MaxWalkSpeed = DefaultPursuitSpeedCmPerSec;
 		MoveComp->MaxAcceleration = 2600.0f;
-		MoveComp->MaxStepHeight = 45.0f;
-		MoveComp->SetWalkableFloorAngle(48.0f);
+		MoveComp->MaxStepHeight = 52.0f;
+		MoveComp->SetWalkableFloorAngle(52.0f);
+		MoveComp->JumpZVelocity = 480.0f;
+		MoveComp->AirControl = 0.65f;
+		// Critical fallback: ensures AddMovementInput & gravity run even if spawned without a Controller in minimal
+		// headless worlds or before possession completes.
+		MoveComp->bRunPhysicsWithNoController = true;
 	}
 
 	AbilitySystemComponent = CreateDefaultSubobject<UTributeAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
@@ -168,11 +178,24 @@ void AMuttationCharacter::InitializeHound(int32 InPackIndex, float InDurationSec
 	LifetimeDurationSeconds = FMath::Max(5.0f, InDurationSeconds);
 	PursuitRadiusMeters = FMath::Max(15.0f, InPursuitRadiusMeters);
 	BiteDamage = FMath::Max(4.0f, InBiteDamage);
-	CurrentTarget = InPreferredTarget;
 	ElapsedSeconds = 0.0f;
 	BiteCooldownRemaining = 0.25f;
 	TargetScanCooldownRemaining = 0.0f;
+	NavRepathCooldownRemaining = 0.0f;
+	LedgeJumpCooldownRemaining = 0.0f;
+	StuckCheckElapsed = 0.0f;
+	LastProgressCheckLocation = GetActorLocation();
+	bProgressAnchorInitialized = true;
+	LastNavMoveGoal = FVector::ZeroVector;
+	LateralDodgeCounter = 0;
 	bInitialized = true;
+
+	if (!GetController() && HasAuthority())
+	{
+		SpawnDefaultController();
+	}
+
+	CurrentTarget = IsValidLivingTributeTarget(InPreferredTarget) ? InPreferredTarget : SelectBestLivingTarget();
 
 	if (UWorld* World = GetWorld())
 	{
@@ -256,6 +279,22 @@ void AMuttationCharacter::BuildProceduralHoundMesh()
 	}
 }
 
+bool AMuttationCharacter::IsValidLivingTributeTarget(const ATributeCharacter* Tribute)
+{
+	if (!IsValid(Tribute) || Tribute->IsDead() || Tribute->IsPodiumLocked() || Tribute->IsTrainingDummy())
+	{
+		return false;
+	}
+	if (const UTributeAbilitySystemComponent* VictimASC = Tribute->GetTributeAbilitySystemComponent())
+	{
+		if (VictimASC->HasMatchingGameplayTag(CornucopiaTags::State_Dead))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 ATributeCharacter* AMuttationCharacter::SelectBestLivingTarget() const
 {
 	const UWorld* World = GetWorld();
@@ -267,24 +306,178 @@ ATributeCharacter* AMuttationCharacter::SelectBestLivingTarget() const
 	const FVector MyLoc = GetActorLocation();
 	const float MaxDistSq = (PursuitRadiusMeters * 100.0f) * (PursuitRadiusMeters * 100.0f);
 
-	ATributeCharacter* BestTarget = nullptr;
-	float BestDistSq = MaxDistSq;
+	ATributeCharacter* BestInRadius = nullptr;
+	float BestInRadiusDistSq = MaxDistSq;
 
+	ATributeCharacter* BestGlobal = nullptr;
+	float BestGlobalDistSq = TNumericLimits<float>::Max();
+
+	// Muttations are universally hostile to all living tributes (including the human player) — no allied checks.
 	for (TActorIterator<ATributeCharacter> It(const_cast<UWorld*>(World)); It; ++It)
 	{
 		ATributeCharacter* Tribute = *It;
-		if (!IsValid(Tribute) || Tribute->IsDead() || Tribute->IsPodiumLocked() || Tribute->IsTrainingDummy())
+		if (!IsValidLivingTributeTarget(Tribute))
 		{
 			continue;
 		}
 		const float DistSq = static_cast<float>(FVector::DistSquared2D(MyLoc, Tribute->GetActorLocation()));
-		if (DistSq < BestDistSq)
+		if (DistSq < BestInRadiusDistSq ||
+		    (FMath::IsNearlyEqual(DistSq, BestInRadiusDistSq, 1.0f) && IsValid(BestInRadius) &&
+		     Tribute->GetTributeId() < BestInRadius->GetTributeId()))
 		{
-			BestDistSq = DistSq;
-			BestTarget = Tribute;
+			BestInRadiusDistSq = DistSq;
+			BestInRadius = Tribute;
+		}
+		if (DistSq < BestGlobalDistSq || (FMath::IsNearlyEqual(DistSq, BestGlobalDistSq, 1.0f) && IsValid(BestGlobal) &&
+		                                  Tribute->GetTributeId() < BestGlobal->GetTributeId()))
+		{
+			BestGlobalDistSq = DistSq;
+			BestGlobal = Tribute;
 		}
 	}
-	return BestTarget;
+	return IsValid(BestInRadius) ? BestInRadius : BestGlobal;
+}
+
+void AMuttationCharacter::DrivePursuitMovement(ATributeCharacter* Target, float DeltaSeconds)
+{
+	if (!IsValid(Target) || DeltaSeconds <= 0.0f)
+	{
+		return;
+	}
+
+	const FVector MyLoc = GetActorLocation();
+	const FVector TargetLoc = Target->GetActorLocation();
+	const FVector ToTarget = TargetLoc - MyLoc;
+	const FVector Dir2D = ToTarget.GetSafeNormal2D();
+	if (Dir2D.IsNearlyZero())
+	{
+		return;
+	}
+
+	if (NavRepathCooldownRemaining > 0.0f)
+	{
+		NavRepathCooldownRemaining = FMath::Max(0.0f, NavRepathCooldownRemaining - DeltaSeconds);
+	}
+	if (LedgeJumpCooldownRemaining > 0.0f)
+	{
+		LedgeJumpCooldownRemaining = FMath::Max(0.0f, LedgeJumpCooldownRemaining - DeltaSeconds);
+	}
+
+	// 1. Prefer NavMesh pursuit via AAIController when both hound and target lie on active NavMesh tiles.
+	bool bUsingNavMesh = false;
+	if (UWorld* World = GetWorld())
+	{
+		if (AAIController* AICon = Cast<AAIController>(GetController()))
+		{
+			if (UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World))
+			{
+				FNavLocation ProjectedStart;
+				FNavLocation ProjectedGoal;
+				const FVector QueryExtent(260.0f, 260.0f, 360.0f);
+				if (NavSys->GetDefaultNavDataInstance() != nullptr &&
+				    NavSys->ProjectPointToNavigation(MyLoc, ProjectedStart, QueryExtent) &&
+				    NavSys->ProjectPointToNavigation(TargetLoc, ProjectedGoal, QueryExtent))
+				{
+					const bool bGoalMoved = FVector::DistSquared2D(LastNavMoveGoal, ProjectedGoal.Location) > 22500.0f;
+					const bool bNotMoving = (AICon->GetMoveStatus() != EPathFollowingStatus::Moving);
+					if (bGoalMoved || bNotMoving || NavRepathCooldownRemaining <= 0.0f)
+					{
+						const EPathFollowingRequestResult::Type ReqResult =
+						    AICon->MoveToLocation(ProjectedGoal.Location, BiteRangeCm * 0.65f, /*bStopOnOverlap=*/true,
+						                          /*bUsePathfinding=*/true, /*bProjectDestinationToNavigation=*/true,
+						                          /*bCanStrafe=*/false);
+						if (ReqResult == EPathFollowingRequestResult::RequestSuccessful ||
+						    ReqResult == EPathFollowingRequestResult::AlreadyAtGoal)
+						{
+							LastNavMoveGoal = ProjectedGoal.Location;
+							NavRepathCooldownRemaining = 0.35f;
+							bUsingNavMesh = true;
+						}
+					}
+					else
+					{
+						bUsingNavMesh = true;
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Direct steering / AddMovementInput fallback whenever outside NavMesh invoker radius or NavMesh pathing
+	// stalls.
+	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
+	if (!bUsingNavMesh)
+	{
+		if (AAIController* AICon = Cast<AAIController>(GetController()))
+		{
+			if (AICon->GetMoveStatus() == EPathFollowingStatus::Moving)
+			{
+				AICon->StopMovement();
+			}
+		}
+		AddMovementInput(Dir2D, 1.0f);
+		const FRotator DesiredRot(0.0f, Dir2D.Rotation().Yaw, 0.0f);
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), DesiredRot, DeltaSeconds, 12.0f));
+	}
+
+	// 3. Ledge-jump & ground-snapped unstuck fallback: if blocked by a low step/rock or if CMC is not advancing in
+	// minimal headless worlds, auto-jump over ledges and apply direct ground-snapped steering so hounds never stall.
+	if (!bProgressAnchorInitialized)
+	{
+		LastProgressCheckLocation = MyLoc;
+		bProgressAnchorInitialized = true;
+		StuckCheckElapsed = 0.0f;
+	}
+	else
+	{
+		StuckCheckElapsed += DeltaSeconds;
+		if (StuckCheckElapsed >= 0.35f)
+		{
+			const float Disp2D = static_cast<float>(FVector::Dist2D(MyLoc, LastProgressCheckLocation));
+			if (Disp2D < 45.0f)
+			{
+				++LateralDodgeCounter;
+				if (MoveComp && MoveComp->IsMovingOnGround() && LedgeJumpCooldownRemaining <= 0.0f)
+				{
+					Jump();
+					LedgeJumpCooldownRemaining = 0.65f;
+				}
+
+				const float SideSign = ((LateralDodgeCounter + PackIndex) % 2 == 0) ? 1.0f : -1.0f;
+				const FVector Right2D(-Dir2D.Y, Dir2D.X, 0.0f);
+				const FVector DodgeDir = (Dir2D * 0.78f + Right2D * (0.62f * SideSign)).GetSafeNormal2D();
+				AddMovementInput(DodgeDir, 1.0f);
+
+				// Direct ground-snapped displacement fallback when CMC velocity is zero (e.g. headless minimal world)
+				if (!MoveComp || MoveComp->Velocity.Size2D() < 25.0f)
+				{
+					const float StepCm = FMath::Min(static_cast<float>(ToTarget.Size2D()) - BiteRangeCm * 0.5f,
+					                                DefaultPursuitSpeedCmPerSec * StuckCheckElapsed);
+					if (StepCm > 1.0f)
+					{
+						FVector NextLoc = MyLoc + DodgeDir * StepCm;
+						if (UWorld* World = GetWorld())
+						{
+							FCollisionQueryParams Params(SCENE_QUERY_STAT(MuttationGroundSnap), /*bTraceComplex=*/true);
+							Params.AddIgnoredActor(this);
+							FHitResult Hit;
+							if (World->LineTraceSingleByChannel(Hit, FVector(NextLoc.X, NextLoc.Y, NextLoc.Z + 300.0f),
+							                                    FVector(NextLoc.X, NextLoc.Y, NextLoc.Z - 400.0f),
+							                                    ECC_WorldStatic, Params))
+							{
+								const float HalfH =
+								    GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 52.0f;
+								NextLoc.Z = Hit.ImpactPoint.Z + HalfH + 2.0f;
+							}
+						}
+						SetActorLocation(NextLoc, /*bSweep=*/true);
+					}
+				}
+			}
+			LastProgressCheckLocation = GetActorLocation();
+			StuckCheckElapsed = 0.0f;
+		}
+	}
 }
 
 void AMuttationCharacter::Tick(float DeltaSeconds)
@@ -320,44 +513,53 @@ void AMuttationCharacter::Tick(float DeltaSeconds)
 
 	TargetScanCooldownRemaining -= DeltaSeconds;
 	ATributeCharacter* Target = CurrentTarget.Get();
-	if (!IsValid(Target) || Target->IsDead() || Target->IsPodiumLocked() || TargetScanCooldownRemaining <= 0.0f)
+	if (!IsValidLivingTributeTarget(Target))
 	{
-		TargetScanCooldownRemaining = 0.75f;
-		if (!IsValid(Target) || Target->IsDead() || Target->IsPodiumLocked())
+		if (AAIController* AICon = Cast<AAIController>(GetController()))
 		{
-			CurrentTarget = SelectBestLivingTarget();
-			Target = CurrentTarget.Get();
+			AICon->StopMovement();
 		}
-		else
+		CurrentTarget = SelectBestLivingTarget();
+		Target = CurrentTarget.Get();
+		TargetScanCooldownRemaining = 0.35f;
+	}
+	else if (TargetScanCooldownRemaining <= 0.0f)
+	{
+		TargetScanCooldownRemaining = 0.35f;
+		ATributeCharacter* Nearest = SelectBestLivingTarget();
+		if (IsValid(Nearest) && Nearest != Target)
 		{
-			// Opportunistically switch if another tribute is substantially closer
-			ATributeCharacter* Nearest = SelectBestLivingTarget();
-			if (IsValid(Nearest) && Nearest != Target)
+			const float CurrSq =
+			    static_cast<float>(FVector::DistSquared2D(GetActorLocation(), Target->GetActorLocation()));
+			const float NearSq =
+			    static_cast<float>(FVector::DistSquared2D(GetActorLocation(), Nearest->GetActorLocation()));
+			if (NearSq < CurrSq * 0.65f)
 			{
-				const float CurrSq =
-				    static_cast<float>(FVector::DistSquared2D(GetActorLocation(), Target->GetActorLocation()));
-				const float NearSq =
-				    static_cast<float>(FVector::DistSquared2D(GetActorLocation(), Nearest->GetActorLocation()));
-				if (NearSq < CurrSq * 0.45f)
-				{
-					CurrentTarget = Nearest;
-					Target = Nearest;
-				}
+				CurrentTarget = Nearest;
+				Target = Nearest;
 			}
 		}
 	}
 
-	if (!IsValid(Target))
+	if (!IsValidLivingTributeTarget(Target))
 	{
 		return;
 	}
 
 	const FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
 	const float Dist2D = static_cast<float>(ToTarget.Size2D());
+	const float VerticalDelta = FMath::Abs(static_cast<float>(ToTarget.Z));
 	const FVector Dir2D = ToTarget.GetSafeNormal2D();
 
-	if (Dist2D <= BiteRangeCm)
+	if (Dist2D <= BiteRangeCm && VerticalDelta <= 180.0f)
 	{
+		if (AAIController* AICon = Cast<AAIController>(GetController()))
+		{
+			if (AICon->GetMoveStatus() == EPathFollowingStatus::Moving)
+			{
+				AICon->StopMovement();
+			}
+		}
 		if (!Dir2D.IsNearlyZero())
 		{
 			SetActorRotation(FRotator(0.0f, Dir2D.Rotation().Yaw, 0.0f));
@@ -365,14 +567,17 @@ void AMuttationCharacter::Tick(float DeltaSeconds)
 		if (BiteCooldownRemaining <= 0.0f)
 		{
 			TryExecuteBite(Target);
+			// Immediately re-acquire the next nearest living tribute if this bite was lethal
+			if (!IsValidLivingTributeTarget(Target))
+			{
+				CurrentTarget = SelectBestLivingTarget();
+				TargetScanCooldownRemaining = 0.35f;
+			}
 		}
 	}
-	else if (!Dir2D.IsNearlyZero())
+	else
 	{
-		// Fast pursuit locomotion (works seamlessly both with CMC ticking and headless minimal worlds)
-		AddMovementInput(Dir2D, 1.0f);
-		const FRotator DesiredRot(0.0f, Dir2D.Rotation().Yaw, 0.0f);
-		SetActorRotation(FMath::RInterpTo(GetActorRotation(), DesiredRot, DeltaSeconds, 12.0f));
+		DrivePursuitMovement(Target, DeltaSeconds);
 	}
 }
 
@@ -384,7 +589,7 @@ bool AMuttationCharacter::TryExecuteBite(ATributeCharacter* OverrideTarget)
 	}
 
 	ATributeCharacter* Victim = IsValid(OverrideTarget) ? OverrideTarget : CurrentTarget.Get();
-	if (!IsValid(Victim) || Victim->IsDead() || Victim->IsPodiumLocked())
+	if (!IsValidLivingTributeTarget(Victim))
 	{
 		return false;
 	}
