@@ -1185,13 +1185,30 @@ int32 ACornucopiaGameMode::PlacePodiums()
 	return SpawnedPodiums.Num();
 }
 
+static FAutoConsoleCommand GSetRenderTierCmd(
+    TEXT("Cornucopia.RenderTier"),
+    TEXT("Switch runtime lighting/render preset: 0 = Tier_A_SoftwareLumen, 1 = Tier_B_NonRT"),
+    FConsoleCommandWithArgsDelegate::CreateLambda(
+        [](const TArray<FString>& Args)
+        {
+	        const int32 TierIdx = (Args.Num() > 0) ? FCString::Atoi(*Args[0]) : 0;
+	        const ERenderTierPreset Preset =
+	            (TierIdx == 1) ? ERenderTierPreset::Tier_B_NonRT : ERenderTierPreset::Tier_A_SoftwareLumen;
+	        if (ACornucopiaGameMode* GM = GetMutableDefault<ACornucopiaGameMode>())
+	        {
+		        GM->ApplyRenderTierPreset(Preset);
+	        }
+        }));
+
 void ACornucopiaGameMode::ApplyRenderTierPreset(ERenderTierPreset TierPreset)
 {
 	auto SetCVarInt = [](const TCHAR* Name, int32 Value)
 	{
 		if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name))
 		{
-			Var->Set(Value, ECVF_SetByGameSetting);
+			// Use ECVF_SetByConsole so runtime Tier_A/Tier_B toggling cleanly overrides DefaultEngine.ini
+			// ProjectSettings
+			Var->Set(Value, ECVF_SetByConsole);
 		}
 	};
 
@@ -1199,7 +1216,7 @@ void ACornucopiaGameMode::ApplyRenderTierPreset(ERenderTierPreset TierPreset)
 	{
 		if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name))
 		{
-			Var->Set(Value, ECVF_SetByGameSetting);
+			Var->Set(Value, ECVF_SetByConsole);
 		}
 	};
 

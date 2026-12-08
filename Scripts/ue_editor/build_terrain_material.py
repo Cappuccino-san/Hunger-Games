@@ -226,25 +226,26 @@ def build_arena_terrain_master_material() -> unreal.Material:
     detail_mask = _saturate(mat, _add(mat, macro_w, micro_w, -1740, -20), -1560, -20)
 
     # -------------------------------------------------------------------------
-    # 2. 4-Channel RGBA Vertex Splat Weights (Normalized)
-    #    R = Pine Forest / Meadow, G = Rocky Highland Ruins,
-    #    B = Scorched Basin / Packed Trail, A = River Gorge / Misty Marsh
+    # 2. Exact 5-Biome RGBA Vertex Splat Weights (Zero Extra Draw Calls):
+    #    R = DensePineForest (TemperateForest)
+    #    G = RockyHighlandRuins (RuinedUrban)
+    #    B = ScorchedBasin (AridBadlands)
+    #    A = RiverGorge (AlpineTundra)
+    #    1 - (R + G + B + A) = MistyMarsh (SwampMarsh)
     # -------------------------------------------------------------------------
     vcol = _create_expr(mat, unreal.MaterialExpressionVertexColor, -2200, 480)
-    sum_rg = _add(mat, vcol, vcol, -1960, 420, "R", "G")
-    sum_ba = _add(mat, vcol, vcol, -1960, 560, "B", "A")
-    sum_rgba = _add(mat, sum_rg, sum_ba, -1780, 490)
-    safe_sum = _create_expr(mat, unreal.MaterialExpressionMax, -1600, 490)
-    unreal.MaterialEditingLibrary.connect_material_expressions(sum_rgba, "", safe_sum, "A")
-    unreal.MaterialEditingLibrary.connect_material_expressions(_const(mat, 0.001, -1780, 620), "", safe_sum, "B")
+    w_r = _saturate(mat, vcol, -1600, 300, "R")
+    w_g = _saturate(mat, vcol, -1600, 420, "G")
+    w_b = _saturate(mat, vcol, -1600, 540, "B")
+    w_a = _saturate(mat, vcol, -1600, 660, "A")
 
-    w_r = _div(mat, vcol, safe_sum, -1400, 340, "R", "")
-    w_g = _div(mat, vcol, safe_sum, -1400, 460, "G", "")
-    w_b = _div(mat, vcol, safe_sum, -1400, 580, "B", "")
-    w_a = _div(mat, vcol, safe_sum, -1400, 700, "A", "")
+    sum_rg = _add(mat, w_r, w_g, -1400, 360)
+    sum_ba = _add(mat, w_b, w_a, -1400, 600)
+    sum_rgba = _add(mat, sum_rg, sum_ba, -1220, 480)
+    w_marsh = _saturate(mat, _sub(mat, _const(mat, 1.0, -1220, 620), sum_rgba, -1060, 540), -900, 540)
 
     # -------------------------------------------------------------------------
-    # 3. Per-Biome Procedural Palettes + Optional 2K Megascans Texture Hooks
+    # 3. High-Contrast 5-Biome Procedural Palettes + 2K Megascans Texture Hooks
     # -------------------------------------------------------------------------
     use_ext_tex = _scalar_param(mat, "UseExternalTextures", 0.0, -1800, -760, "Megascans2K")
 
@@ -278,23 +279,27 @@ def build_arena_terrain_master_material() -> unreal.Material:
         final_rough = _lerp(mat, proc_rough, tex_orm, use_ext_tex, -620, row_y + 440, "", "G", "")
         return final_col, final_rough
 
-    # R: Dense Pine Forest (rich forest moss / pine needles / clearing meadow)
-    col_r, rough_r = build_biome_layer("BiomeR_Forest", (0.09, 0.18, 0.06), (0.20, 0.30, 0.11), 0.86, -1500)
-    # G: Rocky Highland Ruins (cool weathered slate & highland stone)
-    col_g, rough_g = build_biome_layer("BiomeG_Highland", (0.20, 0.21, 0.22), (0.38, 0.37, 0.35), 0.82, -820)
-    # B: Scorched Basin & Packed Earth Trails (warm charred umber & ochre ash)
-    col_b, rough_b = build_biome_layer("BiomeB_Scorched", (0.14, 0.09, 0.06), (0.33, 0.21, 0.12), 0.90, -140)
-    # A: River Gorge & Misty Marsh (dark mossy silt & wet peat)
-    col_a, rough_a = build_biome_layer("BiomeA_MarshRiver", (0.07, 0.12, 0.09), (0.15, 0.22, 0.16), 0.68, 540)
+    # R: TemperateForest (rich deep woodland moss & pine-needle forest floor)
+    col_r, rough_r = build_biome_layer("BiomeR_Forest", (0.04, 0.14, 0.03), (0.14, 0.27, 0.07), 0.88, -1800)
+    # G: RuinedUrban / Highland Ruins (weathered ash-grey cobblestone & rubble concrete)
+    col_g, rough_g = build_biome_layer("BiomeG_Highland", (0.24, 0.24, 0.25), (0.48, 0.47, 0.46), 0.84, -1120)
+    # B: AridBadlands / Scorched Basin (warm terracotta / rust-ochre sandstone earth)
+    col_b, rough_b = build_biome_layer("BiomeB_Scorched", (0.36, 0.14, 0.05), (0.68, 0.34, 0.14), 0.90, -440)
+    # A: AlpineTundra / River Gorge (crisp pale snowfields & frost-dusted slate ridges)
+    col_a, rough_a = build_biome_layer("BiomeA_Alpine", (0.58, 0.68, 0.76), (0.90, 0.94, 0.98), 0.62, 240)
+    # 5th (1-RGBA): SwampMarsh / Misty Marsh (dark muddy peat & wet moss-olive flats)
+    col_m, rough_m = build_biome_layer("BiomeM_Marsh", (0.04, 0.06, 0.03), (0.12, 0.16, 0.07), 0.52, 920)
 
-    # Weighted RGBA biome blend
-    blend_col_rg = _add(mat, _mul(mat, col_r, w_r, -380, -600), _mul(mat, col_g, w_g, -380, -440), -160, -520)
-    blend_col_ba = _add(mat, _mul(mat, col_b, w_b, -380, -240), _mul(mat, col_a, w_a, -380, -80), -160, -160)
-    biome_albedo = _add(mat, blend_col_rg, blend_col_ba, 40, -340)
+    # Weighted 5-biome blend
+    blend_col_rg = _add(mat, _mul(mat, col_r, w_r, -380, -700), _mul(mat, col_g, w_g, -380, -540), -160, -620)
+    blend_col_ba = _add(mat, _mul(mat, col_b, w_b, -380, -340), _mul(mat, col_a, w_a, -380, -180), -160, -260)
+    blend_col_rgba = _add(mat, blend_col_rg, blend_col_ba, 40, -440)
+    biome_albedo = _add(mat, blend_col_rgba, _mul(mat, col_m, w_marsh, -160, -40), 160, -340)
 
     blend_rough_rg = _add(mat, _mul(mat, rough_r, w_r, -380, 120), _mul(mat, rough_g, w_g, -380, 240), -160, 180)
     blend_rough_ba = _add(mat, _mul(mat, rough_b, w_b, -380, 360), _mul(mat, rough_a, w_a, -380, 480), -160, 420)
-    biome_roughness = _add(mat, blend_rough_rg, blend_rough_ba, 40, 300)
+    blend_rough_rgba = _add(mat, blend_rough_rg, blend_rough_ba, 40, 300)
+    biome_roughness = _add(mat, blend_rough_rgba, _mul(mat, rough_m, w_marsh, -160, 620), 160, 360)
 
     # -------------------------------------------------------------------------
     # 4. Slope-Based Rocky Cliff Blending (Zero UV Stretching on Steep Slopes)

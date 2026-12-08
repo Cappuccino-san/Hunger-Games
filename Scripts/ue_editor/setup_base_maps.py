@@ -169,29 +169,37 @@ def create_arena_runtime_map() -> None:
                 continue
         actor_subsystem.destroy_actor(existing_actor)
 
-    # 1. DirectionalLight (Atmosphere Sun Light, Movable, shadows enabled)
+    # 1. DirectionalLight (Crisp midday sun, Movable, shadows enabled — zero pink/magenta sunset horizon band)
     sun = actor_subsystem.spawn_actor_from_class(
         unreal.DirectionalLight,
         unreal.Vector(0.0, 0.0, 2000.0),
-        unreal.Rotator(pitch=-38.0, yaw=-42.0, roll=0.0),
+        unreal.Rotator(pitch=-46.0, yaw=-42.0, roll=0.0),
     )
     sun.set_actor_label("Sun_DirectionalLight")
     sun_comp = sun.get_component_by_class(unreal.DirectionalLightComponent)
     if sun_comp is not None:
         sun_comp.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
-        sun_comp.set_editor_property("intensity", 10.0)
+        sun_comp.set_editor_property("intensity", 9.5)
         sun_comp.set_editor_property("atmosphere_sun_light", True)
         sun_comp.set_editor_property("cast_shadows", True)
         sun_comp.set_editor_property("dynamic_shadow_distance_movable_light", 25000.0)
-        sun_comp.set_editor_property("light_color", unreal.Color(255, 246, 229, 255))
+        sun_comp.set_editor_property("light_color", unreal.Color(255, 250, 240, 255))
 
-    # 2. SkyAtmosphere
+    # 2. SkyAtmosphere (crisp natural blue daylight sky + neutral cool ground bounce, zero magenta horizon tint)
     sky_atmo = actor_subsystem.spawn_actor_from_class(
         unreal.SkyAtmosphere,
         unreal.Vector(0.0, 0.0, 0.0),
         unreal.Rotator(0.0, 0.0, 0.0),
     )
     sky_atmo.set_actor_label("Arena_SkyAtmosphere")
+    sky_atmo_comp = sky_atmo.get_component_by_class(unreal.SkyAtmosphereComponent)
+    if sky_atmo_comp is not None:
+        sky_atmo_comp.set_editor_property("ground_albedo", unreal.Color(108, 118, 124, 255))
+        sky_atmo_comp.set_editor_property("rayleigh_scattering", unreal.LinearColor(0.175, 0.410, 1.0, 1.0))
+        sky_atmo_comp.set_editor_property("mie_scattering_scale", 0.003996)
+        sky_atmo_comp.set_editor_property("mie_absorption_scale", 0.000444)
+        sky_atmo_comp.set_editor_property("mie_anisotropy", 0.78)
+        sky_atmo_comp.set_editor_property("multi_scattering_factor", 1.0)
 
     # 3. SkyLight (Movable + Real Time Capture for Software Lumen & Tier B Non-RT)
     sky_light = actor_subsystem.spawn_actor_from_class(
@@ -206,7 +214,7 @@ def create_arena_runtime_map() -> None:
         sky_comp.set_editor_property("real_time_capture", True)
         sky_comp.set_editor_property("intensity", 1.0)
 
-    # 4. ExponentialHeightFog (subtle outdoor depth + volumetric fog ready)
+    # 4. ExponentialHeightFog (crisp natural daylight sky-blue haze, zero magenta/pink horizon band)
     fog = actor_subsystem.spawn_actor_from_class(
         unreal.ExponentialHeightFog,
         unreal.Vector(0.0, 0.0, 500.0),
@@ -215,9 +223,12 @@ def create_arena_runtime_map() -> None:
     fog.set_actor_label("Arena_ExponentialHeightFog")
     fog_comp = fog.get_component_by_class(unreal.ExponentialHeightFogComponent)
     if fog_comp is not None:
-        fog_comp.set_editor_property("fog_density", 0.008)
-        fog_comp.set_editor_property("fog_height_falloff", 0.15)
-        fog_comp.set_editor_property("start_distance", 2000.0)
+        fog_comp.set_editor_property("fog_density", 0.004)
+        fog_comp.set_editor_property("fog_height_falloff", 0.24)
+        fog_comp.set_editor_property("fog_max_opacity", 0.55)
+        fog_comp.set_editor_property("start_distance", 3800.0)
+        fog_comp.set_editor_property("fog_inscattering_luminance", unreal.LinearColor(0.42, 0.60, 0.86, 1.0))
+        fog_comp.set_editor_property("directional_inscattering_luminance", unreal.LinearColor(0.86, 0.90, 0.95, 1.0))
         fog_comp.set_volumetric_fog(True)
 
     # 5. Unbound PostProcessVolume (balanced auto-exposure for outdoor daylight arena)
@@ -230,9 +241,9 @@ def create_arena_runtime_map() -> None:
     ppv.set_editor_property("unbound", True)
     pp_settings = ppv.get_editor_property("settings")
     pp_settings.set_editor_property("override_auto_exposure_min_brightness", True)
-    pp_settings.set_editor_property("auto_exposure_min_brightness", 0.25)
+    pp_settings.set_editor_property("auto_exposure_min_brightness", 0.35)
     pp_settings.set_editor_property("override_auto_exposure_max_brightness", True)
-    pp_settings.set_editor_property("auto_exposure_max_brightness", 2.0)
+    pp_settings.set_editor_property("auto_exposure_max_brightness", 1.80)
     ppv.set_editor_property("settings", pp_settings)
 
     # 6. NavMeshBoundsVolume covering 1100 m x 1100 m x 400 m (110,000 x 110,000 x 40,000 cm)

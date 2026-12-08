@@ -11,7 +11,9 @@
 #include "Character/TributeCharacter.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaTypes.h"
+#include "HAL/IConsoleManager.h"
 #include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
@@ -303,39 +305,18 @@ bool FCornucopiaM4BiomePCGScatterTest::RunTest(const FString& /*Parameters*/)
 	         StatsA.TotalHISMComponents > 0 && StatsA.TotalHISMComponents <= 16 &&
 	             StatsA.TotalHISMComponents <= AArenaBiomeScatterActor::MaxHISMDrawCallBudget);
 
-	// Verify every biome present in Seed 1001's Voronoi sites spawned distinct HISM instances (> 0)
-	TSet<EBiomeArchetype> ActiveSeed1001Biomes;
-	for (const FBiomeVoronoiSite& Site : ArenaGen->GetVoronoiSites())
-	{
-		ActiveSeed1001Biomes.Add(Site.BiomeType);
-	}
-	for (const EBiomeArchetype Biome : ActiveSeed1001Biomes)
-	{
-		int32 BiomeCount = 0;
-		switch (Biome)
-		{
-		case EBiomeArchetype::DensePineForest:
-			BiomeCount = StatsA.PineForestInstances;
-			break;
-		case EBiomeArchetype::RiverGorge:
-			BiomeCount = StatsA.RiverGorgeInstances;
-			break;
-		case EBiomeArchetype::RockyHighlandRuins:
-			BiomeCount = StatsA.HighlandRuinsInstances;
-			break;
-		case EBiomeArchetype::ScorchedBasin:
-			BiomeCount = StatsA.ScorchedBasinInstances;
-			break;
-		case EBiomeArchetype::MistyMarsh:
-			BiomeCount = StatsA.MistyMarshInstances;
-			break;
-		default:
-			break;
-		}
-		TestTrue(
-		    FString::Printf(TEXT("Seed 1001 active biome %d spawned > 0 HISM instances"), static_cast<int32>(Biome)),
-		    BiomeCount > 0);
-	}
+	// Verify ALL 5 biomes spawn >= 200 distinct HISM instances on Seed 1001 alone
+	TestTrue(FString::Printf(TEXT("Seed 1001 PineForest >= 200 (actual=%d)"), StatsA.PineForestInstances),
+	         StatsA.PineForestInstances >= 200);
+	TestTrue(FString::Printf(TEXT("Seed 1001 RiverGorge/Alpine >= 200 (actual=%d)"), StatsA.RiverGorgeInstances),
+	         StatsA.RiverGorgeInstances >= 200);
+	TestTrue(FString::Printf(TEXT("Seed 1001 HighlandRuins >= 200 (actual=%d)"), StatsA.HighlandRuinsInstances),
+	         StatsA.HighlandRuinsInstances >= 200);
+	TestTrue(
+	    FString::Printf(TEXT("Seed 1001 ScorchedBasin/Badlands >= 200 (actual=%d)"), StatsA.ScorchedBasinInstances),
+	    StatsA.ScorchedBasinInstances >= 200);
+	TestTrue(FString::Printf(TEXT("Seed 1001 MistyMarsh >= 200 (actual=%d)"), StatsA.MistyMarshInstances),
+	         StatsA.MistyMarshInstances >= 200);
 
 	// 3. Audit EVERY HISM instance for clearing exclusion, podium exclusion, and non-zero EndCullDistance ceilings
 	const float ClearingMinCm = ArenaGen->GetClearingRadiusCm() + AArenaBiomeScatterActor::ClearingExclusionBufferCm;
@@ -567,6 +548,148 @@ bool FCornucopiaM4AudioConcurrencyAndMetaSoundsTest::RunTest(const FString& /*Pa
 		TestTrue(FString::Printf(TEXT("TOK_PineNeedleBrooch reduces crouch radius by 15%% (%.1f -> %.1f)"),
 		                         BaseCrouchRadius, BroochCrouchRadius),
 		         FMath::IsNearlyEqual(BroochCrouchRadius, BaseCrouchRadius * 0.85f, 1.0f));
+	}
+
+	return true;
+}
+
+// ============================================================================
+// Test 5: [M4.04] Gate: 10-Seed (1001-1010) 5-Biome Uniqueness, HISM Culling & Dual Render Tier Toggle
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM4GateTenSeedAndRenderTierTest,
+                                 "Cornucopia.M4.GateTenSeedFiveBiomesAndDualRenderTier", CornucopiaM4VisualTestFlags)
+
+bool FCornucopiaM4GateTenSeedAndRenderTierTest::RunTest(const FString& /*Parameters*/)
+{
+	FScopedM4VisualTestWorld Env;
+	UArenaGeneratorSubsystem* ArenaGen = Env.World ? Env.World->GetSubsystem<UArenaGeneratorSubsystem>() : nullptr;
+	TestNotNull(TEXT("UArenaGeneratorSubsystem exists"), ArenaGen);
+	if (!ArenaGen)
+	{
+		return false;
+	}
+
+	TArray<FVector> PodiumLocs;
+	PodiumLocs.Reserve(24);
+	for (int32 i = 0; i < 24; ++i)
+	{
+		const float Ang = (static_cast<float>(i) / 24.0f) * UE_TWO_PI;
+		PodiumLocs.Add(FVector(FMath::Cos(Ang) * 4500.0f, FMath::Sin(Ang) * 4500.0f, 0.0f));
+	}
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AArenaBiomeScatterActor* ScatterActor = Env.World->SpawnActor<AArenaBiomeScatterActor>(
+	    AArenaBiomeScatterActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("AArenaBiomeScatterActor spawned"), ScatterActor);
+	if (!ScatterActor)
+	{
+		return false;
+	}
+
+	// 1. Audit ALL 10 seeds (1001..1010): 10/10 unique layout hashes + all 5 biomes >= 200 instances + 0 clearing
+	// intrusions
+	TSet<FString> UniqueLayoutHashes;
+	TSet<FString> UniqueScatterHashes;
+	int32 SeedsWithAllFiveBiomes = 0;
+	int32 TotalClearingIntrusions = 0;
+
+	for (int32 Seed = 1001; Seed <= 1010; ++Seed)
+	{
+		const FString LayoutHash = ArenaGen->GenerateArena(Seed, EMatchMode::Standard24);
+		UniqueLayoutHashes.Add(LayoutHash);
+
+		for (int32 Step = 0; Step < 200 && !ArenaGen->IsArenaReadyForSpawns(); ++Step)
+		{
+			FApp::SetDeltaTime(0.02f);
+			++GFrameCounter;
+			Env.World->Tick(LEVELTICK_All, 0.02f);
+		}
+		if (!ArenaGen->IsArenaReadyForSpawns())
+		{
+			AddError(FString::Printf(TEXT("Seed %d did not complete 64/64 collision cook"), Seed));
+			continue;
+		}
+
+		if (ScatterActor->GenerateBiomeScatter(Seed, EMatchMode::Standard24, PodiumLocs))
+		{
+			const FBiomeScatterStats S = ScatterActor->GetScatterStats();
+			UniqueScatterHashes.Add(S.ScatterHash);
+			if (S.TotalInstances >= 10000 && S.PineForestInstances >= 200 && S.RiverGorgeInstances >= 200 &&
+			    S.HighlandRuinsInstances >= 200 && S.ScorchedBasinInstances >= 200 && S.MistyMarshInstances >= 200)
+			{
+				++SeedsWithAllFiveBiomes;
+			}
+			else
+			{
+				AddError(FString::Printf(
+				    TEXT("Seed %d biome density shortfall: Total=%d (Pine=%d Alpine=%d Ruins=%d Badlands=%d Marsh=%d)"),
+				    Seed, S.TotalInstances, S.PineForestInstances, S.RiverGorgeInstances, S.HighlandRuinsInstances,
+				    S.ScorchedBasinInstances, S.MistyMarshInstances));
+			}
+
+			const float ClearingMinCm =
+			    ArenaGen->GetClearingRadiusCm() + AArenaBiomeScatterActor::ClearingExclusionBufferCm;
+			for (const TObjectPtr<UHierarchicalInstancedStaticMeshComponent>& HISM : ScatterActor->GetScatterHISMs())
+			{
+				if (!IsValid(HISM))
+				{
+					continue;
+				}
+				const int32 Count = HISM->GetInstanceCount();
+				for (int32 idx = 0; idx < Count; ++idx)
+				{
+					FTransform Xform;
+					if (HISM->GetInstanceTransform(idx, Xform, true) &&
+					    Xform.GetLocation().Size2D() < ClearingMinCm - 1.0f)
+					{
+						++TotalClearingIntrusions;
+					}
+				}
+			}
+		}
+	}
+
+	TestEqual(TEXT("Seeds 1001-1010 yield 10/10 unique ArenaLayoutHash values"), UniqueLayoutHashes.Num(), 10);
+	TestEqual(TEXT("Seeds 1001-1010 yield 10/10 unique ScatterHash values"), UniqueScatterHashes.Num(), 10);
+	TestEqual(TEXT("All 10/10 seeds (1001-1010) spawn all 5 distinct biomes (>= 200 each, >= 10000 total)"),
+	          SeedsWithAllFiveBiomes, 10);
+	TestEqual(TEXT("Zero PCG HISM clearing intrusions across all 10 seeds"), TotalClearingIntrusions, 0);
+
+	// 2. Verify runtime Cornucopia.RenderTier toggle between Tier_B_NonRT (1) and Tier_A_SoftwareLumen (0)
+	ACornucopiaGameMode* DefaultGM = GetMutableDefault<ACornucopiaGameMode>();
+	TestNotNull(TEXT("ACornucopiaGameMode CDO available"), DefaultGM);
+	if (DefaultGM)
+	{
+		DefaultGM->ApplyRenderTierPreset(ERenderTierPreset::Tier_B_NonRT);
+		if (IConsoleVariable* GI =
+		        IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicGlobalIlluminationMethod")))
+		{
+			TestEqual(TEXT("Tier_B_NonRT sets r.DynamicGlobalIlluminationMethod = 2 (SSGI)"), GI->GetInt(), 2);
+		}
+		if (IConsoleVariable* VSM = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable")))
+		{
+			TestEqual(TEXT("Tier_B_NonRT sets r.Shadow.Virtual.Enable = 0 (CSM)"), VSM->GetInt(), 0);
+		}
+		if (IConsoleVariable* Pool = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.PoolSize")))
+		{
+			TestEqual(TEXT("Tier_B_NonRT sets r.Streaming.PoolSize = 2000 MB"), Pool->GetInt(), 2000);
+		}
+
+		DefaultGM->ApplyRenderTierPreset(ERenderTierPreset::Tier_A_SoftwareLumen);
+		if (IConsoleVariable* GI =
+		        IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicGlobalIlluminationMethod")))
+		{
+			TestEqual(TEXT("Tier_A_SoftwareLumen sets r.DynamicGlobalIlluminationMethod = 1 (Lumen)"), GI->GetInt(), 1);
+		}
+		if (IConsoleVariable* VSM = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable")))
+		{
+			TestEqual(TEXT("Tier_A_SoftwareLumen sets r.Shadow.Virtual.Enable = 1 (VSM)"), VSM->GetInt(), 1);
+		}
+		if (IConsoleVariable* Pool = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.PoolSize")))
+		{
+			TestEqual(TEXT("Tier_A_SoftwareLumen sets r.Streaming.PoolSize = 2500 MB"), Pool->GetInt(), 2500);
+		}
 	}
 
 	return true;

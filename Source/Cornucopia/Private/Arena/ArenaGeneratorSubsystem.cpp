@@ -512,7 +512,9 @@ void UArenaGeneratorSubsystem::GenerateVoronoiSites(const TArray<FArenaBiomeRow>
 		return;
 	}
 
-	// Select 3 to 5 randomized biome archetypes from DT_ArenaBiomes.
+	// Deterministically shuffle ALL 5 DT_ArenaBiomes archetypes so EVERY seed prominently displays all 5 biomes
+	// around the central Cornucopia clearing across 5 balanced radial sectors (+ secondary outer sites for organic
+	// irregularity and 10/10 multi-seed uniqueness).
 	TArray<int32> ShuffledIndices;
 	ShuffledIndices.Reserve(AvailableBiomes.Num());
 	for (int32 i = 0; i < AvailableBiomes.Num(); ++i)
@@ -525,23 +527,43 @@ void UArenaGeneratorSubsystem::GenerateVoronoiSites(const TArray<FArenaBiomeRow>
 		ShuffledIndices.Swap(i, j);
 	}
 
-	const int32 ActiveBiomeCount =
-	    FMath::Clamp(BiomeRng.RandRange(3, FMath::Min(5, AvailableBiomes.Num())), 1, AvailableBiomes.Num());
-	const int32 TotalSites = BiomeRng.RandRange(10, 14);
-	VoronoiSites.Reserve(TotalSites);
+	const int32 PrimaryCount = AvailableBiomes.Num(); // Guaranteed all 5 biomes on every seed
+	const int32 SecondaryCount = BiomeRng.RandRange(5, 7);
+	VoronoiSites.Reserve(PrimaryCount + SecondaryCount);
 
-	const float MinSiteRadiusCm = ActiveClearingRadiusCm + 6000.0f;
-	const float MaxSiteRadiusCm = ArenaHalfExtentCm - 5000.0f;
 	const float BaseAngleOffset = BiomeRng.FRandRange(0.0f, UE_TWO_PI);
+	const float InnerMinRadiusCm = ActiveClearingRadiusCm + 10500.0f;
+	const float InnerMaxRadiusCm = ActiveClearingRadiusCm + 19500.0f;
+	const float OuterMinRadiusCm = 27500.0f;
+	const float OuterMaxRadiusCm = ArenaHalfExtentCm - 4500.0f;
 
-	for (int32 i = 0; i < TotalSites; ++i)
+	// 1. Primary 5-sector ring: 1 guaranteed site per biome archetype evenly framing the clearing
+	for (int32 i = 0; i < PrimaryCount; ++i)
 	{
-		const FArenaBiomeRow& BiomeRow = AvailableBiomes[ShuffledIndices[i % ActiveBiomeCount]];
-
+		const FArenaBiomeRow& BiomeRow = AvailableBiomes[ShuffledIndices[i]];
 		const float SectorAngle = BaseAngleOffset +
-		                          (static_cast<float>(i) / static_cast<float>(TotalSites)) * UE_TWO_PI +
-		                          BiomeRng.FRandRange(-0.22f, 0.22f);
-		const float RadiusCm = BiomeRng.FRandRange(MinSiteRadiusCm, MaxSiteRadiusCm);
+		                          (static_cast<float>(i) / static_cast<float>(PrimaryCount)) * UE_TWO_PI +
+		                          BiomeRng.FRandRange(-0.20f, 0.20f);
+		const float RadiusCm = BiomeRng.FRandRange(InnerMinRadiusCm, InnerMaxRadiusCm);
+
+		FBiomeVoronoiSite Site;
+		Site.PositionCm = FVector2D(FMath::Cos(SectorAngle) * RadiusCm, FMath::Sin(SectorAngle) * RadiusCm);
+		Site.BiomeType = BiomeRow.BiomeType;
+		Site.VertexColorChannel = FMath::Clamp(BiomeRow.VertexColorChannel, 0, 3);
+		Site.ElevationMinCm = BiomeRow.ElevationMinMeters * 100.0f;
+		Site.ElevationMaxCm = BiomeRow.ElevationMaxMeters * 100.0f;
+		Site.NoiseFrequency = BiomeRow.NoiseFrequency;
+		VoronoiSites.Add(Site);
+	}
+
+	// 2. Secondary outer-ring sites: organic border variation while keeping every biome balanced
+	for (int32 i = 0; i < SecondaryCount; ++i)
+	{
+		const FArenaBiomeRow& BiomeRow = AvailableBiomes[ShuffledIndices[i % PrimaryCount]];
+		const float SectorAngle = BaseAngleOffset +
+		                          ((static_cast<float>(i) + 0.35f) / static_cast<float>(SecondaryCount)) * UE_TWO_PI +
+		                          BiomeRng.FRandRange(-0.24f, 0.24f);
+		const float RadiusCm = BiomeRng.FRandRange(OuterMinRadiusCm, OuterMaxRadiusCm);
 
 		FBiomeVoronoiSite Site;
 		Site.PositionCm = FVector2D(FMath::Cos(SectorAngle) * RadiusCm, FMath::Sin(SectorAngle) * RadiusCm);
@@ -695,19 +717,29 @@ void UArenaGeneratorSubsystem::EvaluateBaseHeightfieldAndBiomes(FRandomStream& T
 				    BlendedMaxCm += Site.ElevationMaxCm * W;
 				    BlendedFreq += Site.NoiseFrequency * W;
 
-				    switch (Site.VertexColorChannel)
+				    // Exact 5-biome RGBA encoding (0 extra draw calls):
+				    //   R = DensePineForest (TemperateForest)
+				    //   G = RockyHighlandRuins (RuinedUrban)
+				    //   B = ScorchedBasin (AridBadlands)
+				    //   A = RiverGorge (AlpineTundra)
+				    //   1 - (R+G+B+A) = MistyMarsh (SwampMarsh)
+				    switch (Site.BiomeType)
 				    {
-				    case 0:
+				    case EBiomeArchetype::DensePineForest:
 					    SplatWeights.X += W;
 					    break;
-				    case 1:
+				    case EBiomeArchetype::RockyHighlandRuins:
 					    SplatWeights.Y += W;
 					    break;
-				    case 2:
+				    case EBiomeArchetype::ScorchedBasin:
 					    SplatWeights.Z += W;
 					    break;
-				    default:
+				    case EBiomeArchetype::RiverGorge:
 					    SplatWeights.W += W;
+					    break;
+				    case EBiomeArchetype::MistyMarsh:
+				    default:
+					    // Implicit 5th channel: weight lives in (1 - (R+G+B+A))
 					    break;
 				    }
 			    }
@@ -780,11 +812,12 @@ void UArenaGeneratorSubsystem::CarveRiversAndTrails()
 					                FMath::Lerp(HeightCm, FMath::Min(HeightCm - River.CarveDepthCm * 0.55f, TargetBedZ),
 					                            CarveAlpha);
 
-					            // Paint Alpha (Riverbed/Marsh) in channel and slight Blue (Mud) along wet banks.
+					            // Paint Swamp/Riverbed (implicit 5th channel = 0,0,0,0) in channel and slight Blue
+					            // (Mud) along banks.
 					            const float BedPaint =
 					                1.0f - SmoothStepRange(River.HalfWidthCm * 0.5f, River.HalfWidthCm * 1.45f, Dist);
-					            const float BankMud = CarveAlpha * (1.0f - BedPaint) * 0.45f;
-					            Splat = FMath::Lerp(Splat, FVector4f(0.0f, 0.0f, 0.15f, 0.85f), BedPaint);
+					            const float BankMud = CarveAlpha * (1.0f - BedPaint) * 0.35f;
+					            Splat = FMath::Lerp(Splat, FVector4f(0.0f, 0.0f, 0.12f, 0.0f), BedPaint);
 					            Splat.Z += BankMud;
 				            }
 			            }
@@ -808,13 +841,9 @@ void UArenaGeneratorSubsystem::CarveRiversAndTrails()
 			            }
 
 			            const float SplatSum = Splat.X + Splat.Y + Splat.Z + Splat.W;
-			            if (SplatSum > KINDA_SMALL_NUMBER)
+			            if (SplatSum > 1.0f)
 			            {
 				            Splat /= SplatSum;
-			            }
-			            else
-			            {
-				            Splat = FVector4f(1.0f, 0.0f, 0.0f, 0.0f);
 			            }
 
 			            GlobalHeightCm513[Idx] = HeightCm;
@@ -850,10 +879,9 @@ void UArenaGeneratorSubsystem::ApplyCentralClearingFlatten()
 			            {
 				            // Clearing ground is dry forest/grass + packed dirt (never riverbed/marsh).
 				            FVector4f Splat = GlobalSplatRGBA513[Idx];
-				            Splat = FMath::Lerp(FVector4f(0.75f, 0.10f, 0.15f, 0.0f), Splat, ApronAlpha * 2.0f);
+				            Splat = FMath::Lerp(FVector4f(0.70f, 0.15f, 0.15f, 0.0f), Splat, ApronAlpha * 2.0f);
 				            const float Sum = Splat.X + Splat.Y + Splat.Z + Splat.W;
-				            GlobalSplatRGBA513[Idx] =
-				                (Sum > KINDA_SMALL_NUMBER) ? (Splat / Sum) : FVector4f(1.0f, 0.0f, 0.0f, 0.0f);
+				            GlobalSplatRGBA513[Idx] = (Sum > 1.0f) ? (Splat / Sum) : Splat;
 			            }
 		            }
 	            });
@@ -867,57 +895,65 @@ void UArenaGeneratorSubsystem::RebuildWalkabilityAndWaterMetadata()
 	SlopeDeg512.SetNumZeroed(NumCells);
 	WalkabilityGrid512.SetNumZeroed(NumCells);
 
-	ParallelFor(
-	    MetaGridDim,
-	    [&](int32 CY)
-	    {
-		    for (int32 CX = 0; CX < MetaGridDim; ++CX)
-		    {
-			    const int32 V00 = CY * GlobalGridDim + CX;
-			    const int32 V10 = V00 + 1;
-			    const int32 V01 = (CY + 1) * GlobalGridDim + CX;
-			    const int32 V11 = V01 + 1;
+	ParallelFor(MetaGridDim,
+	            [&](int32 CY)
+	            {
+		            for (int32 CX = 0; CX < MetaGridDim; ++CX)
+		            {
+			            const int32 V00 = CY * GlobalGridDim + CX;
+			            const int32 V10 = V00 + 1;
+			            const int32 V01 = (CY + 1) * GlobalGridDim + CX;
+			            const int32 V11 = V01 + 1;
 
-			    const float H00 = GlobalHeightCm513[V00];
-			    const float H10 = GlobalHeightCm513[V10];
-			    const float H01 = GlobalHeightCm513[V01];
-			    const float H11 = GlobalHeightCm513[V11];
+			            const float H00 = GlobalHeightCm513[V00];
+			            const float H10 = GlobalHeightCm513[V10];
+			            const float H01 = GlobalHeightCm513[V01];
+			            const float H11 = GlobalHeightCm513[V11];
 
-			    const float AvgH = 0.25f * (H00 + H10 + H01 + H11);
-			    const float dZdX = 0.5f * ((H10 - H00) + (H11 - H01)) / VertexSpacingCm;
-			    const float dZdY = 0.5f * ((H01 - H00) + (H11 - H10)) / VertexSpacingCm;
-			    const FVector3f Normal = FVector3f(-dZdX, -dZdY, 1.0f).GetSafeNormal();
-			    const float SlopeDeg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Normal.Z, -1.0f, 1.0f)));
-			    const float WaterDepth = FMath::Max(0.0f, WaterTableZCm - AvgH);
+			            const float AvgH = 0.25f * (H00 + H10 + H01 + H11);
+			            const float dZdX = 0.5f * ((H10 - H00) + (H11 - H01)) / VertexSpacingCm;
+			            const float dZdY = 0.5f * ((H01 - H00) + (H11 - H10)) / VertexSpacingCm;
+			            const FVector3f Normal = FVector3f(-dZdX, -dZdY, 1.0f).GetSafeNormal();
+			            const float SlopeDeg =
+			                FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Normal.Z, -1.0f, 1.0f)));
+			            const float WaterDepth = FMath::Max(0.0f, WaterTableZCm - AvgH);
 
-			    // Determine dominant biome from RGBA splat weights.
-			    const FVector4f& S = GlobalSplatRGBA513[V00];
-			    EBiomeArchetype DominantBiome = EBiomeArchetype::DensePineForest;
-			    float MaxW = S.X;
-			    if (S.Y > MaxW)
-			    {
-				    MaxW = S.Y;
-				    DominantBiome = EBiomeArchetype::RockyHighlandRuins;
-			    }
-			    if (S.Z > MaxW)
-			    {
-				    MaxW = S.Z;
-				    DominantBiome = EBiomeArchetype::ScorchedBasin;
-			    }
-			    if (S.W > MaxW)
-			    {
-				    DominantBiome = (WaterDepth > 10.0f) ? EBiomeArchetype::RiverGorge : EBiomeArchetype::MistyMarsh;
-			    }
+			            // Determine dominant biome from exact 5-channel RGBA splat weights (5th = 1 - (R+G+B+A) =
+			            // MistyMarsh).
+			            const FVector4f& S = GlobalSplatRGBA513[V00];
+			            const float MarshW = FMath::Clamp(1.0f - (S.X + S.Y + S.Z + S.W), 0.0f, 1.0f);
+			            EBiomeArchetype DominantBiome = EBiomeArchetype::DensePineForest;
+			            float MaxW = S.X;
+			            if (S.Y > MaxW)
+			            {
+				            MaxW = S.Y;
+				            DominantBiome = EBiomeArchetype::RockyHighlandRuins;
+			            }
+			            if (S.Z > MaxW)
+			            {
+				            MaxW = S.Z;
+				            DominantBiome = EBiomeArchetype::ScorchedBasin;
+			            }
+			            if (S.W > MaxW)
+			            {
+				            MaxW = S.W;
+				            DominantBiome = EBiomeArchetype::RiverGorge;
+			            }
+			            if (MarshW > MaxW)
+			            {
+				            DominantBiome = EBiomeArchetype::MistyMarsh;
+			            }
 
-			    const int32 CellIdx = CY * MetaGridDim + CX;
-			    BiomeGrid512[CellIdx] = static_cast<uint8>(DominantBiome);
-			    WaterDepthCm512[CellIdx] = WaterDepth;
-			    SlopeDeg512[CellIdx] = SlopeDeg;
+			            const int32 CellIdx = CY * MetaGridDim + CX;
+			            BiomeGrid512[CellIdx] = static_cast<uint8>(DominantBiome);
+			            WaterDepthCm512[CellIdx] = WaterDepth;
+			            SlopeDeg512[CellIdx] = SlopeDeg;
 
-			    const bool bWalkable = (SlopeDeg <= MaxWalkableSlopeDeg) && (WaterDepth <= MaxWadableWaterDepthCm);
-			    WalkabilityGrid512[CellIdx] = bWalkable ? WalkFlag_Walkable : 0;
-		    }
-	    });
+			            const bool bWalkable =
+			                (SlopeDeg <= MaxWalkableSlopeDeg) && (WaterDepth <= MaxWadableWaterDepthCm);
+			            WalkabilityGrid512[CellIdx] = bWalkable ? WalkFlag_Walkable : 0;
+		            }
+	            });
 }
 
 int32 UArenaGeneratorSubsystem::RunWalkabilityFloodFillAndBridgeIslands()
