@@ -23,6 +23,9 @@ class CORNUCOPIA_API AHazardFirestormActor : public AActor
 
 public:
 	static constexpr float DamageTickIntervalSeconds = 0.50f;
+	static constexpr float TelegraphDurationSeconds = 8.0f;
+	static constexpr float ExpansionDurationSeconds = 14.0f;
+	static constexpr float InitialRadiusFraction = 0.15f;
 
 	AHazardFirestormActor();
 
@@ -39,7 +42,19 @@ public:
 	int32 ApplyHazardPulse(float DeltaSeconds);
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
-	float GetEffectRadiusCm() const { return EffectRadiusMeters * 100.0f; }
+	float GetEffectRadiusCm() const { return CurrentRadiusMeters * 100.0f; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
+	float GetMaxRadiusCm() const { return EffectRadiusMeters * 100.0f; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
+	float GetMaxRadiusMeters() const { return EffectRadiusMeters; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
+	bool IsTelegraphing() const { return bInitialized && ElapsedSeconds < TelegraphDurationSeconds; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
+	float GetTelegraphRemainingSeconds() const { return FMath::Max(0.0f, TelegraphDurationSeconds - ElapsedSeconds); }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
 	float GetRemainingDurationSeconds() const { return FMath::Max(0.0f, DurationSeconds - ElapsedSeconds); }
@@ -75,6 +90,7 @@ private:
 	float DurationSeconds = 55.0f;
 	float ElapsedSeconds = 0.0f;
 	float EffectRadiusMeters = 65.0f;
+	float CurrentRadiusMeters = 9.75f;
 	float DamagePerSecond = 14.0f;
 	float DriftSpeedCmPerSec = 260.0f;
 	FVector DriftDirection2D = FVector::ForwardVector;

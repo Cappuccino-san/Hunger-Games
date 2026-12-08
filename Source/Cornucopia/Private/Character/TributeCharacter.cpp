@@ -704,6 +704,7 @@ void ATributeCharacter::Tick(float DeltaSeconds)
 	TickCombat(DeltaSeconds);
 	UpdateBloodTrailDecals(DeltaSeconds);
 	UpdateFallbackVisualPose(DeltaSeconds);
+	UpdateAllianceBodyTint(DeltaSeconds);
 
 	// Periodic footstep hearing stimuli scaled by biome/water surface and CrouchNoiseRadius token ([M3.02])
 	if (!IsPodiumLocked() && CurrentAISignificanceTier != EAISignificanceTier::Tier2_AbstractedOffscreen)
@@ -1639,11 +1640,11 @@ void ATributeCharacter::HandleAimStarted()
 
 	if (IsRangedWeaponEquipped())
 	{
+		// RMB is pure ADS zoom/aim - never draws or fires a shot on its own.
 		bIsAiming = true;
+		bRangedAimHoldStarted = false;
 		bWantsToSprint = false;
 		SetCameraMode(ETributeCameraMode::BowADS);
-		bRangedAimHoldStarted =
-		    AbilitySystemComponent && AbilitySystemComponent->TryActivateAbilityByClass(UGA_RangedBow::StaticClass());
 		return;
 	}
 
@@ -1654,22 +1655,27 @@ void ATributeCharacter::HandleAimStarted()
 
 void ATributeCharacter::HandleAimCompleted()
 {
-	if (bRangedAimHoldStarted)
-	{
-		bRangedAimHoldStarted = false;
-		if (UGA_RangedBow* BowAbility = ActiveBowAbility.Get())
-		{
-			BowAbility->ReleaseShot();
-		}
-	}
+	bRangedAimHoldStarted = false;
 
 	if (bIsAiming)
 	{
 		bIsAiming = false;
-		SetCameraMode(NonADSCameraMode);
+		// Only exit BowADS if LMB isn't currently mid-draw.
+		if (!ActiveBowAbility.IsValid())
+		{
+			SetCameraMode(NonADSCameraMode);
+		}
 	}
 
 	ReleaseBlockParry();
+}
+
+void ATributeCharacter::RestoreCameraAfterRangedDraw()
+{
+	if (!bIsAiming && CameraMode == ETributeCameraMode::BowADS)
+	{
+		SetCameraMode(NonADSCameraMode);
+	}
 }
 
 void ATributeCharacter::HandleCycleCameraStance()
@@ -1975,6 +1981,13 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 		DrawnArrowMesh->SetVisibility(false);
 	}
 
+	// Drop fallen enemy's equipped weapon, matching ammo, and carried loot so the player can loot them with [E]
+	if (InventoryComponent && !IsPlayerControlled())
+	{
+		InventoryComponent->SpawnAftermathLootPack(GetActorLocation(), /*MaxDroppedActors=*/4);
+	}
+	DestroyEquippedWeaponVisual();
+
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
 		MoveComp->StopMovementImmediately();
@@ -1990,6 +2003,7 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 	}
 
 	InitializeDeathRagdoll(InstigatorActor ? InstigatorActor : CauserActor);
+	UpdateAllianceBodyTint(1.0f);
 
 	if (FallbackBodyMesh && FallbackBodyMesh->IsVisible())
 	{
@@ -2428,7 +2442,9 @@ void ATributeCharacter::UnequipWeapon()
 		InventoryComponent->SyncActiveQuickSlotFromEquippedWeapon(NAME_None);
 	}
 	DestroyEquippedWeaponVisual();
-	if (CameraMode == ETributeCameraMode::Combat)
+	bIsAiming = false;
+	bRangedAimHoldStarted = false;
+	if (CameraMode == ETributeCameraMode::Combat || CameraMode == ETributeCameraMode::BowADS)
 	{
 		SetCameraMode(ETributeCameraMode::Explore);
 	}
@@ -2659,13 +2675,9 @@ void ATributeCharacter::HandlePrimaryAttackPressed()
 
 	if (IsRangedWeaponEquipped())
 	{
-		// If already drawing via RMB ADS, clicking LMB fires immediately! Otherwise LMB starts draw.
-		if (UGA_RangedBow* ActiveBow = ActiveBowAbility.Get())
-		{
-			ActiveBow->ReleaseShot();
-			bRangedAimHoldStarted = false;
-		}
-		else if (AbilitySystemComponent)
+		// LMB draws/spins up (auto-zooming if RMB isn't held) and fires on LMB release.
+		bWantsToSprint = false;
+		if (!ActiveBowAbility.IsValid() && AbilitySystemComponent)
 		{
 			AbilitySystemComponent->TryActivateAbilityByClass(UGA_RangedBow::StaticClass());
 		}
@@ -2677,12 +2689,9 @@ void ATributeCharacter::HandlePrimaryAttackPressed()
 
 void ATributeCharacter::HandlePrimaryAttackReleased()
 {
-	if (IsRangedWeaponEquipped() && !bRangedAimHoldStarted)
+	if (UGA_RangedBow* ActiveBow = ActiveBowAbility.Get())
 	{
-		if (UGA_RangedBow* ActiveBow = ActiveBowAbility.Get())
-		{
-			ActiveBow->ReleaseShot();
-		}
+		ActiveBow->ReleaseShot();
 	}
 }
 
@@ -3727,3 +3736,133 @@ FString ATributeCharacter::FormatCombatSummary() const
 	return FString::Printf(TEXT("Wpn=%s (%s)%s%s%s%s"), *WpnLabel, WeaponArchetypeToString(EquippedWeaponArchetype),
 	                       *AmmoLabel, *DrawLabel, *StateLabel, *LastEvt);
 }
+
+void ATributeCharacter::UpdateAllianceBodyTint(float DeltaSeconds)
+{
+	// Keep the local player character neutral so allies (green) and enemies (red) stand out cleanly.
+	if (IsPlayerControlled())
+	{
+		return;
+	}
+
+	AllianceTintRefreshCooldown -= DeltaSeconds;
+	if (AllianceTintRefreshCooldown > 0.0f && LastAllianceTintState != -1)
+	{
+		return;
+	}
+	AllianceTintRefreshCooldown = 0.25f;
+
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// Determine desired state: 1 = Ally (Green), 2 = Enemy (Red), 3 = Dead (Muted Grey)
+	int32 NewState = 2;
+	if (bIsDead)
+	{
+		NewState = 3;
+	}
+	else if (const UTributeTrustSubsystem* TrustSub = World->GetSubsystem<UTributeTrustSubsystem>())
+	{
+		int32 PlayerId = 0;
+		if (const APlayerController* PC = World->GetFirstPlayerController())
+		{
+			if (const ATributeCharacter* PlayerTribute = Cast<ATributeCharacter>(PC->GetPawn()))
+			{
+				PlayerId = FMath::Max(0, PlayerTribute->GetTributeId());
+			}
+		}
+		if (TrustSub->IsMatrixInitialized() && TributeId >= 0 && TrustSub->AreTributesAllied(PlayerId, TributeId))
+		{
+			NewState = 1;
+		}
+	}
+
+	if (!bAllianceMaterialsInitialized)
+	{
+		USkeletalMeshComponent* CharMesh = GetMesh();
+		if (CharMesh && CharMesh->GetSkeletalMeshAsset() != nullptr)
+		{
+			bAllianceMaterialsInitialized = true;
+			AllianceTintMaterials.Reset();
+			AllianceTintParamNames.Reset();
+
+			const int32 NumMats = CharMesh->GetNumMaterials();
+			bool bFoundNativeColorParam = false;
+			for (int32 Slot = 0; Slot < NumMats; ++Slot)
+			{
+				if (UMaterialInstanceDynamic* MID = CharMesh->CreateAndSetMaterialInstanceDynamic(Slot))
+				{
+					TArray<FMaterialParameterInfo> VecParams;
+					TArray<FGuid> VecIds;
+					MID->GetAllVectorParameterInfo(VecParams, VecIds);
+					FName ChosenParam = NAME_None;
+					for (const FMaterialParameterInfo& Info : VecParams)
+					{
+						const FString ParamStr = Info.Name.ToString();
+						if (ParamStr.Contains(TEXT("Color")) || ParamStr.Contains(TEXT("Tint")))
+						{
+							ChosenParam = Info.Name;
+							break;
+						}
+					}
+					if (ChosenParam.IsNone() && !VecParams.IsEmpty())
+					{
+						ChosenParam = VecParams[0].Name;
+					}
+					if (!ChosenParam.IsNone())
+					{
+						AllianceTintMaterials.Add(MID);
+						AllianceTintParamNames.Add(ChosenParam);
+						bFoundNativeColorParam = true;
+					}
+				}
+			}
+
+			if (!bFoundNativeColorParam && NumMats > 0)
+			{
+				if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(
+				        nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+				{
+					if (UMaterialInstanceDynamic* BodyMID = UMaterialInstanceDynamic::Create(BaseMat, this))
+					{
+						CharMesh->SetMaterial(0, BodyMID);
+						AllianceTintMaterials.Add(BodyMID);
+						AllianceTintParamNames.Add(FName(TEXT("Color")));
+					}
+				}
+			}
+		}
+	}
+
+	if (NewState == LastAllianceTintState)
+	{
+		return;
+	}
+	LastAllianceTintState = NewState;
+
+	FLinearColor TintColor(0.82f, 0.16f, 0.16f, 1.0f); // Enemy Red
+	if (NewState == 1)
+	{
+		TintColor = FLinearColor(0.14f, 0.78f, 0.34f, 1.0f); // Ally Green
+	}
+	else if (NewState == 3)
+	{
+		TintColor = FLinearColor(0.28f, 0.30f, 0.32f, 1.0f); // Dead Muted Grey
+	}
+
+	for (int32 i = 0; i < AllianceTintMaterials.Num() && i < AllianceTintParamNames.Num(); ++i)
+	{
+		if (AllianceTintMaterials[i])
+		{
+			AllianceTintMaterials[i]->SetVectorParameterValue(AllianceTintParamNames[i], TintColor);
+		}
+	}
+	if (FallbackMaterials.IsValidIndex(0) && FallbackMaterials[0])
+	{
+		FallbackMaterials[0]->SetVectorParameterValue(FName(TEXT("Color")), TintColor);
+	}
+}
+

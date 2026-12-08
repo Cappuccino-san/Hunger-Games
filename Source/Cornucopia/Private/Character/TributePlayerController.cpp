@@ -1700,6 +1700,18 @@ void ATributePlayerController::CornucopiaTriggerGamemaker(const FString& EventID
 		bHasExplicit = true;
 	}
 
+	const FString LowerId = EventID.ToLower();
+	if (LowerId.Contains(TEXT("mutt")) || LowerId.Contains(TEXT("dog")) || LowerId.Contains(TEXT("sponsor")) ||
+	    LowerId.Contains(TEXT("drop")))
+	{
+		const bool bQueued = GMDirector->ScheduleEventWithCountdown(
+		    FName(*EventID), UGamemakerDirectorSubsystem::EventCountdownLeadSeconds, bHasExplicit, TargetLoc,
+		    TEXT("ConsoleOverride"));
+		UE_LOG(LogCornucopia, Warning, TEXT("CornucopiaTriggerGamemaker: Scheduled '%s' with %.1f s countdown (%s)"),
+		       *EventID, UGamemakerDirectorSubsystem::EventCountdownLeadSeconds, bQueued ? TEXT("OK") : TEXT("FAILED"));
+		return;
+	}
+
 	const FGamemakerDispatchResult Res =
 	    GMDirector->ForceTriggerEvent(FName(*EventID), bHasExplicit, TargetLoc, TEXT("ConsoleOverride"));
 	const FString Msg = Res.bTriggered ? FString::Printf(TEXT("Triggered %s (%s) at %s | Spawned=%d"),

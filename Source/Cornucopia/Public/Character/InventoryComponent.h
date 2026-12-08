@@ -226,4 +226,7 @@ private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Inventory",
 	          meta = (AllowPrivateAccess = "true"))
 	float MaxWeightKg = BaseMaxEncumbranceKg;
+
+	bool bAftermathLootDropped = false;
+	int32 LastAftermathDroppedCount = 0;
 };

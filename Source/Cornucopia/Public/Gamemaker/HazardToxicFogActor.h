@@ -22,6 +22,9 @@ class CORNUCOPIA_API AHazardToxicFogActor : public AActor
 public:
 	static constexpr float DamageTickIntervalSeconds = 0.50f;
 	static constexpr float ToxicityPerSecond = 6.0f;
+	static constexpr float TelegraphDurationSeconds = 8.0f;
+	static constexpr float ExpansionDurationSeconds = 14.0f;
+	static constexpr float InitialRadiusFraction = 0.15f;
 
 	AHazardToxicFogActor();
 
@@ -40,6 +43,15 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
 	float GetMaxRadiusMeters() const { return MaxRadiusMeters; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
+	float GetMaxRadiusCm() const { return MaxRadiusMeters * 100.0f; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
+	bool IsTelegraphing() const { return bInitialized && ElapsedSeconds < TelegraphDurationSeconds; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
+	float GetTelegraphRemainingSeconds() const { return FMath::Max(0.0f, TelegraphDurationSeconds - ElapsedSeconds); }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
 	float GetRemainingDurationSeconds() const { return FMath::Max(0.0f, DurationSeconds - ElapsedSeconds); }

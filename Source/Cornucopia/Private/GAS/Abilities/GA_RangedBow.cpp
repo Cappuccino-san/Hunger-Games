@@ -298,7 +298,8 @@ void UGA_RangedBow::ReleaseShot()
 	bShotReleased = true;
 
 	ATributeCharacter* Tribute = Cast<ATributeCharacter>(GetAvatarActorFromActorInfo());
-	if (Tribute && DrawElapsedSeconds >= MinDrawTimeSeconds)
+	// If already aiming with RMB, even a quick LMB click fires; holding LMB charges full power.
+	if (Tribute && (DrawElapsedSeconds >= MinDrawTimeSeconds || Tribute->IsAiming()))
 	{
 		FireBallisticProjectile(Tribute);
 	}
@@ -320,11 +321,8 @@ void UGA_RangedBow::EndAbility(const FGameplayAbilitySpecHandle Handle, const FG
 	if (ATributeCharacter* Tribute = ActorInfo ? Cast<ATributeCharacter>(ActorInfo->AvatarActor.Get()) : nullptr)
 	{
 		Tribute->SetActiveBowAbility(nullptr);
-		// Restore Combat/Explore camera mode when draw finishes (unless RMB ADS is still explicitly held)
-		if (Tribute->GetCameraMode() == ETributeCameraMode::BowADS)
-		{
-			Tribute->HandleAimCompleted();
-		}
+		// Restore Combat/Explore camera when draw ends, unless RMB ADS is still held.
+		Tribute->RestoreCameraAfterRangedDraw();
 		Tribute->RefreshMovementRotationPolicy();
 	}
 

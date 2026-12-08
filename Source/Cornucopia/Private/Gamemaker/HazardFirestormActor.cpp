@@ -1,4 +1,5 @@
 #include "Gamemaker/HazardFirestormActor.h"
+#include "DrawDebugHelpers.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Audio/CornucopiaAudioSubsystem.h"
 #include "Character/TributeCharacter.h"
@@ -104,8 +105,9 @@ void AHazardFirestormActor::InitializeHazard(float InDurationSeconds, float InEf
                                              float InDamagePerSecond, const FVector& InDriftDirection2D,
                                              bool bInIsAcidSquall)
 {
-	DurationSeconds = FMath::Max(1.0f, InDurationSeconds);
+	DurationSeconds = FMath::Max(1.0f, InDurationSeconds) + TelegraphDurationSeconds;
 	EffectRadiusMeters = FMath::Max(5.0f, InEffectRadiusMeters);
+	CurrentRadiusMeters = EffectRadiusMeters * InitialRadiusFraction;
 	DamagePerSecond = FMath::Max(0.0f, InDamagePerSecond);
 	DriftDirection2D = InDriftDirection2D.GetSafeNormal2D();
 	if (DriftDirection2D.IsNearlyZero())
@@ -120,10 +122,16 @@ void AHazardFirestormActor::InitializeHazard(float InDurationSeconds, float InEf
 	bInitialized = true;
 
 	BuildProceduralVisuals();
+	if (HazardVolumeMesh)
+	{
+		HazardVolumeMesh->SetRelativeScale3D(FVector(InitialRadiusFraction, InitialRadiusFraction, 0.14f));
+	}
 
-	UE_LOG(LogCornucopia, Log, TEXT("%s spawned at %s | Radius=%.1f m | DPS=%.1f | Duration=%.1f s"),
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("%s telegraphing at %s (%.1f s warning) | StartR=%.1f m -> MaxR=%.1f m | DPS=%.1f"),
 	       bIsAcidSquall ? TEXT("AHazardFirestormActor(AcidSquall)") : TEXT("AHazardFirestormActor(Firestorm)"),
-	       *GetActorLocation().ToCompactString(), EffectRadiusMeters, DamagePerSecond, DurationSeconds);
+	       *GetActorLocation().ToCompactString(), TelegraphDurationSeconds, CurrentRadiusMeters, EffectRadiusMeters,
+	       DamagePerSecond);
 }
 
 void AHazardFirestormActor::BuildProceduralVisuals()
@@ -227,7 +235,41 @@ void AHazardFirestormActor::Tick(float DeltaSeconds)
 		return;
 	}
 
-	// Drift rolling firestorm/squall smoothly along ground contour
+	// Stage 1: 8-second zero-damage preemptive telegraph phase with pulsing ground ring
+	if (ElapsedSeconds < TelegraphDurationSeconds)
+	{
+		CurrentRadiusMeters = EffectRadiusMeters * InitialRadiusFraction;
+		const float Pulse = 0.5f + 0.5f * FMath::Sin(ElapsedSeconds * 9.0f);
+		if (HazardVolumeMesh)
+		{
+			HazardVolumeMesh->SetRelativeScale3D(
+			    FVector(InitialRadiusFraction, InitialRadiusFraction, 0.10f + 0.08f * Pulse));
+			HazardVolumeMesh->SetRelativeRotation(FRotator(0.0f, ElapsedSeconds * 24.0f, 0.0f));
+		}
+		if (HazardPointLight)
+		{
+			HazardPointLight->SetIntensity((bIsAcidSquall ? 24000.0f : 38000.0f) * (0.45f + 0.55f * Pulse));
+		}
+#if !UE_BUILD_SHIPPING
+		if (const UWorld* World = GetWorld())
+		{
+			const FVector RingCenter = GetActorLocation() + FVector(0.0f, 0.0f, 35.0f);
+			const FColor WarnCol = bIsAcidSquall ? FColor(175, 235, 55) : FColor(255, 115, 25);
+			DrawDebugCircle(World, RingCenter, EffectRadiusMeters * 100.0f, 48, WarnCol, false, -1.0f, 0,
+			                6.0f + 4.0f * Pulse, FVector(1.0f, 0.0f, 0.0f), FVector(0.0f, 1.0f, 0.0f), false);
+			DrawDebugCircle(World, RingCenter, CurrentRadiusMeters * 100.0f, 32, FColor(255, 225, 70), false, -1.0f, 0,
+			                4.0f, FVector(1.0f, 0.0f, 0.0f), FVector(0.0f, 1.0f, 0.0f), false);
+		}
+#endif
+		return;
+	}
+
+	// Stage 2: Smooth small-to-full expansion (15% -> 100% over 14 s) + rolling drift
+	const float ActiveElapsed = ElapsedSeconds - TelegraphDurationSeconds;
+	const float ExpandAlpha = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(ActiveElapsed / ExpansionDurationSeconds, 0.0f, 1.0f));
+	CurrentRadiusMeters = FMath::Lerp(EffectRadiusMeters * InitialRadiusFraction, EffectRadiusMeters, ExpandAlpha);
+	const float RadiusScale = FMath::Clamp(CurrentRadiusMeters / FMath::Max(1.0f, EffectRadiusMeters), 0.10f, 1.0f);
+
 	FVector NewLoc = GetActorLocation() + DriftDirection2D * (DriftSpeedCmPerSec * DeltaSeconds);
 	if (const UWorld* World = GetWorld())
 	{
@@ -241,19 +283,19 @@ void AHazardFirestormActor::Tick(float DeltaSeconds)
 	}
 	SetActorLocation(NewLoc);
 
-	// Subtle living flame-column swirl & warm point-light flicker
 	if (HazardVolumeMesh)
 	{
+		const float HeightScale = FMath::Lerp(0.45f, 1.0f, ExpandAlpha);
+		HazardVolumeMesh->SetRelativeScale3D(FVector(RadiusScale, RadiusScale, HeightScale));
 		HazardVolumeMesh->SetRelativeRotation(FRotator(0.0f, ElapsedSeconds * 16.0f, 0.0f));
 	}
 	if (HazardPointLight)
 	{
 		const float Flicker =
 		    1.0f + 0.14f * FMath::Sin(ElapsedSeconds * 11.3f) + 0.08f * FMath::Cos(ElapsedSeconds * 19.7f);
-		HazardPointLight->SetIntensity((bIsAcidSquall ? 65000.0f : 95000.0f) * Flicker);
+		HazardPointLight->SetIntensity((bIsAcidSquall ? 65000.0f : 95000.0f) * FMath::Lerp(0.45f, 1.0f, ExpandAlpha) * Flicker);
 	}
 
-	// Periodic ambient roaring noise so nearby AI react cleanly
 	NoiseEmitAccumulator += DeltaSeconds;
 	if (NoiseEmitAccumulator >= 2.0f)
 	{

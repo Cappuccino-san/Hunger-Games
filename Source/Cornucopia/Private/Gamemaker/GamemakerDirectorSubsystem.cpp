@@ -163,6 +163,8 @@ void UGamemakerDirectorSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 	LastEliminationMatchTimeSeconds = 0.0f;
 	LastGlobalTriggerMatchTimeSeconds = -1000.0f;
 	NextScheduledEventTimeSeconds = FirstAutonomousEventTimeSeconds;
+	bHasPendingCountdownEvent = false;
+	PendingCountdownRemainingSeconds = 0.0f;
 	PacingEvalAccumulator = 0.0f;
 	LastEventTriggerTimeByRow.Reset();
 	LastAlertBannerText.Reset();
@@ -232,15 +234,56 @@ void UGamemakerDirectorSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	const float EffectiveMatchTime =
+	    FMath::Max(0.0f, GS->GetMatchClockSeconds() + AArenaHazardZoneActor::PodiumDurationOffsetSeconds);
+
+	// Step any active 8-second pre-event countdown (Dogs, Supply Drop, etc.)
+	if (bHasPendingCountdownEvent)
+	{
+		PendingCountdownRemainingSeconds -= DeltaTime;
+		if (PendingCountdownRemainingSeconds <= 0.0f)
+		{
+			bHasPendingCountdownEvent = false;
+			PendingCountdownRemainingSeconds = 0.0f;
+			DispatchEventEntry(PendingCountdownEntry, PendingCountdownLocation, PendingCountdownFocalTribute.Get(),
+			                   EffectiveMatchTime, PendingCountdownReason);
+		}
+		return;
+	}
+
 	PacingEvalAccumulator += DeltaTime;
 	if (PacingEvalAccumulator >= PacingEvalIntervalSeconds)
 	{
 		PacingEvalAccumulator = 0.0f;
-		// Evaluate pacing using positive zone/match timeline (MatchClockSeconds + 60 s podium offset so
-		// DT_GamemakerEvents MinMatchTimeSeconds [120..240 s] aligns cleanly with DT_ZonePhases [0..1080 s]).
-		const float EffectiveMatchTime =
-		    FMath::Max(0.0f, GS->GetMatchClockSeconds() + AArenaHazardZoneActor::PodiumDurationOffsetSeconds);
-		EvaluatePacing(EffectiveMatchTime);
+		if (EffectiveMatchTime >= FirstAutonomousEventTimeSeconds && EffectiveMatchTime >= NextScheduledEventTimeSeconds)
+		{
+			FNamedGamemakerEventEntry Picked;
+			FVector TargetLoc = FVector::ZeroVector;
+			ATributeCharacter* Focal = nullptr;
+			FString Reason;
+			if (PickNextAutonomousEvent(EffectiveMatchTime, Picked, TargetLoc, Focal, Reason))
+			{
+				NextScheduledEventTimeSeconds = EffectiveMatchTime + GetEventCadenceSeconds();
+				const FName EvType = Picked.Row.EventType;
+				const bool bHasActorTelegraph = (EvType == FName(TEXT("ToxicFog")) || EvType == FName(TEXT("Firestorm")) ||
+				                                 EvType == FName(TEXT("AcidSquall")));
+				if (bHasActorTelegraph)
+				{
+					// Fog/Firestorm/AcidSquall run their own 8-second zero-damage ground-ring telegraph immediately
+					DispatchEventEntry(Picked, TargetLoc, Focal, EffectiveMatchTime, Reason);
+				}
+				else
+				{
+					// Dogs (MuttationPack), Supply Drops, etc. run an 8-second on-screen countdown before spawning
+					bHasPendingCountdownEvent = true;
+					PendingCountdownEntry = Picked;
+					PendingCountdownLocation = TargetLoc;
+					PendingCountdownFocalTribute = Focal;
+					PendingCountdownReason = Reason;
+					PendingCountdownRemainingSeconds = EventCountdownLeadSeconds;
+				}
+			}
+		}
 	}
 }
 
@@ -823,3 +866,170 @@ FString UGamemakerDirectorSubsystem::FormatDirectorSummary() const
 	    NextScheduledEventTimeSeconds, GetEventCadenceSeconds(), Cluster.ClusterSize,
 	    Zone ? *Zone->FormatZoneSummary() : TEXT("Zone=<none>"));
 }
+
+bool UGamemakerDirectorSubsystem::PickNextAutonomousEvent(float MatchTimeSeconds, FNamedGamemakerEventEntry& OutEntry,
+                                                          FVector& OutTargetLoc, ATributeCharacter*& OutFocalTribute,
+                                                          FString& OutReason)
+{
+	const UWorld* World = GetWorld();
+	if (const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr)
+	{
+		if (GS->GetMatchPhase() != EMatchPhase::ActiveMatch || GS->GetAliveTributeCount() <= 1)
+		{
+			return false;
+		}
+	}
+
+	int32 LivingTributeActors = 0;
+	if (World)
+	{
+		for (TActorIterator<ATributeCharacter> It(const_cast<UWorld*>(World)); It; ++It)
+		{
+			const ATributeCharacter* T = *It;
+			if (IsValid(T) && !T->IsDead() && !T->IsPodiumLocked() && !T->IsTrainingDummy())
+			{
+				++LivingTributeActors;
+			}
+		}
+		if (LivingTributeActors <= 1)
+		{
+			return false;
+		}
+	}
+
+	const bool bQuarterQuell = (MatchMode == EMatchMode::QuarterQuell48);
+	const float CadenceSeconds = GetEventCadenceSeconds();
+
+	TArray<const FNamedGamemakerEventEntry*> Eligible;
+	TArray<float> Weights;
+	float TotalWeight = 0.0f;
+
+	for (const FNamedGamemakerEventEntry& Entry : EventCatalog)
+	{
+		const bool bIsFirestorm =
+		    (Entry.RowName == FName(TEXT("GM_Firestorm")) || Entry.Row.EventType == FName(TEXT("Firestorm")));
+		if (bIsFirestorm && MatchTimeSeconds < FirestormMinMatchTimeSeconds)
+		{
+			continue;
+		}
+		if (const float* LastTime = LastEventTriggerTimeByRow.Find(Entry.RowName))
+		{
+			if ((MatchTimeSeconds - *LastTime) < Entry.Row.CooldownSeconds)
+			{
+				continue;
+			}
+		}
+		const float W = bQuarterQuell ? Entry.Row.QuarterQuellWeight : Entry.Row.StandardWeight;
+		if (W <= 0.0f)
+		{
+			continue;
+		}
+		Eligible.Add(&Entry);
+		Weights.Add(W);
+		TotalWeight += W;
+	}
+
+	if (Eligible.IsEmpty() || TotalWeight <= KINDA_SMALL_NUMBER)
+	{
+		return false;
+	}
+
+	const float Roll = GamemakerRng.FRandRange(0.0f, TotalWeight);
+	float Accum = 0.0f;
+	const FNamedGamemakerEventEntry* Picked = Eligible.Last();
+	for (int32 i = 0; i < Eligible.Num(); ++i)
+	{
+		Accum += Weights[i];
+		if (Roll <= Accum)
+		{
+			Picked = Eligible[i];
+			break;
+		}
+	}
+
+	OutEntry = *Picked;
+	OutReason = FString::Printf(TEXT("TimeSchedule(T=%.0fs,Cadence=%.0fs)"), MatchTimeSeconds, CadenceSeconds);
+	const FTributeClusterInfo Cluster = ComputeDensestTributeCluster();
+	OutFocalTribute = nullptr;
+	OutTargetLoc = SelectTargetLocationForEvent(OutEntry, Cluster, OutFocalTribute);
+	return true;
+}
+
+bool UGamemakerDirectorSubsystem::ScheduleEventWithCountdown(FName EventIdOrType, float CountdownSeconds,
+                                                             bool bUseExplicitLocation, FVector ExplicitTargetLocation,
+                                                             const FString& TriggerReason)
+{
+	if (!bDirectorInitialized)
+	{
+		int32 Seed = 1001;
+		EMatchMode Mode = EMatchMode::Standard24;
+		if (const UWorld* World = GetWorld())
+		{
+			if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
+			{
+				Seed = GS->GetMatchSeed();
+				Mode = GS->GetMatchMode();
+			}
+		}
+		InitializeForMatch(Seed, Mode);
+	}
+
+	FNamedGamemakerEventEntry Entry;
+	if (!FindEventEntry(EventIdOrType, Entry))
+	{
+		return false;
+	}
+
+	const FTributeClusterInfo Cluster = ComputeDensestTributeCluster();
+	ATributeCharacter* FocalTribute = Cluster.FocalTribute.Get();
+	const FVector TargetLoc =
+	    bUseExplicitLocation ? ExplicitTargetLocation : SelectTargetLocationForEvent(Entry, Cluster, FocalTribute);
+
+	bHasPendingCountdownEvent = true;
+	PendingCountdownEntry = Entry;
+	PendingCountdownLocation = TargetLoc;
+	PendingCountdownFocalTribute = FocalTribute;
+	PendingCountdownReason = TriggerReason;
+	PendingCountdownRemainingSeconds = FMath::Max(0.5f, CountdownSeconds);
+	return true;
+}
+
+bool UGamemakerDirectorSubsystem::GetPendingEventCountdown(FString& OutEventLabel, float& OutSecondsRemaining,
+                                                           FVector& OutTargetLocation, FName& OutEventType) const
+{
+	if (!bHasPendingCountdownEvent || PendingCountdownRemainingSeconds <= 0.0f)
+	{
+		return false;
+	}
+
+	OutSecondsRemaining = PendingCountdownRemainingSeconds;
+	OutTargetLocation = PendingCountdownLocation;
+	OutEventType = PendingCountdownEntry.Row.EventType;
+
+	if (OutEventType == FName(TEXT("MuttationPack")))
+	{
+		OutEventLabel = TEXT("MUTTATION HOUNDS UNLEASHING");
+	}
+	else if (OutEventType == FName(TEXT("SponsorDrop")))
+	{
+		OutEventLabel = TEXT("CAPITOL SUPPLY DROP INBOUND");
+	}
+	else if (OutEventType == FName(TEXT("Firestorm")))
+	{
+		OutEventLabel = TEXT("FIRESTORM INBOUND");
+	}
+	else if (OutEventType == FName(TEXT("AcidSquall")))
+	{
+		OutEventLabel = TEXT("ACID SQUALL INBOUND");
+	}
+	else if (OutEventType == FName(TEXT("ToxicFog")))
+	{
+		OutEventLabel = TEXT("TOXIC FOG INBOUND");
+	}
+	else
+	{
+		OutEventLabel = FString::Printf(TEXT("GAMEMAKER EVENT: %s"), *PendingCountdownEntry.RowName.ToString().ToUpper());
+	}
+	return true;
+}
+

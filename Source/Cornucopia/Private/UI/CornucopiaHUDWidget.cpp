@@ -321,7 +321,7 @@ public:
 			for (TActorIterator<AHazardToxicFogActor> FogIt(const_cast<UWorld*>(World)); FogIt; ++FogIt)
 			{
 				const AHazardToxicFogActor* Fog = *FogIt;
-				if (IsValid(Fog))
+				if (IsValid(Fog) && !Fog->IsTelegraphing())
 				{
 					const float FogRadSq = Fog->GetCurrentRadiusCm() * Fog->GetCurrentRadiusCm();
 					if (FVector::DistSquared2D(Tribute->GetActorLocation(), Fog->GetActorLocation()) <= FogRadSq)
@@ -726,7 +726,177 @@ public:
 				const bool bHasGmAlert =
 				    GMDirector && GMDirector->GetActiveAlertBanner(6.5f, GmAlertText, GmAlertAlpha, bGmIsSponsor);
 
-				if (bHasBetrayal)
+				// Universal On-Screen Event & Storm Countdown Pop-Up (Storm Ring, Dogs, Supply Drop, Fog, Firestorm, Acid Squall)
+				bool bHasCountdownPopup = false;
+				FString PopupHeader;
+				FString PopupBody;
+				float PopupSeconds = 0.0f;
+				float PopupMaxSeconds = 10.0f;
+				FLinearColor PopupColor = HudAmber;
+				bool bPopupUrgent = false;
+
+				if (World)
+				{
+					// Priority 1: Active Hazard Telegraph (Toxic Fog / Firestorm / Acid Squall - 8s zero-damage warning)
+					float BestTelegraphRem = TNumericLimits<float>::Max();
+					for (TActorIterator<AHazardToxicFogActor> FogIt(const_cast<UWorld*>(World)); FogIt; ++FogIt)
+					{
+						const AHazardToxicFogActor* Fog = *FogIt;
+						if (IsValid(Fog) && Fog->IsTelegraphing())
+						{
+							const float Rem = Fog->GetTelegraphRemainingSeconds();
+							if (Rem < BestTelegraphRem)
+							{
+								BestTelegraphRem = Rem;
+								bHasCountdownPopup = true;
+								PopupSeconds = Rem;
+								PopupMaxSeconds = AHazardToxicFogActor::TelegraphDurationSeconds;
+								const float DistM = static_cast<float>(FVector::Dist2D(Tribute->GetActorLocation(), Fog->GetActorLocation())) / 100.0f;
+								bPopupUrgent = (DistM <= Fog->GetMaxRadiusMeters() + 12.0f);
+								PopupColor = bPopupUrgent ? HudCrimson : HudToxic;
+								PopupHeader = bPopupUrgent ? TEXT("GAMEMAKER HAZARD // EVACUATE IMMEDIATELY") : TEXT("GAMEMAKER EVENT INBOUND");
+								PopupBody = bPopupUrgent
+								    ? TEXT("TOXIC FOG DROPPING ON YOUR POSITION")
+								    : FString::Printf(TEXT("TOXIC FOG FORMING %.0fm AWAY"), DistM);
+							}
+						}
+					}
+					for (TActorIterator<AHazardFirestormActor> FireIt(const_cast<UWorld*>(World)); FireIt; ++FireIt)
+					{
+						const AHazardFirestormActor* Haz = *FireIt;
+						if (IsValid(Haz) && Haz->IsTelegraphing())
+						{
+							const float Rem = Haz->GetTelegraphRemainingSeconds();
+							if (Rem < BestTelegraphRem)
+							{
+								BestTelegraphRem = Rem;
+								bHasCountdownPopup = true;
+								PopupSeconds = Rem;
+								PopupMaxSeconds = AHazardFirestormActor::TelegraphDurationSeconds;
+								const float DistM = static_cast<float>(FVector::Dist2D(Tribute->GetActorLocation(), Haz->GetActorLocation())) / 100.0f;
+								bPopupUrgent = (DistM <= Haz->GetMaxRadiusMeters() + 12.0f);
+								const TCHAR* NameStr = Haz->IsAcidSquall() ? TEXT("ACID SQUALL") : TEXT("FIRESTORM");
+								PopupColor = bPopupUrgent ? HudCrimson : (Haz->IsAcidSquall() ? HudToxic : HudAmber);
+								PopupHeader = bPopupUrgent ? TEXT("GAMEMAKER HAZARD // EVACUATE IMMEDIATELY") : TEXT("GAMEMAKER EVENT INBOUND");
+								PopupBody = bPopupUrgent
+								    ? FString::Printf(TEXT("%s DROPPING ON YOUR POSITION"), NameStr)
+								    : FString::Printf(TEXT("%s IGNITING %.0fm AWAY"), NameStr, DistM);
+							}
+						}
+					}
+
+					// Priority 2: Scheduled Gamemaker Event Countdown (Muttation Dogs, Supply Drop, etc. - 8s countdown)
+					if (!bHasCountdownPopup && GMDirector)
+					{
+						FString PendingLabel;
+						float PendingRem = 0.0f;
+						FVector PendingLoc = FVector::ZeroVector;
+						FName PendingType = NAME_None;
+						if (GMDirector->GetPendingEventCountdown(PendingLabel, PendingRem, PendingLoc, PendingType))
+						{
+							bHasCountdownPopup = true;
+							PopupSeconds = PendingRem;
+							PopupMaxSeconds = UGamemakerDirectorSubsystem::EventCountdownLeadSeconds;
+							const float DistM = static_cast<float>(FVector::Dist2D(Tribute->GetActorLocation(), PendingLoc)) / 100.0f;
+							const bool bIsDogs = (PendingType == FName(TEXT("MuttationPack")));
+							const bool bIsDrop = (PendingType == FName(TEXT("SponsorDrop")));
+							bPopupUrgent = bIsDogs && (DistM <= 120.0f);
+							PopupColor = bIsDrop ? HudGold : (bIsDogs ? HudCrimson : HudAmber);
+							PopupHeader = bIsDrop ? TEXT("CAPITOL SPONSOR // SUPPLY DROP") : TEXT("GAMEMAKER ALERT // RANDOM EVENT");
+							PopupBody = FString::Printf(TEXT("%s (%.0fm AWAY)"), *PendingLabel, DistM);
+						}
+					}
+
+					// Priority 3: Main Arena Storm Ring closing / phase shift within 10 seconds
+					if (!bHasCountdownPopup)
+					{
+						if (const AArenaHazardZoneActor* PopupZone = AArenaHazardZoneActor::FindActiveHazardZone(World))
+						{
+							const int32 CurPhase = PopupZone->GetCurrentPhaseIndex();
+							const float PhaseRem = PopupZone->GetPhaseTimeRemainingSeconds();
+							const int32 TotalPhases = PopupZone->GetLoadedPhases().Num();
+							if (CurPhase >= 1 && CurPhase + 1 < TotalPhases && PhaseRem > 0.05f && PhaseRem <= 10.0f)
+							{
+								bHasCountdownPopup = true;
+								PopupSeconds = PhaseRem;
+								PopupMaxSeconds = 10.0f;
+								const bool bHoldingNow =
+								    FMath::Abs(PopupZone->GetCurrentSafeRadiusMeters() - PopupZone->GetCurrentPhaseEndRadiusMeters()) <= 1.5f;
+								const float OutsideM = PopupZone->GetSignedDistanceOutsideSafeZoneMeters(Tribute->GetActorLocation());
+								bPopupUrgent = (OutsideM > -25.0f);
+								PopupColor = bPopupUrgent ? HudCrimson : HudAmber;
+								PopupHeader = TEXT("ARENA STORM WARNING");
+								PopupBody = bHoldingNow
+								    ? TEXT("STORM RING CLOSING SOON - MOVE TOWARD SAFE ZONE")
+								    : FString::Printf(TEXT("STORM PHASE %d BEGINS SOON"), CurPhase + 1);
+							}
+						}
+					}
+
+					// Priority 4: Active Sponsor Supply Drop descending on parachute
+					if (!bHasCountdownPopup)
+					{
+						for (TActorIterator<ASponsorParachuteActor> DropIt(const_cast<UWorld*>(World)); DropIt; ++DropIt)
+						{
+							const ASponsorParachuteActor* Drop = *DropIt;
+							if (IsValid(Drop) && !Drop->HasLanded())
+							{
+								const float LandSec = Drop->GetEstimatedSecondsToLanding();
+								if (LandSec > 0.1f)
+								{
+									bHasCountdownPopup = true;
+									PopupSeconds = LandSec;
+									PopupMaxSeconds = 18.0f;
+									PopupColor = HudGold;
+									bPopupUrgent = false;
+									const float DistM = static_cast<float>(FVector::Dist2D(Tribute->GetActorLocation(), Drop->GetTargetGroundLocation())) / 100.0f;
+									PopupHeader = TEXT("CAPITOL SPONSOR // PARACHUTE DESCENDING");
+									PopupBody = FString::Printf(TEXT("SUPPLY DROP LANDING %.0fm AWAY"), DistM);
+									break;
+								}
+							}
+						}
+					}
+				}
+
+				if (bHasCountdownPopup)
+				{
+					const float Flash = 0.72f + 0.28f * FMath::Sin(static_cast<float>(World->GetTimeSeconds()) * 10.0f);
+					const FVector2D PopSize(560.0f, 54.0f);
+					const FVector2D PopPos(Center.X - PopSize.X * 0.5f, CompassPos.Y + CompassH + 22.0f);
+					const FLinearColor PopBg = bPopupUrgent ? FLinearColor(0.15f, 0.01f, 0.01f, 0.94f) : FLinearColor(0.02f, 0.025f, 0.035f, 0.94f);
+					FLinearColor BorderCol = PopupColor;
+					BorderCol.A = Flash;
+
+					DrawHudRect(OutDrawElements, LayerId + 3, AllottedGeometry, PopPos, PopSize, PopBg, BorderCol, 2.2f);
+
+					// Countdown progress bar along bottom of pop-up card
+					const float FillFrac = FMath::Clamp(PopupSeconds / FMath::Max(0.1f, PopupMaxSeconds), 0.0f, 1.0f);
+					const FSlateBrush* BarBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+					FSlateDrawElement::MakeBox(
+					    OutDrawElements, LayerId + 4,
+					    AllottedGeometry.ToPaintGeometry(FVector2D((PopSize.X - 4.0f) * FillFrac, 4.0f),
+					                                     FSlateLayoutTransform(FVector2D(PopPos.X + 2.0f, PopPos.Y + PopSize.Y - 6.0f))),
+					    BarBrush, ESlateDrawEffect::None, PopupColor);
+
+					const FSlateFontInfo HeaderFont = FCoreStyle::GetDefaultFontStyle("Bold", 9);
+					const FSlateFontInfo BodyFont = FCoreStyle::GetDefaultFontStyle("Bold", 12);
+					const FSlateFontInfo TimerFont = FCoreStyle::GetDefaultFontStyle("Bold", 18);
+
+					DrawHudText(OutDrawElements, LayerId + 5, AllottedGeometry, PopupHeader, HeaderFont,
+					            FVector2D(PopPos.X + 14.0f, PopPos.Y + 6.0f), PopupColor);
+					DrawHudText(OutDrawElements, LayerId + 5, AllottedGeometry, PopupBody, BodyFont,
+					            FVector2D(PopPos.X + 14.0f, PopPos.Y + 23.0f), HudTextBright);
+
+					// Right-aligned large ticking timer badge
+					const FVector2D BadgeSize(88.0f, 36.0f);
+					const FVector2D BadgePos(PopPos.X + PopSize.X - BadgeSize.X - 10.0f, PopPos.Y + 7.0f);
+					DrawHudRect(OutDrawElements, LayerId + 4, AllottedGeometry, BadgePos, BadgeSize, HudBgVoid, PopupColor, 1.5f);
+					DrawHudTextCentered(OutDrawElements, LayerId + 5, AllottedGeometry,
+					                    FString::Printf(TEXT("%.1fs"), PopupSeconds), TimerFont,
+					                    BadgePos + BadgeSize * 0.5f, bPopupUrgent ? HudTextBright : PopupColor);
+				}
+				else if (bHasBetrayal)
 				{
 					const FVector2D WarnSize(460.0f, 24.0f);
 					const FVector2D WarnPos(Center.X - WarnSize.X * 0.5f, CompassPos.Y + CompassH + 22.0f);
@@ -1391,7 +1561,8 @@ public:
 				DrawMapCircle(SafeMapCenter, SafeRadiusPx, RingCol, 1.75f, 56);
 			}
 
-			// Active Gamemaker Hazards: Firestorm / AcidSquall / Toxic Fog circles
+			// Active & Telegraphing Gamemaker Hazards: Firestorm / AcidSquall / Toxic Fog circles
+			const float MapPulse = 0.45f + 0.55f * FMath::Sin(static_cast<float>(World->GetTimeSeconds()) * 9.0f);
 			for (TActorIterator<AHazardFirestormActor> It(const_cast<UWorld*>(World)); It; ++It)
 			{
 				const AHazardFirestormActor* Hazard = *It;
@@ -1400,10 +1571,23 @@ public:
 					continue;
 				}
 				const FVector2D HazCenter = WorldToMap(Hazard->GetActorLocation());
-				const float HazRadPx = FMath::Max(4.0f, Hazard->GetEffectRadiusCm() * CmToMapPx);
+				const float CurRadPx = FMath::Max(3.5f, Hazard->GetEffectRadiusCm() * CmToMapPx);
+				const float MaxRadPx = FMath::Max(4.0f, Hazard->GetMaxRadiusCm() * CmToMapPx);
 				const FLinearColor HazCol = Hazard->IsAcidSquall() ? HudToxic : HudAmber;
-				DrawMapCircle(HazCenter, HazRadPx, HazCol, 1.75f, 32);
-				DrawMapCircle(HazCenter, HazRadPx * 0.55f, FLinearColor(HazCol.R, HazCol.G, HazCol.B, 0.55f), 1.0f, 24);
+				if (Hazard->IsTelegraphing())
+				{
+					DrawMapCircle(HazCenter, MaxRadPx, FLinearColor(HudCrimson.R, HudCrimson.G, HudCrimson.B, MapPulse), 1.6f, 32);
+					DrawMapCircle(HazCenter, CurRadPx, FLinearColor(HazCol.R, HazCol.G, HazCol.B, 0.90f), 1.4f, 18);
+				}
+				else
+				{
+					if (MaxRadPx > CurRadPx + 2.0f)
+					{
+						DrawMapCircle(HazCenter, MaxRadPx, FLinearColor(HazCol.R, HazCol.G, HazCol.B, 0.28f), 1.0f, 32);
+					}
+					DrawMapCircle(HazCenter, CurRadPx, HazCol, 1.85f, 32);
+					DrawMapCircle(HazCenter, CurRadPx * 0.55f, FLinearColor(HazCol.R, HazCol.G, HazCol.B, 0.55f), 1.0f, 24);
+				}
 			}
 
 			for (TActorIterator<AHazardToxicFogActor> It(const_cast<UWorld*>(World)); It; ++It)
@@ -1414,10 +1598,37 @@ public:
 					continue;
 				}
 				const FVector2D FogCenter = WorldToMap(Fog->GetActorLocation());
-				const float FogRadPx = FMath::Max(4.0f, Fog->GetCurrentRadiusCm() * CmToMapPx);
-				DrawMapCircle(FogCenter, FogRadPx, HudToxic, 1.6f, 32);
-				DrawMapCircle(FogCenter, FogRadPx * 0.6f, FLinearColor(HudToxic.R, HudToxic.G, HudToxic.B, 0.50f), 1.0f,
-				              24);
+				const float CurRadPx = FMath::Max(3.5f, Fog->GetCurrentRadiusCm() * CmToMapPx);
+				const float MaxRadPx = FMath::Max(4.0f, Fog->GetMaxRadiusCm() * CmToMapPx);
+				if (Fog->IsTelegraphing())
+				{
+					DrawMapCircle(FogCenter, MaxRadPx, FLinearColor(HudCrimson.R, HudCrimson.G, HudCrimson.B, MapPulse), 1.6f, 32);
+					DrawMapCircle(FogCenter, CurRadPx, FLinearColor(HudToxic.R, HudToxic.G, HudToxic.B, 0.90f), 1.4f, 18);
+				}
+				else
+				{
+					if (MaxRadPx > CurRadPx + 2.0f)
+					{
+						DrawMapCircle(FogCenter, MaxRadPx, FLinearColor(HudToxic.R, HudToxic.G, HudToxic.B, 0.28f), 1.0f, 32);
+					}
+					DrawMapCircle(FogCenter, CurRadPx, HudToxic, 1.75f, 32);
+					DrawMapCircle(FogCenter, CurRadPx * 0.6f, FLinearColor(HudToxic.R, HudToxic.G, HudToxic.B, 0.50f), 1.0f, 24);
+				}
+			}
+
+			// PendingEventMinimapMarker: show pulsing marker for incoming Dogs / Supply Drop during 8s countdown
+			if (GMDirector)
+			{
+				FString PendingMapLabel;
+				float PendingMapRem = 0.0f;
+				FVector PendingMapLoc = FVector::ZeroVector;
+				FName PendingMapType = NAME_None;
+				if (GMDirector->GetPendingEventCountdown(PendingMapLabel, PendingMapRem, PendingMapLoc, PendingMapType))
+				{
+					const FVector2D EvPos = WorldToMap(PendingMapLoc);
+					const FLinearColor EvCol = (PendingMapType == FName(TEXT("SponsorDrop"))) ? HudGold : HudCrimson;
+					DrawMapCircle(EvPos, 7.0f + 5.0f * MapPulse, FLinearColor(EvCol.R, EvCol.G, EvCol.B, MapPulse), 1.8f, 20);
+				}
 			}
 
 			// Central Cornucopia mark (gold diamond at arena origin)
@@ -1532,6 +1743,145 @@ public:
 			            1.0f);
 			DrawHudTextCentered(OutDrawElements, LayerId + 2, AllottedGeometry, TEXT("[M] MAP"), FontMicro,
 			                    PillPos + PillSz * 0.5f, HudTextDim);
+		}
+
+
+		// Overhead Ally Shield & Enemy Skull markers (allies <=120m; enemies <=45m with direct LOS only)
+		if (World && !World->IsPaused() && !Tribute->IsDead())
+		{
+			const ACornucopiaGameState* IconGS = World->GetGameState<ACornucopiaGameState>();
+			const APlayerController* IconPC = HUD->GetOwningPlayer();
+			const UTributeTrustSubsystem* IconTrustSub = World->GetSubsystem<UTributeTrustSubsystem>();
+			if (IconPC && (!IconGS || IconGS->GetMatchPhase() != EMatchPhase::MatchEnded))
+			{
+				int32 VPX = 0;
+				int32 VPY = 0;
+				IconPC->GetViewportSize(VPX, VPY);
+				if (VPX > 1 && VPY > 1)
+				{
+					FVector IconCamLoc = FVector::ZeroVector;
+					FRotator IconCamRot = FRotator::ZeroRotator;
+					IconPC->GetPlayerViewPoint(IconCamLoc, IconCamRot);
+					const FSlateBrush* IconBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+					const int32 LocalPlayerTributeId = FMath::Max(0, Tribute->GetTributeId());
+
+					for (TActorIterator<ATributeCharacter> It(World); It; ++It)
+					{
+						const ATributeCharacter* Other = *It;
+						if (!IsValid(Other) || Other == Tribute || Other->IsDead() || Other->IsHidden())
+						{
+							continue;
+						}
+
+						const bool bAllied = IconTrustSub && IconTrustSub->IsMatrixInitialized() &&
+						                     Other->GetTributeId() >= 0 &&
+						                     IconTrustSub->AreTributesAllied(LocalPlayerTributeId, Other->GetTributeId());
+
+						const float DistCm = static_cast<float>(FVector::Dist(Tribute->GetActorLocation(), Other->GetActorLocation()));
+						const float MaxIconDistCm = bAllied ? 12000.0f : 4500.0f;
+						if (DistCm > MaxIconDistCm)
+						{
+							continue;
+						}
+
+						const FVector HeadWorld = Other->GetActorLocation() + FVector(0.0f, 0.0f, 114.0f);
+						FVector2D ScreenPx = FVector2D::ZeroVector;
+						if (!IconPC->ProjectWorldLocationToScreen(HeadWorld, ScreenPx, /*bPlayerViewportRelative=*/true))
+						{
+							continue;
+						}
+
+						const FVector2D IconPos((ScreenPx.X / static_cast<float>(VPX)) * ViewSize.X,
+						                        (ScreenPx.Y / static_cast<float>(VPY)) * ViewSize.Y - 14.0f);
+						if (IconPos.X < 18.0f || IconPos.X > ViewSize.X - 18.0f || IconPos.Y < 48.0f ||
+						    IconPos.Y > ViewSize.Y - 56.0f)
+						{
+							continue;
+						}
+
+						// Gate enemy skull icons to direct line-of-sight so terrain/cover stays stealthy
+						if (!bAllied)
+						{
+							FCollisionQueryParams LosParams(SCENE_QUERY_STAT(CornucopiaOverheadLOS), false, Tribute);
+							LosParams.AddIgnoredActor(Other);
+							const FVector LosTarget = Other->GetActorLocation() + FVector(0.0f, 0.0f, 55.0f);
+							if (World->LineTraceTestByChannel(IconCamLoc, LosTarget, ECC_WorldStatic, LosParams))
+							{
+								continue;
+							}
+						}
+
+						if (bAllied)
+						{
+							// Emerald/Cyan Ally Shield
+							FSlateDrawElement::MakeBox(
+							    OutDrawElements, LayerId + 1,
+							    AllottedGeometry.ToPaintGeometry(FVector2D(18.0f, 20.0f),
+							                                     FSlateLayoutTransform(IconPos - FVector2D(9.0f, 10.0f))),
+							    IconBrush, ESlateDrawEffect::None, FLinearColor(0.0f, 0.05f, 0.03f, 0.74f));
+							TArray<FVector2D> ShieldPts = {
+							    IconPos + FVector2D(0.0f, -9.5f),  IconPos + FVector2D(7.5f, -6.5f),
+							    IconPos + FVector2D(6.5f, 2.5f),   IconPos + FVector2D(0.0f, 9.5f),
+							    IconPos + FVector2D(-6.5f, 2.5f),  IconPos + FVector2D(-7.5f, -6.5f),
+							    IconPos + FVector2D(0.0f, -9.5f),
+							};
+							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 2, AllottedGeometry.ToPaintGeometry(),
+							                             ShieldPts, ESlateDrawEffect::None, HudEmerald, true, 2.2f);
+							TArray<FVector2D> CrossV = {IconPos + FVector2D(0.0f, -4.8f), IconPos + FVector2D(0.0f, 4.8f)};
+							TArray<FVector2D> CrossH = {IconPos + FVector2D(-3.8f, -0.5f), IconPos + FVector2D(3.8f, -0.5f)};
+							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3, AllottedGeometry.ToPaintGeometry(),
+							                             CrossV, ESlateDrawEffect::None, HudCyan, true, 1.8f);
+							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3, AllottedGeometry.ToPaintGeometry(),
+							                             CrossH, ESlateDrawEffect::None, HudCyan, true, 1.8f);
+							if (DistCm <= 5500.0f)
+							{
+								DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry, TEXT("ALLY"), FontMicro,
+								                    IconPos - FVector2D(0.0f, 16.0f), HudEmerald);
+							}
+						}
+						else
+						{
+							// Crimson Enemy Skull
+							FSlateDrawElement::MakeBox(
+							    OutDrawElements, LayerId + 1,
+							    AllottedGeometry.ToPaintGeometry(FVector2D(18.0f, 20.0f),
+							                                     FSlateLayoutTransform(IconPos - FVector2D(9.0f, 10.0f))),
+							    IconBrush, ESlateDrawEffect::None, FLinearColor(0.07f, 0.0f, 0.0f, 0.74f));
+							TArray<FVector2D> SkullPts = {
+							    IconPos + FVector2D(-4.5f, -8.5f), IconPos + FVector2D(4.5f, -8.5f),
+							    IconPos + FVector2D(7.5f, -4.5f),  IconPos + FVector2D(7.0f, 1.5f),
+							    IconPos + FVector2D(4.0f, 4.0f),   IconPos + FVector2D(3.8f, 8.5f),
+							    IconPos + FVector2D(-3.8f, 8.5f),  IconPos + FVector2D(-4.0f, 4.0f),
+							    IconPos + FVector2D(-7.0f, 1.5f),  IconPos + FVector2D(-7.5f, -4.5f),
+							    IconPos + FVector2D(-4.5f, -8.5f),
+							};
+							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 2, AllottedGeometry.ToPaintGeometry(),
+							                             SkullPts, ESlateDrawEffect::None, HudCrimson, true, 2.0f);
+							FSlateDrawElement::MakeBox(
+							    OutDrawElements, LayerId + 3,
+							    AllottedGeometry.ToPaintGeometry(FVector2D(3.2f, 3.2f),
+							                                     FSlateLayoutTransform(IconPos + FVector2D(-4.8f, -3.2f))),
+							    IconBrush, ESlateDrawEffect::None, HudCrimson);
+							FSlateDrawElement::MakeBox(
+							    OutDrawElements, LayerId + 3,
+							    AllottedGeometry.ToPaintGeometry(FVector2D(3.2f, 3.2f),
+							                                     FSlateLayoutTransform(IconPos + FVector2D(1.6f, -3.2f))),
+							    IconBrush, ESlateDrawEffect::None, HudCrimson);
+							FSlateDrawElement::MakeBox(
+							    OutDrawElements, LayerId + 3,
+							    AllottedGeometry.ToPaintGeometry(FVector2D(2.0f, 2.0f),
+							                                     FSlateLayoutTransform(IconPos + FVector2D(-1.0f, 1.0f))),
+							    IconBrush, ESlateDrawEffect::None, HudCrimson);
+							TArray<FVector2D> Tooth1 = {IconPos + FVector2D(-1.5f, 5.2f), IconPos + FVector2D(-1.5f, 8.5f)};
+							TArray<FVector2D> Tooth2 = {IconPos + FVector2D(1.5f, 5.2f), IconPos + FVector2D(1.5f, 8.5f)};
+							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3, AllottedGeometry.ToPaintGeometry(),
+							                             Tooth1, ESlateDrawEffect::None, HudCrimson, true, 1.2f);
+							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3, AllottedGeometry.ToPaintGeometry(),
+							                             Tooth2, ESlateDrawEffect::None, HudCrimson, true, 1.2f);
+						}
+					}
+				}
+			}
 		}
 
 		return LayerId + 7;

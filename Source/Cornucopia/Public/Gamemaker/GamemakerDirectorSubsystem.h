@@ -99,6 +99,7 @@ public:
 	static constexpr int32 MuttationPackCount = 3;
 	static constexpr float PacingEvalIntervalSeconds = 1.0f;
 	static constexpr float FirestormMinMatchTimeSeconds = 300.0f; // >= 5:00 gate for autonomous GM_Firestorm
+	static constexpr float EventCountdownLeadSeconds = 8.0f;
 
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
@@ -174,6 +175,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
 	bool GetActiveSponsorDropLocation(FVector& OutLocation, bool& OutHasLanded) const;
 
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Gamemaker")
+	bool ScheduleEventWithCountdown(FName EventIdOrType, float CountdownSeconds = 8.0f,
+	                                bool bUseExplicitLocation = false,
+	                                FVector ExplicitTargetLocation = FVector::ZeroVector,
+	                                const FString& TriggerReason = TEXT("ScheduledCountdown"));
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
+	bool GetPendingEventCountdown(FString& OutEventLabel, float& OutSecondsRemaining,
+	                              FVector& OutTargetLocation, FName& OutEventType) const;
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
 	FString FormatDirectorSummary() const;
 
@@ -215,4 +226,15 @@ private:
 
 	UPROPERTY(Transient)
 	TWeakObjectPtr<ASponsorParachuteActor> ActiveSponsorDrop;
+
+	bool PickNextAutonomousEvent(float MatchTimeSeconds, FNamedGamemakerEventEntry& OutEntry,
+	                             FVector& OutTargetLoc, ATributeCharacter*& OutFocalTribute,
+	                             FString& OutReason);
+
+	bool bHasPendingCountdownEvent = false;
+	FNamedGamemakerEventEntry PendingCountdownEntry;
+	FVector PendingCountdownLocation = FVector::ZeroVector;
+	TWeakObjectPtr<ATributeCharacter> PendingCountdownFocalTribute;
+	FString PendingCountdownReason;
+	float PendingCountdownRemainingSeconds = 0.0f;
 };

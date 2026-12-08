@@ -702,16 +702,72 @@ bool UInventoryComponent::SpawnDroppedLootActor(FName CanonicalId, const FItemDa
 
 int32 UInventoryComponent::SpawnAftermathLootPack(const FVector& DeathLocation, int32 MaxDroppedActors)
 {
+	if (bAftermathLootDropped)
+	{
+		return LastAftermathDroppedCount;
+	}
+
 	UWorld* World = GetWorld();
 	if (!World || MaxDroppedActors <= 0)
 	{
 		return 0;
 	}
 
-	// Build prioritized list of items to drop (Weapons > Medical > Consumable > Ammo > Gear > Materials)
+	// Build prioritized list of items to drop (Equipped Weapon > Other Weapons > Matching Ammo > Medical > Consumable > Ammo > Gear > Mats)
 	TArray<FInventoryItemSlot> DropCandidates = Items;
-	auto CategoryPriority = [](FName Cat) -> int32
+	FName EquippedWeaponId = NAME_None;
+	FName MatchingAmmoId = NAME_None;
+
+	if (const ATributeCharacter* OwnerTribute = GetOwnerTribute())
 	{
+		EquippedWeaponId = OwnerTribute->GetEquippedWeaponId();
+		MatchingAmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(OwnerTribute->GetEquippedWeaponArchetype());
+
+		auto EnsureCandidatePresent = [&](FName QueryId, int32 MinQty)
+		{
+			if (QueryId.IsNone() || MinQty <= 0)
+			{
+				return;
+			}
+			for (const FInventoryItemSlot& Existing : DropCandidates)
+			{
+				if (Existing.ItemId == QueryId && Existing.Quantity > 0)
+				{
+					return;
+				}
+			}
+			FName CanonicalId;
+			FItemDataRow Row;
+			if (ResolveItemRow(QueryId, CanonicalId, Row))
+			{
+				FInventoryItemSlot Added;
+				Added.ItemId = CanonicalId;
+				Added.Quantity = MinQty;
+				Added.ItemRow = Row;
+				DropCandidates.Add(Added);
+			}
+		};
+
+		// Always guarantee the enemy's equipped weapon (e.g., Recurve Bow) and its carried ammo drop on death
+		EnsureCandidatePresent(EquippedWeaponId, 1);
+		if (!MatchingAmmoId.IsNone())
+		{
+			const int32 CarriedAmmo = OwnerTribute->GetAmmoCount(MatchingAmmoId);
+			EnsureCandidatePresent(MatchingAmmoId, FMath::Max(CarriedAmmo, 4));
+		}
+	}
+
+	auto ItemPriority = [&](const FInventoryItemSlot& Slot) -> int32
+	{
+		if (!EquippedWeaponId.IsNone() && Slot.ItemId == EquippedWeaponId)
+		{
+			return -2;
+		}
+		if (!MatchingAmmoId.IsNone() && Slot.ItemId == MatchingAmmoId)
+		{
+			return -1;
+		}
+		const FName Cat = Slot.ItemRow.Category;
 		if (Cat == FName(TEXT("Weapon")))
 		{
 			return 0;
@@ -736,10 +792,10 @@ int32 UInventoryComponent::SpawnAftermathLootPack(const FVector& DeathLocation, 
 	};
 
 	DropCandidates.Sort(
-	    [&CategoryPriority](const FInventoryItemSlot& A, const FInventoryItemSlot& B)
+	    [&ItemPriority](const FInventoryItemSlot& A, const FInventoryItemSlot& B)
 	    {
-		    const int32 PA = CategoryPriority(A.ItemRow.Category);
-		    const int32 PB = CategoryPriority(B.ItemRow.Category);
+		    const int32 PA = ItemPriority(A);
+		    const int32 PB = ItemPriority(B);
 		    if (PA != PB)
 		    {
 			    return PA < PB;
@@ -781,7 +837,7 @@ int32 UInventoryComponent::SpawnAftermathLootPack(const FVector& DeathLocation, 
 	{
 		const FInventoryItemSlot& Slot = DropCandidates[i];
 		const float AngleRad = (static_cast<float>(i) / static_cast<float>(FMath::Max(1, NumToDrop))) * UE_TWO_PI;
-		const float ScatterRadiusCm = (NumToDrop == 1) ? 0.0f : 55.0f;
+		const float ScatterRadiusCm = (NumToDrop == 1) ? 45.0f : 72.0f;
 		const FVector DropXY(DeathLocation.X + FMath::Cos(AngleRad) * ScatterRadiusCm,
 		                     DeathLocation.Y + FMath::Sin(AngleRad) * ScatterRadiusCm, DeathLocation.Z);
 
@@ -821,6 +877,8 @@ int32 UInventoryComponent::SpawnAftermathLootPack(const FVector& DeathLocation, 
 		QSlot = NAME_None;
 	}
 	ActiveQuickSlotIndex = INDEX_NONE;
+	bAftermathLootDropped = true;
+	LastAftermathDroppedCount = SpawnedCount;
 	RecalculateAndSyncEncumbrance();
 	OnInventoryChanged.Broadcast();
 

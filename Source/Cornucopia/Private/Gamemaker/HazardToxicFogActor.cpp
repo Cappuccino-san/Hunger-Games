@@ -1,4 +1,5 @@
 #include "Gamemaker/HazardToxicFogActor.h"
+#include "DrawDebugHelpers.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Character/TributeCharacter.h"
 #include "Components/DynamicMeshComponent.h"
@@ -31,9 +32,9 @@ AHazardToxicFogActor::AHazardToxicFogActor()
 void AHazardToxicFogActor::InitializeFogBank(float InDurationSeconds, float InMaxRadiusMeters, float InDamagePerSecond,
                                              const FVector& InCreepDirection2D)
 {
-	DurationSeconds = FMath::Max(1.0f, InDurationSeconds);
+	DurationSeconds = FMath::Max(1.0f, InDurationSeconds) + TelegraphDurationSeconds;
 	MaxRadiusMeters = FMath::Max(8.0f, InMaxRadiusMeters);
-	CurrentRadiusMeters = MaxRadiusMeters * 0.55f;
+	CurrentRadiusMeters = MaxRadiusMeters * InitialRadiusFraction;
 	DamagePerSecond = FMath::Max(0.0f, InDamagePerSecond);
 	CreepDirection2D = InCreepDirection2D.GetSafeNormal2D();
 	if (CreepDirection2D.IsNearlyZero())
@@ -47,11 +48,13 @@ void AHazardToxicFogActor::InitializeFogBank(float InDurationSeconds, float InMa
 	BuildProceduralFogMesh();
 	if (FogCanopyMesh)
 	{
-		FogCanopyMesh->SetRelativeScale3D(FVector(CurrentRadiusMeters, CurrentRadiusMeters, 1.0f));
+		FogCanopyMesh->SetRelativeScale3D(FVector(CurrentRadiusMeters, CurrentRadiusMeters, 0.22f));
 	}
 
-	UE_LOG(LogCornucopia, Log, TEXT("AHazardToxicFogActor spawned at %s | MaxR=%.1f m | DPS=%.1f | Duration=%.1f s"),
-	       *GetActorLocation().ToCompactString(), MaxRadiusMeters, DamagePerSecond, DurationSeconds);
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("AHazardToxicFogActor telegraphing at %s (%.1f s warning) | StartR=%.1f m -> MaxR=%.1f m | DPS=%.1f"),
+	       *GetActorLocation().ToCompactString(), TelegraphDurationSeconds, CurrentRadiusMeters, MaxRadiusMeters,
+	       DamagePerSecond);
 }
 
 void AHazardToxicFogActor::BuildProceduralFogMesh()
@@ -191,8 +194,33 @@ void AHazardToxicFogActor::Tick(float DeltaSeconds)
 		return;
 	}
 
-	const float ExpandAlpha = FMath::Clamp(ElapsedSeconds / 12.0f, 0.0f, 1.0f);
-	CurrentRadiusMeters = FMath::Lerp(MaxRadiusMeters * 0.55f, MaxRadiusMeters, ExpandAlpha);
+	// Stage 1: 8-second zero-damage preemptive telegraph phase with pulsing ground ring
+	if (ElapsedSeconds < TelegraphDurationSeconds)
+	{
+		CurrentRadiusMeters = MaxRadiusMeters * InitialRadiusFraction;
+		const float Pulse = 0.5f + 0.5f * FMath::Sin(ElapsedSeconds * 8.0f);
+		if (FogCanopyMesh)
+		{
+			FogCanopyMesh->SetRelativeScale3D(
+			    FVector(CurrentRadiusMeters, CurrentRadiusMeters, 0.18f + 0.12f * Pulse));
+		}
+#if !UE_BUILD_SHIPPING
+		if (const UWorld* World = GetWorld())
+		{
+			const FVector RingCenter = GetActorLocation() + FVector(0.0f, 0.0f, 35.0f);
+			DrawDebugCircle(World, RingCenter, MaxRadiusMeters * 100.0f, 48, FColor(175, 235, 55), false, -1.0f, 0,
+			                6.0f + 4.0f * Pulse, FVector(1.0f, 0.0f, 0.0f), FVector(0.0f, 1.0f, 0.0f), false);
+			DrawDebugCircle(World, RingCenter, CurrentRadiusMeters * 100.0f, 32, FColor(255, 220, 60), false, -1.0f, 0,
+			                4.0f, FVector(1.0f, 0.0f, 0.0f), FVector(0.0f, 1.0f, 0.0f), false);
+		}
+#endif
+		return;
+	}
+
+	// Stage 2: Smooth small-to-full expansion (15% -> 100% over 14 s) + creeping advance
+	const float ActiveElapsed = ElapsedSeconds - TelegraphDurationSeconds;
+	const float ExpandAlpha = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(ActiveElapsed / ExpansionDurationSeconds, 0.0f, 1.0f));
+	CurrentRadiusMeters = FMath::Lerp(MaxRadiusMeters * InitialRadiusFraction, MaxRadiusMeters, ExpandAlpha);
 
 	FVector NewLoc = GetActorLocation() + CreepDirection2D * (CreepSpeedCmPerSec * DeltaSeconds);
 	if (const UWorld* World = GetWorld())
@@ -209,7 +237,8 @@ void AHazardToxicFogActor::Tick(float DeltaSeconds)
 
 	if (FogCanopyMesh)
 	{
-		FogCanopyMesh->SetRelativeScale3D(FVector(CurrentRadiusMeters, CurrentRadiusMeters, 1.0f));
+		const float HeightScale = FMath::Lerp(0.45f, 1.0f, ExpandAlpha);
+		FogCanopyMesh->SetRelativeScale3D(FVector(CurrentRadiusMeters, CurrentRadiusMeters, HeightScale));
 	}
 
 	PulseAccumulator += DeltaSeconds;

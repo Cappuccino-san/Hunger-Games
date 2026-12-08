@@ -511,6 +511,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Camera")
 	ETributeCameraMode GetCameraMode() const { return CameraMode; }
+	bool IsAiming() const { return bIsAiming; }
+	void RestoreCameraAfterRangedDraw();
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Locomotion")
 	ETributeGait GetCurrentGait() const { return CurrentGait; }
@@ -781,5 +783,14 @@ private:
 	bool bPendingTapParryOnly = false;
 	bool bRangedAimHoldStarted = false;
 	int32 MeleeComboIndex = 0;
+	void UpdateAllianceBodyTint(float DeltaSeconds);
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> AllianceTintMaterials;
+
+	TArray<FName> AllianceTintParamNames;
+	float AllianceTintRefreshCooldown = 0.0f;
+	int32 LastAllianceTintState = -1;
+	bool bAllianceMaterialsInitialized = false;
 	int32 WeaponCycleIndex = -1;
 };
