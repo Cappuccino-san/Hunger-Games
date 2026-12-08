@@ -10,6 +10,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
 #include "Perception/AISense_Hearing.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundConcurrency.h"
@@ -48,6 +49,7 @@ void UCornucopiaAudioSubsystem::Deinitialize()
 
 void UCornucopiaAudioSubsystem::Tick(float /*DeltaTime*/)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(Cornucopia_AudioSubsystem_Tick);
 	if (const UWorld* World = GetWorld())
 	{
 		PruneExpiredVoices(World->GetTimeSeconds());

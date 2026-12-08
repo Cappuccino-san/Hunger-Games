@@ -13,6 +13,7 @@
 #include "Misc/PackageName.h"
 #include "PCGComponent.h"
 #include "PCGGraph.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 namespace
 {
@@ -308,6 +309,7 @@ UHierarchicalInstancedStaticMeshComponent* AArenaBiomeScatterActor::CreateConfig
 bool AArenaBiomeScatterActor::GenerateBiomeScatter(int32 MatchSeed, EMatchMode Mode,
                                                    const TArray<FVector>& PodiumLocations)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(Cornucopia_BiomeScatter_Generate);
 	const double StartSec = FPlatformTime::Seconds();
 	UWorld* World = GetWorld();
 	if (!World)

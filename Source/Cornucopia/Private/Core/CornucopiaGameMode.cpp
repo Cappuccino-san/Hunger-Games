@@ -20,12 +20,17 @@
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
+#include "Core/CornucopiaPerfProfilerSubsystem.h"
 #include "Core/CornucopiaRNGSubsystem.h"
 #include "Core/CornucopiaTelemetrySubsystem.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "ProfilingDebugging/MiscTrace.h"
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
 #include "GAS/TributeTokenComponent.h"
@@ -85,13 +90,19 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 	}
 
 	bAutoSoakAllBots = FParse::Param(CmdLine, TEXT("AutoSoakAllBots"));
+	bAutoSpectateBloodbath = FParse::Param(CmdLine, TEXT("AutoSpectateBloodbath"));
 	TelemetryFileSuffix.Reset();
 	FParse::Value(CmdLine, TEXT("-TelemetrySuffix="), TelemetryFileSuffix);
+	ProfileOutputPrefix.Reset();
+	FParse::Value(CmdLine, TEXT("-ProfilePrefix="), ProfileOutputPrefix);
+	FParse::Value(CmdLine, TEXT("-ProfileWarmup="), ProfileWarmupSeconds);
+	FParse::Value(CmdLine, TEXT("-ProfileDuration="), ProfileDurationSeconds);
+	FParse::Value(CmdLine, TEXT("-ProfileFirestormDelay="), ProfileFirestormDelaySeconds);
 	bSoakMatchRunning = false;
 	bSoakTelemetryExported = false;
 	LastEliminatedTributeId = INDEX_NONE;
 
-	if (bAutoSoakAllBots)
+	if (bAutoSoakAllBots && !bAutoSpectateBloodbath)
 	{
 		// Deterministic 20 Hz fixed simulation step in headless -NullRHI soak runs:
 		// eliminates wall-clock frame jitter (bit-identical Seed 1001 runs) while simulating full 18-min matches fast.
@@ -151,8 +162,8 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 bool ACornucopiaGameMode::ShouldBypassMainMenu() const
 {
 	const TCHAR* CmdLine = FCommandLine::Get();
-	return bAutoSoakAllBots || FParse::Param(CmdLine, TEXT("NullRHI")) || IsRunningCommandlet() ||
-	       FApp::IsUnattended() || GIsAutomationTesting || !GEngine || !GEngine->GameViewport;
+	return bAutoSoakAllBots || bAutoSpectateBloodbath || FParse::Param(CmdLine, TEXT("NullRHI")) ||
+	       IsRunningCommandlet() || FApp::IsUnattended() || GIsAutomationTesting || !GEngine || !GEngine->GameViewport;
 }
 
 void ACornucopiaGameMode::CleanupDynamicMatchActors()
@@ -486,9 +497,13 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 	}
 	SeatPlayerTributesOnPodiums();
 	SpawnAITributesOnPodiums();
-	if (bAutoSoakAllBots)
+	if (bAutoSoakAllBots || bAutoSpectateBloodbath)
 	{
 		ConvertPlayerTributeToAIBotForSoak();
+	}
+	if (bAutoSpectateBloodbath)
+	{
+		ConfigureSpectatorBloodbathCamera();
 	}
 
 	if (UWorld* World = GetWorld())
@@ -527,8 +542,23 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 		GS->InitializeMatchState(MatchConfig, CachedArenaLayoutHash, CachedArchetypeRowName, CachedLootManifestHash);
 		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
 		GS->OnPodiumCountdownReleased.AddDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
-		// In headless -AutoSoakAllBots runs, release podiums immediately at T=0.0 s to begin full-match AI simulation.
-		GS->BeginPodiumCountdown(bAutoSoakAllBots ? 0.0f : ACornucopiaGameState::DefaultCountdownSeconds);
+		// In headless -AutoSoakAllBots or -AutoSpectateBloodbath runs, release podiums immediately at T=0.0 s.
+		GS->BeginPodiumCountdown(
+		    (bAutoSoakAllBots || bAutoSpectateBloodbath) ? 0.0f : ACornucopiaGameState::DefaultCountdownSeconds);
+	}
+
+	TRACE_BOOKMARK(TEXT("Cornucopia_ArenaReady"));
+
+	if (bAutoSpectateBloodbath)
+	{
+		if (UWorld* ProfWorld = GetWorld())
+		{
+			if (UCornucopiaPerfProfilerSubsystem* PerfSub = ProfWorld->GetSubsystem<UCornucopiaPerfProfilerSubsystem>())
+			{
+				PerfSub->BeginCapture(MatchConfig, ProfileOutputPrefix, ProfileWarmupSeconds, ProfileDurationSeconds,
+				                      ProfileFirestormDelaySeconds, /*bInAutoExitOnComplete=*/true);
+			}
+		}
 	}
 
 	const float GenerationTimeSeconds = (ArenaGenerationStartSeconds > 0.0)
@@ -721,6 +751,53 @@ void ACornucopiaGameMode::ConvertPlayerTributeToAIBotForSoak()
 	}
 }
 
+void ACornucopiaGameMode::ConfigureSpectatorBloodbathCamera()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	float CenterZ = 0.0f;
+	if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		CenterZ = ArenaGen->SampleHeightAtWorldXY(0.0f, 0.0f);
+	}
+
+	// Elevated overview framing the Cornucopia, 48-tribute opening bloodbath, Firestorm, and 5-biome treeline.
+	const FVector CameraLoc(-3400.0f, 0.0f, CenterZ + 1450.0f);
+	const FVector LookTarget(0.0f, 0.0f, CenterZ + 150.0f);
+	const FRotator CameraRot = (LookTarget - CameraLoc).Rotation();
+
+	FActorSpawnParameters CamParams;
+	CamParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ACameraActor* SpectatorCam =
+	    World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), CameraLoc, CameraRot, CamParams);
+	if (IsValid(SpectatorCam))
+	{
+		if (UCameraComponent* CamComp = SpectatorCam->GetCameraComponent())
+		{
+			CamComp->SetFieldOfView(80.0f);
+			CamComp->bConstrainAspectRatio = false;
+		}
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (APlayerController* PC = It->Get())
+			{
+				PC->SetViewTarget(SpectatorCam);
+				PC->SetControlRotation(CameraRot);
+			}
+		}
+	}
+
+	if (UAISignificanceSubsystem* AISig = World->GetSubsystem<UAISignificanceSubsystem>())
+	{
+		AISig->SetViewerLocationOverride(CameraLoc);
+		AISig->UpdateTiers(CameraLoc, 0.0f);
+	}
+}
+
 void ACornucopiaGameMode::FinalizeSoakTelemetryAndExit(int32 WinnerId)
 {
 	if (!bAutoSoakAllBots || bSoakTelemetryExported)
@@ -831,6 +908,7 @@ void ACornucopiaGameMode::EvaluateMatchTermination(float /*DeltaSeconds*/)
 
 void ACornucopiaGameMode::Tick(float DeltaSeconds)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(Cornucopia_GameMode_Tick);
 	Super::Tick(DeltaSeconds);
 
 	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())

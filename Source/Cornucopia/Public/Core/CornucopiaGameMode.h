@@ -128,6 +128,7 @@ private:
 
 	void SeatPlayerTributesOnPodiums();
 	void ConvertPlayerTributeToAIBotForSoak();
+	void ConfigureSpectatorBloodbathCamera();
 	void EvaluateMatchTermination(float DeltaSeconds);
 	void FinalizeSoakTelemetryAndExit(int32 WinnerId);
 	void CleanupDynamicMatchActors();
@@ -155,10 +156,15 @@ private:
 	FString CachedArchetypeRowName;
 	FString CachedLootManifestHash;
 	FString TelemetryFileSuffix;
+	FString ProfileOutputPrefix;
 	TMap<int32, FString> AssignedTokensByTributeId;
 	double ArenaGenerationStartSeconds = 0.0;
+	float ProfileWarmupSeconds = 3.0f;
+	float ProfileDurationSeconds = 32.0f;
+	float ProfileFirestormDelaySeconds = 16.0f;
 	int32 LastEliminatedTributeId = INDEX_NONE;
 	bool bAutoSoakAllBots = false;
+	bool bAutoSpectateBloodbath = false;
 	bool bSoakMatchRunning = false;
 	bool bSoakTelemetryExported = false;
 	bool bExplicitPlayerTokenSpecified = false;

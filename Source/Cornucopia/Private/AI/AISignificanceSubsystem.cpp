@@ -29,6 +29,7 @@
 #include "HAL/PlatformTime.h"
 #include "NavigationInvokerComponent.h"
 #include "NavigationSystem.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 DECLARE_CYCLE_STAT(TEXT("AISignificance Tick"), STAT_CornucopiaAISignificanceTick, STATGROUP_Game);
 
@@ -216,6 +217,7 @@ void UAISignificanceSubsystem::ClearAllTrackedBots(bool bDestroyActors)
 void UAISignificanceSubsystem::Tick(float DeltaTime)
 {
 	SCOPE_CYCLE_COUNTER(STAT_CornucopiaAISignificanceTick);
+	TRACE_CPUPROFILER_EVENT_SCOPE(Cornucopia_AISignificance_Tick);
 
 	if (TrackedBots.IsEmpty())
 	{
@@ -228,6 +230,7 @@ void UAISignificanceSubsystem::Tick(float DeltaTime)
 
 void UAISignificanceSubsystem::UpdateTiers(const FVector& ViewerLocation, float DeltaTime)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(Cornucopia_AISignificance_UpdateTiers);
 	const double StartSec = FPlatformTime::Seconds();
 	EnsureAIRNGInitialized();
 

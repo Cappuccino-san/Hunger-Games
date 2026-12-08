@@ -343,7 +343,7 @@ float ATributeAIController::ComputeEffectiveNoiseRadiusCm(const ATributeCharacte
 			{
 				const float TokenNoiseScale =
 				    FMath::Clamp(Attrs->GetCrouchNoiseRadius(), UTributeAttributeSet::MinTokenScalar,
-				                 UTributeAttributeSet::MaxTokenScalar);
+					             UTributeAttributeSet::MaxTokenScalar);
 				EffectiveRadius *= TokenNoiseScale;
 			}
 		}
@@ -937,7 +937,7 @@ ETributeAITacticalState ATributeAIController::EvaluateAndSyncTacticalState()
 	                              (!Cast<ATributeCharacter>(Threat) || !Cast<ATributeCharacter>(Threat)->IsDead());
 	const float ThreatDistCm =
 	    bHasLivingThreat ? static_cast<float>(FVector::Dist2D(Tribute->GetActorLocation(), Threat->GetActorLocation()))
-	                     : TNumericLimits<float>::Max();
+		                 : TNumericLimits<float>::Max();
 	const bool bEnemyVeryClose = bHasLivingThreat && (ThreatDistCm <= 550.0f);
 	const bool bHasWeapon = (Tribute->GetEquippedWeaponArchetype() != ECornucopiaWeaponArchetype::Unarmed);
 
@@ -1120,7 +1120,7 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 		const bool bDestOnPlinth =
 		    Gen->IsLocationOnWalkablePlinth(Destination) ||
 		    (Destination.Z >= DeckZ - 25.0f &&
-		     FVector::Dist2D(Destination, Gen->GetActorLocation()) <= Gen->GetPlinthOuterRadiusCm() + 45.0f);
+			 FVector::Dist2D(Destination, Gen->GetActorLocation()) <= Gen->GetPlinthOuterRadiusCm() + 45.0f);
 
 		if (bBotOnDeck || !bDestOnPlinth)
 		{
@@ -1208,8 +1208,8 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 					const float StageAcceptance = bStairChainActive ? 90.0f : AcceptanceRadiusCm;
 					const EPathFollowingRequestResult::Type ReqResult =
 					    MoveToLocation(ProjectedGoal.Location, StageAcceptance, /*bStopOnOverlap=*/true,
-					                   /*bUsePathfinding=*/true, /*bProjectDestinationToNavigation=*/true,
-					                   /*bCanStrafe=*/false);
+						               /*bUsePathfinding=*/true, /*bProjectDestinationToNavigation=*/true,
+						               /*bCanStrafe=*/false);
 					if (ReqResult == EPathFollowingRequestResult::RequestSuccessful ||
 					    ReqResult == EPathFollowingRequestResult::AlreadyAtGoal)
 					{
@@ -1816,7 +1816,7 @@ FString ATributeAIController::FormatAIDebugSummary() const
 	}
 	return FString::Printf(
 	    TEXT("Bot[%d] %s (Risk=%.2f) | Pack=%d | State=%s | Threat=%s | Noise=%s | ResSlot=%d | Wpn=%s | Unstuck=%d | "
-	         "Flags=%d"),
+		     "Flags=%d"),
 	    Id, *GetBotArchetypeLabel(), RiskTolerance, PackId, TacticalStateToString(CurrentTacticalState),
 	    bHasPerceivedThreat ? TEXT("YES") : TEXT("NO"), bHasHeardNoise ? TEXT("YES") : TEXT("NO"),
 	    ReservedLootSlotIndex, Tribute ? *Tribute->GetEquippedWeaponId().ToString() : TEXT("None"),
@@ -2042,7 +2042,7 @@ void ATributeAIController::SyncBlackboardState()
 	const bool bArmed = Tribute && (Tribute->GetEquippedWeaponArchetype() != ECornucopiaWeaponArchetype::Unarmed);
 	const bool bOutsideZone =
 	    Tribute && (static_cast<float>(FVector::Dist2D(Tribute->GetActorLocation(), GetCurrentSafeZoneCenter())) >
-	                GetCurrentSafeZoneRadiusCm() * 0.90f);
+		            GetCurrentSafeZoneRadiusCm() * 0.90f);
 
 	BB->SetValueAsEnum(CornucopiaAIBlackboardKeys::TacticalState, static_cast<uint8>(CurrentTacticalState));
 	BB->SetValueAsObject(CornucopiaAIBlackboardKeys::TargetEnemy, CurrentThreatActor.Get());
