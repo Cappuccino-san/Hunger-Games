@@ -8,6 +8,7 @@
 #include "Arena/CornucopiaGenerator.h"
 #include "Arena/LootPickupActor.h"
 #include "Arena/PodiumActor.h"
+#include "Audio/CornucopiaAudioSubsystem.h"
 #include "Character/BallisticProjectile.h"
 #include "Gamemaker/GamemakerDirectorSubsystem.h"
 #include "Gamemaker/HazardFirestormActor.h"
@@ -1422,6 +1423,11 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 			EffTime = FMath::Max(0.0f, GS->GetMatchClockSeconds() + AArenaHazardZoneActor::PodiumDurationOffsetSeconds);
 		}
 		GMDirector->NotifyEliminationOccurred(EffTime);
+	}
+
+	if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+	{
+		AudioSub->PlayCannonBoom(Victim->GetActorLocation(), Victim->GetTributeId());
 	}
 
 	// Reliable Victory / Match-End Detection (including player combat, AI combat, Muttations, and Storm / Hazard Zone):

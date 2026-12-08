@@ -2,6 +2,7 @@
 #include "AI/TributeAIController.h"
 #include "AI/TributeTrustSubsystem.h"
 #include "AbilitySystemInterface.h"
+#include "Audio/CornucopiaAudioSubsystem.h"
 #include "Character/TributeCharacter.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Core/CornucopiaGameplayTags.h"
@@ -523,10 +524,24 @@ void UGA_MeleeAttack::ApplyHitToTarget(ATributeCharacter* Attacker, AActor* Targ
 		return;
 	}
 
+	const FVector ImpactLoc =
+	    HitResult.ImpactPoint.IsNearlyZero() ? TargetActor->GetActorLocation() : FVector(HitResult.ImpactPoint);
+
 	if (Res.bWasParried)
 	{
 		// Parry handler already applied 65 ms hit-stop, attacker poise->0, 1.2 s stagger, and defender stamina restore.
+		if (UCornucopiaAudioSubsystem* AudioSub =
+		        GetWorld() ? GetWorld()->GetSubsystem<UCornucopiaAudioSubsystem>() : nullptr)
+		{
+			AudioSub->PlayWeaponImpact(ImpactLoc, Attacker, ActiveArchetype, /*bHeavyOrLethal=*/true);
+		}
 		return;
+	}
+
+	if (UCornucopiaAudioSubsystem* AudioSub =
+	        GetWorld() ? GetWorld()->GetSubsystem<UCornucopiaAudioSubsystem>() : nullptr)
+	{
+		AudioSub->PlayWeaponImpact(ImpactLoc, Attacker, ActiveArchetype, bIsHeavySwing || Res.bWasLethal);
 	}
 
 	// §2.1 Hit-Stop: Light 30 ms, Heavy 45 ms, Kill 80 ms (local 0.08 time dilation on attacker & victim only)

@@ -6,6 +6,7 @@
 #include "Animation/AnimMontage.h"
 #include "Arena/LootPickupActor.h"
 #include "Arena/PodiumActor.h"
+#include "Audio/CornucopiaAudioSubsystem.h"
 #include "Camera/CameraComponent.h"
 #include "Character/BallisticProjectile.h"
 #include "Character/CraftingComponent.h"
@@ -716,24 +717,36 @@ void ATributeCharacter::Tick(float DeltaSeconds)
 			if (FootstepNoiseAccumulator >= Cadence)
 			{
 				FootstepNoiseAccumulator = 0.0f;
-				float BaseRadius = ATributeAIController::JogFootstepNoiseRadiusCm;
-				FName StepTag(TEXT("FootstepJog"));
-				if (bIsCrouched || CurrentGait == ETributeGait::Crouch)
+				if (UCornucopiaAudioSubsystem* AudioSub =
+				        GetWorld() ? GetWorld()->GetSubsystem<UCornucopiaAudioSubsystem>() : nullptr)
 				{
-					BaseRadius = ATributeAIController::CrouchFootstepNoiseRadiusCm;
-					StepTag = FName(TEXT("FootstepCrouch"));
+					AudioSub->EmitSurfaceFootstep(this, CurrentGait, 1.0f);
+					if (!bIsAISimulatedTribute)
+					{
+						AudioSub->UpdateBiomeAmbienceForViewer(GetActorLocation());
+					}
 				}
-				else if (CurrentGait == ETributeGait::Sprint || CurrentGait == ETributeGait::Slide)
+				else
 				{
-					BaseRadius = ATributeAIController::SprintFootstepNoiseRadiusCm;
-					StepTag = FName(TEXT("FootstepSprint"));
+					float BaseRadius = ATributeAIController::JogFootstepNoiseRadiusCm;
+					FName StepTag(TEXT("FootstepJog"));
+					if (bIsCrouched || CurrentGait == ETributeGait::Crouch)
+					{
+						BaseRadius = ATributeAIController::CrouchFootstepNoiseRadiusCm;
+						StepTag = FName(TEXT("FootstepCrouch"));
+					}
+					else if (CurrentGait == ETributeGait::Sprint || CurrentGait == ETributeGait::Slide)
+					{
+						BaseRadius = ATributeAIController::SprintFootstepNoiseRadiusCm;
+						StepTag = FName(TEXT("FootstepSprint"));
+					}
+					else if (CurrentGait == ETributeGait::Walk)
+					{
+						BaseRadius = ATributeAIController::WalkFootstepNoiseRadiusCm;
+						StepTag = FName(TEXT("FootstepWalk"));
+					}
+					ATributeAIController::ReportTributeNoiseEvent(this, StepTag, BaseRadius, 1.0f);
 				}
-				else if (CurrentGait == ETributeGait::Walk)
-				{
-					BaseRadius = ATributeAIController::WalkFootstepNoiseRadiusCm;
-					StepTag = FName(TEXT("FootstepWalk"));
-				}
-				ATributeAIController::ReportTributeNoiseEvent(this, StepTag, BaseRadius, 1.0f);
 			}
 		}
 		else

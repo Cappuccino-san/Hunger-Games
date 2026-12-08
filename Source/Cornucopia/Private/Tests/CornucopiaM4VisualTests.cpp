@@ -7,6 +7,8 @@
 #include "Arena/ArenaHazardZoneActor.h"
 #include "Arena/ArenaTerrainChunk.h"
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Audio/CornucopiaAudioSubsystem.h"
+#include "Character/TributeCharacter.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Core/CornucopiaTypes.h"
@@ -23,6 +25,9 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/App.h"
 #include "PCGGraph.h"
+#include "Sound/SoundAttenuation.h"
+#include "Sound/SoundBase.h"
+#include "Sound/SoundConcurrency.h"
 
 namespace
 {
@@ -291,9 +296,11 @@ bool FCornucopiaM4BiomePCGScatterTest::RunTest(const FString& /*Parameters*/)
 	         ScatterActor->GenerateBiomeScatter(1001, EMatchMode::Standard24, PodiumLocs));
 	const FBiomeScatterStats StatsA = ScatterActor->GetScatterStats();
 
-	TestTrue(TEXT("Seed 1001 spawned substantial HISM instances (> 500)"), StatsA.TotalInstances > 500);
-	TestTrue(TEXT("Total HISM components strictly within <= 350 budget"),
-	         StatsA.TotalHISMComponents > 0 &&
+	TestTrue(FString::Printf(TEXT("Seed 1001 spawned dense high-cover HISM instances (>= 10000, actual=%d)"),
+	                         StatsA.TotalInstances),
+	         StatsA.TotalInstances >= 10000);
+	TestTrue(TEXT("Total HISM components strictly within <= 16 (zero extra draw calls, << 350 budget)"),
+	         StatsA.TotalHISMComponents > 0 && StatsA.TotalHISMComponents <= 16 &&
 	             StatsA.TotalHISMComponents <= AArenaBiomeScatterActor::MaxHISMDrawCallBudget);
 
 	// Verify every biome present in Seed 1001's Voronoi sites spawned distinct HISM instances (> 0)
@@ -372,9 +379,9 @@ bool FCornucopiaM4BiomePCGScatterTest::RunTest(const FString& /*Parameters*/)
 		}
 	}
 
-	TestEqual(TEXT("Zero PCG HISM instances intrude into Cornucopia clearing + buffer"), ClearingIntrusions, 0);
-	TestEqual(TEXT("Zero PCG HISM instances intrude into any podium 10 m safety radius"), PodiumIntrusions, 0);
-	TestEqual(TEXT("Every HISM enforces non-zero EndCullDistance <= 320 m"), InvalidCullHISMs, 0);
+	TestEqual(TEXT("Zero PCG HISM instances intrude into Cornucopia clearing + 5 m buffer"), ClearingIntrusions, 0);
+	TestEqual(TEXT("Zero PCG HISM instances intrude into any podium >= 6 m safety radius"), PodiumIntrusions, 0);
+	TestEqual(TEXT("Every HISM enforces non-zero EndCullDistance <= 450 m"), InvalidCullHISMs, 0);
 
 	// 4. Re-run Seed 1001 -> must be bit-identical
 	TestTrue(TEXT("Second Seed 1001 scatter run succeeded"),
@@ -417,6 +424,150 @@ bool FCornucopiaM4BiomePCGScatterTest::RunTest(const FString& /*Parameters*/)
 	TestTrue(TEXT("Highland Ruins spawned distinct HISM instances across seeds 1001-1006"), TotalByBiome[2] > 0);
 	TestTrue(TEXT("Scorched Basin spawned distinct HISM instances across seeds 1001-1006"), TotalByBiome[3] > 0);
 	TestTrue(TEXT("Misty Marsh spawned distinct HISM instances across seeds 1001-1006"), TotalByBiome[4] > 0);
+
+	return true;
+}
+
+// ============================================================================
+// Test 4: [M4.03] UCornucopiaAudioSubsystem 32-Voice Cap, MetaSounds Suite, Tier-2 Muting & PineNeedleBrooch Bridge
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM4AudioConcurrencyAndMetaSoundsTest,
+                                 "Cornucopia.M4.AudioConcurrency32VoiceAndMetaSoundsSuite", CornucopiaM4VisualTestFlags)
+
+bool FCornucopiaM4AudioConcurrencyAndMetaSoundsTest::RunTest(const FString& /*Parameters*/)
+{
+	// 1. Verify all 5 MetaSoundSource assets and 4 USoundConcurrency + 1 USoundAttenuation assets load cleanly
+	const TCHAR* MetaSoundPaths[5] = {
+	    UCornucopiaAudioSubsystem::FootstepsMetaSoundPath, UCornucopiaAudioSubsystem::WeaponImpactMetaSoundPath,
+	    UCornucopiaAudioSubsystem::CannonBoomMetaSoundPath, UCornucopiaAudioSubsystem::SponsorChimeMetaSoundPath,
+	    UCornucopiaAudioSubsystem::BiomeAmbienceMetaSoundPath};
+	for (const TCHAR* Path : MetaSoundPaths)
+	{
+		USoundBase* LoadedMS = LoadObject<USoundBase>(nullptr, Path);
+		TestNotNull(FString::Printf(TEXT("MetaSound asset loads cleanly: %s"), Path), LoadedMS);
+	}
+
+	auto VerifyConcurrency = [this](const TCHAR* Path, int32 ExpectedMaxCount)
+	{
+		USoundConcurrency* SC = LoadObject<USoundConcurrency>(nullptr, Path);
+		TestNotNull(FString::Printf(TEXT("SoundConcurrency loads cleanly: %s"), Path), SC);
+		if (SC)
+		{
+			TestEqual(FString::Printf(TEXT("%s MaxCount == %d"), Path, ExpectedMaxCount), SC->Concurrency.MaxCount,
+			          ExpectedMaxCount);
+		}
+	};
+	VerifyConcurrency(UCornucopiaAudioSubsystem::SC_FootstepsPath, UCornucopiaAudioSubsystem::MaxFootstepVoices);
+	VerifyConcurrency(UCornucopiaAudioSubsystem::SC_CombatFoleyPath, UCornucopiaAudioSubsystem::MaxCombatFoleyVoices);
+	VerifyConcurrency(UCornucopiaAudioSubsystem::SC_AmbientHazardsPath,
+	                  UCornucopiaAudioSubsystem::MaxAmbientHazardVoices);
+	VerifyConcurrency(UCornucopiaAudioSubsystem::SC_GlobalPriorityPath,
+	                  UCornucopiaAudioSubsystem::MaxGlobalPriorityVoices);
+
+	USoundAttenuation* SpatialSA = LoadObject<USoundAttenuation>(nullptr, UCornucopiaAudioSubsystem::SA_SpatialPath);
+	TestNotNull(TEXT("SA_CornucopiaSpatial attenuation loads cleanly"), SpatialSA);
+
+	// 2. Verify 48-bot saturation never exceeds per-bucket caps or 32-voice global ceiling
+	FScopedM4VisualTestWorld Env;
+	UCornucopiaAudioSubsystem* AudioSub = Env.World ? Env.World->GetSubsystem<UCornucopiaAudioSubsystem>() : nullptr;
+	TestNotNull(TEXT("UCornucopiaAudioSubsystem exists"), AudioSub);
+	if (!AudioSub)
+	{
+		return false;
+	}
+
+	AudioSub->ResetAudioBudgetState();
+	AudioSub->SetListenerLocationOverride(FVector::ZeroVector);
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	ATributeCharacter* ActiveBot = Env.World->SpawnActor<ATributeCharacter>(
+	    ATributeCharacter::StaticClass(), FVector(500.0f, 0.0f, 120.0f), FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("Active Tier-0 tribute spawned"), ActiveBot);
+	if (!ActiveBot)
+	{
+		return false;
+	}
+	ActiveBot->SetTributeId(1);
+	ActiveBot->SetIsAISimulatedTribute(true);
+	ActiveBot->SetAISignificanceTier(EAISignificanceTier::Tier0_Full60Hz);
+
+	// Saturate Footsteps (24), CombatFoley (24), AmbientHazards (12) -> must clamp to <= 8 / <= 10 / <= 6 and <= 32
+	for (int32 i = 0; i < 24; ++i)
+	{
+		ActiveBot->SetActorLocation(FVector(400.0f + i * 100.0f, 0.0f, 120.0f));
+		AudioSub->EmitSurfaceFootstep(ActiveBot, ETributeGait::Sprint, 1.0f);
+		AudioSub->PlayWeaponImpact(FVector(500.0f + i * 80.0f, 200.0f, 120.0f), ActiveBot,
+		                           ECornucopiaWeaponArchetype::Spear, (i % 4 == 0));
+	}
+	for (int32 i = 0; i < 12; ++i)
+	{
+		AudioSub->PlayHazardAmbience(FVector(1000.0f + i * 250.0f, -500.0f, 120.0f), ActiveBot,
+		                             FName(TEXT("GamemakerFirestorm")), 3500.0f);
+	}
+
+	const FCornucopiaAudioStats SaturatedStats = AudioSub->GetAudioStats();
+	TestTrue(TEXT("Footsteps bucket clamped <= 8"),
+	         SaturatedStats.ActiveFootstepVoices <= UCornucopiaAudioSubsystem::MaxFootstepVoices);
+	TestTrue(TEXT("CombatFoley bucket clamped <= 10"),
+	         SaturatedStats.ActiveCombatVoices <= UCornucopiaAudioSubsystem::MaxCombatFoleyVoices);
+	TestTrue(TEXT("AmbientHazards bucket clamped <= 6"),
+	         SaturatedStats.ActiveHazardVoices <= UCornucopiaAudioSubsystem::MaxAmbientHazardVoices);
+	TestTrue(TEXT("Global active voices strictly <= 32 under 48-bot saturation"),
+	         SaturatedStats.ActiveTotalVoices <= UCornucopiaAudioSubsystem::MaxGlobalActiveVoices &&
+	             SaturatedStats.PeakTotalVoices <= UCornucopiaAudioSubsystem::MaxGlobalActiveVoices);
+
+	// 3. Under saturation, Cannon Boom & Sponsor Chime MUST remain 100% audible (un-stealable GlobalPriority)
+	TestTrue(TEXT("MS_CannonBoom plays 100% audibly under 48-bot saturation"),
+	         AudioSub->PlayCannonBoom(FVector(4000.0f, 2000.0f, 100.0f), 17));
+	TestTrue(TEXT("MS_SponsorChime plays 100% audibly under 48-bot saturation"),
+	         AudioSub->PlaySponsorChime(FVector(-3000.0f, 1500.0f, 100.0f), ActiveBot));
+
+	const FCornucopiaAudioStats PriorityStats = AudioSub->GetAudioStats();
+	TestEqual(TEXT("CannonBoom recorded in stats"), PriorityStats.TotalCannonBoomsPlayed, 1);
+	TestEqual(TEXT("SponsorChime recorded in stats"), PriorityStats.TotalSponsorChimesPlayed, 1);
+	TestTrue(TEXT("GlobalPriority voices active (2) and total still <= 32"),
+	         PriorityStats.ActiveGlobalPriorityVoices == 2 &&
+	             PriorityStats.ActiveTotalVoices <= UCornucopiaAudioSubsystem::MaxGlobalActiveVoices);
+
+	// 4. Verify Tier-2 offscreen bots emit ZERO audio assets
+	ATributeCharacter* Tier2Bot = Env.World->SpawnActor<ATributeCharacter>(
+	    ATributeCharacter::StaticClass(), FVector(22000.0f, 0.0f, 120.0f), FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("Tier-2 offscreen bot spawned"), Tier2Bot);
+	if (Tier2Bot)
+	{
+		Tier2Bot->SetTributeId(42);
+		Tier2Bot->SetIsAISimulatedTribute(true);
+		Tier2Bot->SetAISignificanceTier(EAISignificanceTier::Tier2_AbstractedOffscreen);
+
+		const int32 MutedBefore = AudioSub->GetAudioStats().TotalTier2MutedRequests;
+		const float Tier2StepRadius = AudioSub->EmitSurfaceFootstep(Tier2Bot, ETributeGait::Sprint, 1.0f);
+		const bool bTier2Impact = AudioSub->PlayWeaponImpact(Tier2Bot->GetActorLocation(), Tier2Bot,
+		                                                     ECornucopiaWeaponArchetype::CombatKnife, true);
+		TestEqual(TEXT("Tier-2 bot footstep returns 0 hearing radius"), Tier2StepRadius, 0.0f);
+		TestFalse(TEXT("Tier-2 bot weapon impact muted"), bTier2Impact);
+		TestEqual(TEXT("Both Tier-2 audio requests recorded as muted"),
+		          AudioSub->GetAudioStats().TotalTier2MutedRequests, MutedBefore + 2);
+	}
+
+	// 5. Verify TOK_PineNeedleBrooch (-15% CrouchNoiseRadius) bridges cleanly via EmitSurfaceFootstep
+	ATributeCharacter* StealthTribute = Env.World->SpawnActor<ATributeCharacter>(
+	    ATributeCharacter::StaticClass(), FVector(200.0f, 200.0f, 120.0f), FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("Stealth tribute spawned"), StealthTribute);
+	if (StealthTribute)
+	{
+		StealthTribute->SetTributeId(2);
+		StealthTribute->bIsCrouched = true;
+		const float BaseCrouchRadius = AudioSub->EmitSurfaceFootstep(StealthTribute, ETributeGait::Crouch, 1.0f);
+		TestTrue(TEXT("Equip TOK_PineNeedleBrooch succeeded"),
+		         StealthTribute->EquipTributeToken(FName(TEXT("TOK_PineNeedleBrooch"))));
+		const float BroochCrouchRadius = AudioSub->EmitSurfaceFootstep(StealthTribute, ETributeGait::Crouch, 1.0f);
+		TestTrue(TEXT("Base crouch footstep radius > 0"), BaseCrouchRadius > 100.0f);
+		TestTrue(FString::Printf(TEXT("TOK_PineNeedleBrooch reduces crouch radius by 15%% (%.1f -> %.1f)"),
+		                         BaseCrouchRadius, BroochCrouchRadius),
+		         FMath::IsNearlyEqual(BroochCrouchRadius, BaseCrouchRadius * 0.85f, 1.0f));
+	}
 
 	return true;
 }

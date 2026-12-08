@@ -15,9 +15,9 @@ class UStaticMesh;
 UENUM(BlueprintType)
 enum class EBiomePropCullTier : uint8
 {
-	GroundCover UMETA(DisplayName = "Small Ground Cover (<= 80 m)"),
-	MediumProp UMETA(DisplayName = "Medium Rocks / Shrubs (<= 160 m)"),
-	CanopyOrRuin UMETA(DisplayName = "Canopy Trees / Ruins (<= 320 m)")
+	GroundCover UMETA(DisplayName = "Small Ground Cover (<= 90 m)"),
+	MediumProp UMETA(DisplayName = "Medium Rocks / Shrubs (<= 170 m)"),
+	CanopyOrRuin UMETA(DisplayName = "Canopy Trees / Ruins (<= 450 m)")
 };
 
 USTRUCT(BlueprintType)
@@ -73,19 +73,20 @@ class CORNUCOPIA_API AArenaBiomeScatterActor : public AActor
 	GENERATED_BODY()
 
 public:
-	static constexpr float ClearingExclusionBufferCm = 1200.0f; // +12 m beyond ClearingRadiusCm
-	static constexpr float PodiumExclusionRadiusCm = 1000.0f;   // 10 m clear radius around every launch podium
-	static constexpr float MaxScatterSlopeDeg = 38.0f;
-	static constexpr float MaxCanopySlopeDeg = 28.0f;
-	static constexpr float MaxTrailExclusionMarginCm = 350.0f;
+	static constexpr float ClearingExclusionBufferCm = 500.0f; // +5 m beyond ClearingRadiusCm (frames launch ring)
+	static constexpr float PodiumExclusionRadiusCm = 650.0f;   // >= 6 m clear radius around every launch podium
+	static constexpr float MaxScatterSlopeDeg = 40.0f;         // Ground cover / scree / scrub up to 40 deg hillsides
+	static constexpr float MaxCanopySlopeDeg = 38.0f; // Canopy trees / monoliths / outcrops blanket 38 deg ridges
+	static constexpr float MaxTrailExclusionMarginCm = 320.0f;
+	static constexpr float MinBlockerSpacingCm = 320.0f; // >= 3.2 m min spacing between blocking props (AI anti-wedge)
 
 	// Strict HISM Cull Distance Ceilings (cm)
-	static constexpr int32 GroundCoverStartCullCm = 6000;
-	static constexpr int32 GroundCoverEndCullCm = 8000; // 80 m
-	static constexpr int32 MediumPropStartCullCm = 12000;
-	static constexpr int32 MediumPropEndCullCm = 16000; // 160 m
-	static constexpr int32 CanopyStartCullCm = 26000;
-	static constexpr int32 CanopyEndCullCm = 32000; // 320 m
+	static constexpr int32 GroundCoverStartCullCm = 6500;
+	static constexpr int32 GroundCoverEndCullCm = 9000; // 90 m
+	static constexpr int32 MediumPropStartCullCm = 13000;
+	static constexpr int32 MediumPropEndCullCm = 17000; // 170 m
+	static constexpr int32 CanopyStartCullCm = 34000;
+	static constexpr int32 CanopyEndCullCm = 45000; // 450 m (dense distant ridge silhouettes from Cornucopia)
 
 	static constexpr int32 MaxHISMDrawCallBudget = 350;
 

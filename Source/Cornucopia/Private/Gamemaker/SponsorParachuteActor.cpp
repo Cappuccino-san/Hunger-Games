@@ -1,6 +1,7 @@
 #include "Gamemaker/SponsorParachuteActor.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/LootPickupActor.h"
+#include "Audio/CornucopiaAudioSubsystem.h"
 #include "Character/InventoryComponent.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SceneComponent.h"
@@ -279,8 +280,15 @@ void ASponsorParachuteActor::EmitSponsorChime(const FVector& Location)
 	bSponsorChimeEmitted = true;
 	if (UWorld* World = GetWorld())
 	{
-		UAISense_Hearing::ReportNoiseEvent(World, Location, 1.5f, this, ChimeHearingRadiusCm,
-		                                   FName(TEXT("SponsorParachuteChime")));
+		if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+		{
+			AudioSub->PlaySponsorChime(Location, this);
+		}
+		else
+		{
+			UAISense_Hearing::ReportNoiseEvent(World, Location, 1.5f, this, ChimeHearingRadiusCm,
+			                                   FName(TEXT("SponsorParachuteChime")));
+		}
 	}
 	UE_LOG(LogCornucopia, Log, TEXT("ASponsorParachuteActor CHIME broadcast at %s (Radius=%.0f m)"),
 	       *Location.ToCompactString(), ChimeHearingRadiusCm * 0.01f);

@@ -1,5 +1,6 @@
 #include "Gamemaker/HazardFirestormActor.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
+#include "Audio/CornucopiaAudioSubsystem.h"
 #include "Character/TributeCharacter.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/PointLightComponent.h"
@@ -259,9 +260,16 @@ void AHazardFirestormActor::Tick(float DeltaSeconds)
 		NoiseEmitAccumulator = 0.0f;
 		if (UWorld* World = GetWorld())
 		{
-			UAISense_Hearing::ReportNoiseEvent(World, NewLoc, 1.0f, this, GetEffectRadiusCm() * 1.4f,
-			                                   bIsAcidSquall ? FName(TEXT("GamemakerAcidSquall"))
-			                                                 : FName(TEXT("GamemakerFirestorm")));
+			const FName HazardTag =
+			    bIsAcidSquall ? FName(TEXT("GamemakerAcidSquall")) : FName(TEXT("GamemakerFirestorm"));
+			if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+			{
+				AudioSub->PlayHazardAmbience(NewLoc, this, HazardTag, GetEffectRadiusCm() * 1.4f);
+			}
+			else
+			{
+				UAISense_Hearing::ReportNoiseEvent(World, NewLoc, 1.0f, this, GetEffectRadiusCm() * 1.4f, HazardTag);
+			}
 		}
 	}
 

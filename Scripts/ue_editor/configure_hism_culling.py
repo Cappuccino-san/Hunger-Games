@@ -14,13 +14,13 @@ Enforces §5.2 / [M4.02] HISM distance culling ceilings:
 
 import unreal
 
-GROUND_COVER_KEYS = ("Fern", "Reed", "Cattail", "Scree", "ToxicFlora", "Shrub")
+GROUND_COVER_KEYS = ("Fern", "Reed", "Cattail", "Scree", "ToxicFlora", "Shrub", "AshBoulder")
 MEDIUM_PROP_KEYS = ("FallenLog", "Boulder", "RuinedWall")
 
 CULL_TIERS_CM = {
-    "GroundCover": (6000, 8000),   # <= 80 m
-    "MediumProp": (12000, 16000),  # <= 160 m
-    "CanopyOrRuin": (26000, 32000),  # <= 320 m
+    "GroundCover": (6500, 9000),     # <= 90 m
+    "MediumProp": (13000, 17000),    # <= 170 m
+    "CanopyOrRuin": (34000, 45000),  # <= 450 m (dense distant ridges visible from Cornucopia)
 }
 
 

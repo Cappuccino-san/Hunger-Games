@@ -183,32 +183,35 @@ def _save_dynamic_mesh_as_static_mesh(asset_name: str, dm: unreal.DynamicMesh, m
 def build_all_biome_meshes(prop_mat: unreal.Material) -> dict:
     meshes = {}
 
-    # 1. Pine Forest: Tall Pine Tree (trunk + 3 tiered conical boughs)
+    # 1. Pine Forest: Fuller 4-Tier Tall Pine Tree (stout trunk + 4 overlapping conical boughs)
     dm = unreal.DynamicMesh()
-    _append_cylinder(dm, 24.0, 220.0, 8, _make_xform(0, 0, 0), (0.20, 0.13, 0.08))
-    _append_cone(dm, 165.0, 28.0, 260.0, 8, _make_xform(0, 0, 170.0), (0.07, 0.22, 0.10))
-    _append_cone(dm, 130.0, 18.0, 240.0, 8, _make_xform(0, 0, 320.0), (0.09, 0.27, 0.12))
-    _append_cone(dm, 88.0, 4.0, 210.0, 8, _make_xform(0, 0, 460.0), (0.11, 0.31, 0.14))
+    _append_cylinder(dm, 26.0, 260.0, 8, _make_xform(0, 0, 0), (0.20, 0.13, 0.08))
+    _append_cone(dm, 215.0, 42.0, 270.0, 9, _make_xform(0, 0, 145.0), (0.06, 0.21, 0.09))
+    _append_cone(dm, 175.0, 32.0, 255.0, 9, _make_xform(0, 0, 285.0, yaw=20.0), (0.08, 0.25, 0.11))
+    _append_cone(dm, 132.0, 20.0, 235.0, 8, _make_xform(0, 0, 420.0, yaw=40.0), (0.10, 0.29, 0.13))
+    _append_cone(dm, 85.0, 4.0, 195.0, 8, _make_xform(0, 0, 545.0, yaw=60.0), (0.12, 0.33, 0.15))
     meshes["Pine_Tree"] = _save_dynamic_mesh_as_static_mesh("SM_Biome_PineTree", dm, prop_mat, True)
 
     # 2. Pine Forest: Fallen Log
     dm = unreal.DynamicMesh()
-    _append_cylinder(dm, 22.0, 280.0, 8, _make_xform(-140.0, 0, 18.0, pitch=90.0), (0.24, 0.15, 0.09))
-    _append_cylinder(dm, 12.0, 95.0, 6, _make_xform(20.0, 8.0, 24.0, pitch=55.0, yaw=35.0), (0.20, 0.13, 0.08))
+    _append_cylinder(dm, 24.0, 310.0, 8, _make_xform(-155.0, 0, 18.0, pitch=90.0), (0.24, 0.15, 0.09))
+    _append_cylinder(dm, 13.0, 105.0, 6, _make_xform(24.0, 8.0, 26.0, pitch=55.0, yaw=35.0), (0.20, 0.13, 0.08))
     meshes["Pine_FallenLog"] = _save_dynamic_mesh_as_static_mesh("SM_Biome_FallenLog", dm, prop_mat, True)
 
-    # 3. Pine Forest: Fern / Brush Cluster
+    # 3. Pine Forest: Thick Fern / Understory Brush Cluster (NoCollision)
     dm = unreal.DynamicMesh()
-    for i in range(6):
-        ang = i * 60.0
+    for i in range(10):
+        ang = i * 36.0
         rad = math.radians(ang)
-        _append_box(dm, 72.0, 22.0, 6.0, _make_xform(math.cos(rad) * 28.0, math.sin(rad) * 28.0, 24.0, pitch=-24.0, yaw=ang), (0.12, 0.36, 0.11))
+        r = 24.0 + (i % 2) * 14.0
+        _append_box(dm, 88.0, 26.0, 7.0, _make_xform(math.cos(rad) * r, math.sin(rad) * r, 26.0 + (i % 2) * 10.0, pitch=-26.0, yaw=ang), (0.11 + (i % 2) * 0.03, 0.34 + (i % 2) * 0.05, 0.10))
     meshes["Pine_FernCluster"] = _save_dynamic_mesh_as_static_mesh("SM_Biome_FernCluster", dm, prop_mat, False)
 
-    # 4. River Gorge: Cliff Rock
+    # 4. River Gorge: Towering Craggy Cliff Rock & Sub-Alpine Outcrop
     dm = unreal.DynamicMesh()
-    _append_box(dm, 210.0, 165.0, 290.0, _make_xform(0, 0, 0, pitch=4.0, yaw=12.0), (0.31, 0.33, 0.35))
-    _append_box(dm, 145.0, 125.0, 195.0, _make_xform(65.0, -40.0, 0, pitch=-6.0, yaw=42.0), (0.27, 0.29, 0.31))
+    _append_box(dm, 220.0, 175.0, 340.0, _make_xform(0, 0, 0, pitch=4.0, yaw=12.0), (0.31, 0.33, 0.35))
+    _append_box(dm, 155.0, 135.0, 235.0, _make_xform(72.0, -42.0, 0, pitch=-6.0, yaw=42.0), (0.27, 0.29, 0.31))
+    _append_cone(dm, 110.0, 22.0, 260.0, 7, _make_xform(-52.0, 38.0, 95.0, pitch=5.0), (0.24, 0.27, 0.29))
     meshes["River_CliffRock"] = _save_dynamic_mesh_as_static_mesh("SM_Biome_CliffRock", dm, prop_mat, True)
 
     # 5. River Gorge: Smooth River Boulder
@@ -258,33 +261,36 @@ def build_all_biome_meshes(prop_mat: unreal.Material) -> dict:
     _append_cone(dm, 85.0, 16.0, 185.0, 6, _make_xform(68.0, -32.0, 0, pitch=-12.0, yaw=40.0), (0.11, 0.10, 0.09))
     meshes["Scorched_VolcanicOutcrop"] = _save_dynamic_mesh_as_static_mesh("SM_Biome_VolcanicOutcrop", dm, prop_mat, True)
 
-    # 12. Scorched Basin: Ash Boulder
+    # 12. Scorched Basin: Dry Ash / Scrub Boulder Cluster (NoCollision ground cover)
     dm = unreal.DynamicMesh()
-    _append_sphere(dm, 70.0, 7, 5, _make_xform(0, 0, 38.0, sx=1.18, sy=0.92, sz=0.72), (0.18, 0.17, 0.16))
-    meshes["Scorched_AshBoulder"] = _save_dynamic_mesh_as_static_mesh("SM_Biome_AshBoulder", dm, prop_mat, True)
+    _append_sphere(dm, 68.0, 7, 5, _make_xform(0, 0, 34.0, sx=1.22, sy=0.95, sz=0.68), (0.18, 0.17, 0.16))
+    _append_sphere(dm, 46.0, 6, 5, _make_xform(48.0, -24.0, 22.0, sx=1.15, sy=0.90, sz=0.60), (0.15, 0.14, 0.13))
+    meshes["Scorched_AshBoulder"] = _save_dynamic_mesh_as_static_mesh("SM_Biome_AshBoulder", dm, prop_mat, False)
 
-    # 13. Misty Marsh: Twisted Cypress / Marsh Trunk
+    # 13. Misty Marsh: Thick Multi-Tier Twisted Cypress Canopy
     dm = unreal.DynamicMesh()
-    _append_cone(dm, 56.0, 24.0, 175.0, 7, _make_xform(0, 0, 0), (0.20, 0.18, 0.14))
-    _append_cylinder(dm, 22.0, 260.0, 7, _make_xform(0, 0, 165.0, pitch=7.0, yaw=20.0), (0.18, 0.17, 0.13))
-    _append_sphere(dm, 125.0, 8, 6, _make_xform(26.0, 10.0, 420.0, sx=1.35, sy=1.15, sz=0.58), (0.14, 0.24, 0.13))
+    _append_cone(dm, 60.0, 26.0, 185.0, 7, _make_xform(0, 0, 0), (0.20, 0.18, 0.14))
+    _append_cylinder(dm, 24.0, 290.0, 7, _make_xform(0, 0, 175.0, pitch=7.0, yaw=20.0), (0.18, 0.17, 0.13))
+    _append_sphere(dm, 155.0, 8, 6, _make_xform(26.0, 10.0, 445.0, sx=1.45, sy=1.25, sz=0.58), (0.13, 0.24, 0.12))
+    _append_sphere(dm, 118.0, 8, 6, _make_xform(-48.0, -28.0, 390.0, sx=1.30, sy=1.15, sz=0.52), (0.15, 0.27, 0.14))
+    _append_sphere(dm, 95.0, 7, 5, _make_xform(55.0, -35.0, 365.0, sx=1.20, sy=1.10, sz=0.48), (0.11, 0.21, 0.11))
     meshes["Marsh_Cypress"] = _save_dynamic_mesh_as_static_mesh("SM_Biome_MarshCypress", dm, prop_mat, True)
 
     # 14. Misty Marsh: Mossy Boulder
     dm = unreal.DynamicMesh()
-    _append_sphere(dm, 68.0, 7, 5, _make_xform(0, 0, 34.0, sx=1.22, sy=1.02, sz=0.68), (0.22, 0.25, 0.21))
-    _append_sphere(dm, 58.0, 7, 5, _make_xform(0, 0, 52.0, sx=1.12, sy=0.95, sz=0.32), (0.16, 0.34, 0.14))
+    _append_sphere(dm, 74.0, 7, 5, _make_xform(0, 0, 36.0, sx=1.24, sy=1.04, sz=0.68), (0.22, 0.25, 0.21))
+    _append_sphere(dm, 62.0, 7, 5, _make_xform(0, 0, 56.0, sx=1.14, sy=0.96, sz=0.34), (0.16, 0.34, 0.14))
     meshes["Marsh_MossyBoulder"] = _save_dynamic_mesh_as_static_mesh("SM_Biome_MossyBoulder", dm, prop_mat, True)
 
-    # 15. Misty Marsh: Cattail Reed Tuft
+    # 15. Misty Marsh: Dense Cattail Reed Thicket (NoCollision)
     dm = unreal.DynamicMesh()
-    for i in range(6):
-        ang = i * 60.0
+    for i in range(9):
+        ang = i * 40.0
         rad = math.radians(ang)
-        r = 12.0 + (i % 2) * 11.0
-        h = 115.0 + (i % 3) * 18.0
-        _append_cylinder(dm, 2.8, h, 5, _make_xform(math.cos(rad) * r, math.sin(rad) * r, 0.0, pitch=5.0, yaw=ang), (0.22, 0.34, 0.15))
-        _append_cylinder(dm, 5.5, 22.0, 6, _make_xform(math.cos(rad) * r, math.sin(rad) * r, h - 26.0, pitch=5.0, yaw=ang), (0.24, 0.14, 0.07))
+        r = 14.0 + (i % 3) * 12.0
+        h = 125.0 + (i % 3) * 24.0
+        _append_cylinder(dm, 3.0, h, 5, _make_xform(math.cos(rad) * r, math.sin(rad) * r, 0.0, pitch=6.0, yaw=ang), (0.22, 0.34, 0.15))
+        _append_cylinder(dm, 5.8, 24.0, 6, _make_xform(math.cos(rad) * r, math.sin(rad) * r, h - 28.0, pitch=6.0, yaw=ang), (0.24, 0.14, 0.07))
     meshes["Marsh_CattailTuft"] = _save_dynamic_mesh_as_static_mesh("SM_Biome_CattailTuft", dm, prop_mat, False)
 
     # 16. Quarter Quell 48: Toxic Flora Pod

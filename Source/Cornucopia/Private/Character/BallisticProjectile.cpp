@@ -2,6 +2,7 @@
 #include "AI/TributeTrustSubsystem.h"
 #include "AbilitySystemInterface.h"
 #include "Arena/LootPickupActor.h"
+#include "Audio/CornucopiaAudioSubsystem.h"
 #include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
 #include "Components/CapsuleComponent.h"
@@ -375,6 +376,15 @@ void ACornucopiaProjectile::HandleHit(const FHitResult& HitResult, const FVector
 				}
 				UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaProjectile: %s"), *HitMsg);
 			}
+		}
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+		{
+			AudioSub->PlayWeaponImpact(HitResult.ImpactPoint, Shooter, ECornucopiaWeaponArchetype::RecurveBow,
+			                           HitActor != nullptr);
 		}
 	}
 
