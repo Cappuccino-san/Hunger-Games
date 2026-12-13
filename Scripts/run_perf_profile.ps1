@@ -132,7 +132,7 @@ foreach ($RunMode in $ModesToRun) {
             "-nop4",
             "-nosplash",
             "-nopause",
-            "-trace=cpu,gpu,frame,memory,ai,bookmark",
+            "-trace=cpu,gpu,frame,ai,bookmark",
             "-tracefile=`"$UtracePath`"",
             "-log"
         )

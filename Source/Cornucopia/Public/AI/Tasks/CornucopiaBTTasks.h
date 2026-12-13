@@ -49,7 +49,12 @@ class CORNUCOPIA_API UBTService_TributeTacticalEval : public UBTService
 	GENERATED_BODY()
 
 public:
+	static constexpr float Tier0EvalIntervalSeconds = 0.20f;
+	static constexpr float Tier1EvalIntervalSeconds = 0.50f;
+
 	UBTService_TributeTacticalEval();
+
+	virtual uint16 GetInstanceMemorySize() const override;
 
 protected:
 	virtual void TickNode(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, float DeltaSeconds) override;

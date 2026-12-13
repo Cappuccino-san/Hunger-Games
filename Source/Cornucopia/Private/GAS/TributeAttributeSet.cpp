@@ -221,13 +221,14 @@ void UTributeAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCal
 	const FGameplayEffectContextHandle& Context = Data.EffectSpec.GetContext();
 	AActor* InstigatorActor = Context.GetOriginalInstigator();
 	AActor* CauserActor = Context.GetEffectCauser();
-	const FGameplayTag DamageTag = ExtractPrimaryDamageTag(Data);
 
 	const FGameplayAttribute& ModifiedAttr = Data.EvaluatedData.Attribute;
+	bool bStatusTagAttributeChanged = false;
 
 	// 1. Consume IncomingDamage meta-attribute
 	if (ModifiedAttr == GetIncomingDamageAttribute())
 	{
+		const FGameplayTag DamageTag = ExtractPrimaryDamageTag(Data);
 		const float DamageApplied = GetIncomingDamage();
 		SetIncomingDamage(0.0f);
 
@@ -261,6 +262,7 @@ void UTributeAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCal
 
 		if (ClampedHealth <= 0.0f && !bOutOfHealthBroadcasted)
 		{
+			const FGameplayTag DamageTag = ExtractPrimaryDamageTag(Data);
 			bOutOfHealthBroadcasted = true;
 			if (TargetASC)
 			{
@@ -299,6 +301,7 @@ void UTributeAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCal
 	// 4. Consume IncomingBleedDelta meta-attribute (clamped by IncomingBleedRate [0.85, 1.15])
 	else if (ModifiedAttr == GetIncomingBleedDeltaAttribute())
 	{
+		bStatusTagAttributeChanged = true;
 		const float BleedDelta = GetIncomingBleedDelta();
 		SetIncomingBleedDelta(0.0f);
 
@@ -312,6 +315,7 @@ void UTributeAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCal
 	// 5. Consume IncomingToxicityDelta meta-attribute (clamped by IncomingToxicityRate [0.85, 1.15])
 	else if (ModifiedAttr == GetIncomingToxicityDeltaAttribute())
 	{
+		bStatusTagAttributeChanged = true;
 		const float ToxDelta = GetIncomingToxicityDelta();
 		SetIncomingToxicityDelta(0.0f);
 
@@ -360,10 +364,12 @@ void UTributeAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCal
 	}
 	else if (ModifiedAttr == GetBleedRateAttribute())
 	{
+		bStatusTagAttributeChanged = true;
 		SetBleedRate(FMath::Clamp(GetBleedRate(), 0.0f, MaxBleedRateValue));
 	}
 	else if (ModifiedAttr == GetToxicityAttribute())
 	{
+		bStatusTagAttributeChanged = true;
 		SetToxicity(FMath::Clamp(GetToxicity(), 0.0f, MaxToxicityValue));
 	}
 	else if (ModifiedAttr == GetEncumbranceAttribute())
@@ -385,5 +391,8 @@ void UTributeAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCal
 		}
 	}
 
-	SyncStatusTags(TargetASC);
+	if (bStatusTagAttributeChanged)
+	{
+		SyncStatusTags(TargetASC);
+	}
 }

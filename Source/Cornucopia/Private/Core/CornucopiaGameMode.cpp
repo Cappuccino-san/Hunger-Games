@@ -1302,13 +1302,21 @@ void ACornucopiaGameMode::ApplyRenderTierPreset(ERenderTierPreset TierPreset)
 	{
 		SetCVarInt(TEXT("r.DynamicGlobalIlluminationMethod"), 2);
 		SetCVarInt(TEXT("r.ReflectionMethod"), 2);
+		SetCVarInt(TEXT("r.Lumen.HardwareRayTracing"), 0);
 		SetCVarInt(TEXT("r.Lumen.DiffuseIndirect.Allow"), 0);
+		SetCVarInt(TEXT("r.SSGI.HalfRes"), 1);
+		SetCVarInt(TEXT("r.SSGI.Quality"), 2);
 		SetCVarInt(TEXT("r.Shadow.Virtual.Enable"), 0);
+		SetCVarInt(TEXT("r.DistanceFieldShadowing"), 0);
 		SetCVarInt(TEXT("r.Shadow.CSM.MaxCascades"), 3);
+		SetCVarInt(TEXT("r.Shadow.MaxCSMResolution"), 2048);
+		SetCVarFloat(TEXT("r.Shadow.DistanceScale"), 0.75f);
 		SetCVarInt(TEXT("r.AntiAliasingMethod"), 4);
 		SetCVarFloat(TEXT("r.ScreenPercentage"), 72.0f);
 		SetCVarInt(TEXT("r.Streaming.PoolSize"), 2000);
-		UE_LOG(LogCornucopia, Log, TEXT("Applied Render Preset: Tier_B_NonRT (SSGI + CSM + TSR)"));
+		SetCVarInt(TEXT("r.VolumetricFog.GridPixelSize"), 24);
+		SetCVarFloat(TEXT("r.Foliage.LODDistanceScale"), 0.70f);
+		UE_LOG(LogCornucopia, Log, TEXT("Applied Render Preset: Tier_B_NonRT (SSGI + CSM + TSR, DFShadows=0)"));
 	}
 	else
 	{
@@ -1316,10 +1324,22 @@ void ACornucopiaGameMode::ApplyRenderTierPreset(ERenderTierPreset TierPreset)
 		SetCVarInt(TEXT("r.ReflectionMethod"), 1);
 		SetCVarInt(TEXT("r.Lumen.HardwareRayTracing"), 0);
 		SetCVarInt(TEXT("r.Lumen.DiffuseIndirect.Allow"), 1);
+		SetCVarInt(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), 32);
+		SetCVarInt(TEXT("r.Lumen.ScreenProbeGather.TracingOctahedronResolution"), 6);
+		SetCVarInt(TEXT("r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated"), 10);
+		SetCVarInt(TEXT("r.LumenScene.Radiosity.ProbeSpacing"), 6);
+		SetCVarInt(TEXT("r.Lumen.Reflections.DownsampleFactor"), 2);
+		SetCVarFloat(TEXT("r.Lumen.Reflections.MaxRoughnessToTrace"), 0.35f);
 		SetCVarInt(TEXT("r.Shadow.Virtual.Enable"), 1);
+		SetCVarInt(TEXT("r.DistanceFieldShadowing"), 0);
+		SetCVarInt(TEXT("r.Shadow.Virtual.MaxPhysicalPages"), 1024);
+		SetCVarFloat(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), 0.5f);
+		SetCVarInt(TEXT("r.Shadow.Virtual.Clipmap.LastLevel"), 21);
 		SetCVarInt(TEXT("r.AntiAliasingMethod"), 4);
 		SetCVarFloat(TEXT("r.ScreenPercentage"), 75.0f);
 		SetCVarInt(TEXT("r.Streaming.PoolSize"), 2500);
+		SetCVarInt(TEXT("r.VolumetricFog.GridPixelSize"), 24);
+		SetCVarFloat(TEXT("r.Foliage.LODDistanceScale"), 0.80f);
 		UE_LOG(LogCornucopia, Log, TEXT("Applied Render Preset: Tier_A_SoftwareLumen (Software Lumen + VSM + TSR)"));
 	}
 }

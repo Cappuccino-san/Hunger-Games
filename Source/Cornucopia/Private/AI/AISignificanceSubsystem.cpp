@@ -27,6 +27,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
+#include "Navigation/PathFollowingComponent.h"
 #include "NavigationInvokerComponent.h"
 #include "NavigationSystem.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -54,9 +55,13 @@ void UAISignificanceSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 	TrackedBots.Reset();
+	PendingAftermathLootQueue.Reset();
 	CachedStats = FAISignificanceStats{};
+	Tier2SliceCursor = 0;
+	Tier2BotStepBudget = 0.0f;
 	Tier2SimAccumulator = 0.0f;
 	bAIRNGInitialized = false;
+	bExecutingOffscreenStrike = false;
 	SeededMatchSeed = INDEX_NONE;
 	bHasViewerLocationOverride = false;
 }
@@ -64,6 +69,7 @@ void UAISignificanceSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 void UAISignificanceSubsystem::Deinitialize()
 {
 	TrackedBots.Reset();
+	PendingAftermathLootQueue.Reset();
 	Super::Deinitialize();
 }
 
@@ -211,7 +217,11 @@ void UAISignificanceSubsystem::ClearAllTrackedBots(bool bDestroyActors)
 	}
 
 	CachedStats = FAISignificanceStats{};
+	PendingAftermathLootQueue.Reset();
+	Tier2SliceCursor = 0;
+	Tier2BotStepBudget = 0.0f;
 	Tier2SimAccumulator = 0.0f;
+	bExecutingOffscreenStrike = false;
 }
 
 void UAISignificanceSubsystem::Tick(float DeltaTime)
@@ -254,6 +264,14 @@ void UAISignificanceSubsystem::UpdateTiers(const FVector& ViewerLocation, float 
 
 		Rec.TributeId = Bot->GetTributeId();
 		Rec.DistanceToViewerCm = static_cast<float>(FVector::Dist2D(ViewerLocation, Bot->GetActorLocation()));
+
+		if (UTributeAbilitySystemComponent* BotASC = Bot->GetTributeAbilitySystemComponent())
+		{
+			if (BotASC->IsPendingVitalsDecayStart())
+			{
+				BotASC->TickPendingVitalsDecayStart();
+			}
+		}
 
 		if (Bot->IsDead())
 		{
@@ -324,15 +342,15 @@ void UAISignificanceSubsystem::UpdateTiers(const FVector& ViewerLocation, float 
 	CachedStats.Tier2Count = Tier2Assigned;
 	CachedStats.LastUpdateTiersMs = static_cast<float>((FPlatformTime::Seconds() - StartSec) * 1000.0);
 
-	// Advance abstracted Tier-2 offscreen simulation at a deterministic fixed 2 Hz (0.5 s) cadence
-	if (Tier2Assigned > 0 && DeltaTime > SMALL_NUMBER)
+	// Advance abstracted Tier-2 offscreen simulation via round-robin time-slicing (5 bots/frame) and
+	// rate-limited aftermath loot spawning (<= 1 actor/frame) to eliminate 0.50 s CPU bursts.
+	if (DeltaTime > SMALL_NUMBER && (Tier2Assigned > 0 || !PendingAftermathLootQueue.IsEmpty()))
 	{
-		Tier2SimAccumulator += FMath::Min(DeltaTime, 1.0f);
-		while (Tier2SimAccumulator >= Tier2SimStepSeconds)
-		{
-			Tier2SimAccumulator -= Tier2SimStepSeconds;
-			StepTier2OffscreenSimulation(Tier2SimStepSeconds);
-		}
+		StepTier2OffscreenSlice(DeltaTime);
+	}
+	else if (Tier2Assigned == 0 && PendingAftermathLootQueue.IsEmpty())
+	{
+		CachedStats.LastTier2SimMs = 0.0f;
 	}
 }
 
@@ -360,7 +378,9 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 
 	UCharacterMovementComponent* MoveComp = Bot->GetCharacterMovement();
 	USkeletalMeshComponent* SkelMesh = Bot->GetMesh();
+	UCapsuleComponent* Capsule = Bot->GetCapsuleComponent();
 	UNavigationInvokerComponent* NavInvoker = Bot->GetNavigationInvoker();
+	UTributeAbilitySystemComponent* TributeASC = Bot->GetTributeAbilitySystemComponent();
 	AAIController* AICon = Cast<AAIController>(Bot->GetController());
 
 	switch (NewTier)
@@ -368,6 +388,16 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 	case EAISignificanceTier::Tier0_Full60Hz:
 		Bot->SetActorTickEnabled(true);
 		Bot->SetActorTickInterval(Tier0TickIntervalSeconds);
+
+		if (Capsule)
+		{
+			Capsule->SetGenerateOverlapEvents(true);
+		}
+
+		if (TributeASC)
+		{
+			TributeASC->SetComponentTickEnabled(true);
+		}
 
 		if (MoveComp)
 		{
@@ -384,12 +414,20 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 
 		if (SkelMesh)
 		{
+			SkelMesh->bPauseAnims = false;
+			SkelMesh->bNoSkeletonUpdate = false;
 			SkelMesh->SetComponentTickEnabled(true);
 			SkelMesh->SetComponentTickInterval(Tier0TickIntervalSeconds);
 			SkelMesh->OverrideMinLOD(0);
 			SkelMesh->SetForcedLOD(0); // Full LOD0 / auto detail
 			SkelMesh->bEnableUpdateRateOptimizations = false;
 			SkelMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			if (FAnimUpdateRateParameters* URO = SkelMesh->AnimUpdateRateParams)
+			{
+				URO->bShouldUseLodMap = false;
+				URO->LODToFrameSkipMap.Reset();
+				URO->bInterpolateSkippedFrames = false;
+			}
 		}
 
 		if (NavInvoker)
@@ -404,8 +442,15 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 		{
 			AICon->SetActorTickEnabled(true);
 			AICon->SetActorTickInterval(Tier0TickIntervalSeconds);
+			if (UPathFollowingComponent* PFComp = AICon->GetPathFollowingComponent())
+			{
+				PFComp->SetComponentTickEnabled(true);
+				PFComp->SetComponentTickInterval(Tier0TickIntervalSeconds);
+			}
 			if (UBrainComponent* Brain = AICon->GetBrainComponent())
 			{
+				Brain->SetComponentTickEnabled(true);
+				Brain->SetComponentTickInterval(Tier0TickIntervalSeconds);
 				Brain->ResumeLogic(TEXT("Tier0_Full60Hz"));
 			}
 		}
@@ -414,6 +459,16 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 	case EAISignificanceTier::Tier1_Throttled10Hz:
 		Bot->SetActorTickEnabled(true);
 		Bot->SetActorTickInterval(Tier1TickIntervalSeconds);
+
+		if (Capsule)
+		{
+			Capsule->SetGenerateOverlapEvents(true);
+		}
+
+		if (TributeASC)
+		{
+			TributeASC->SetComponentTickEnabled(true);
+		}
 
 		if (MoveComp)
 		{
@@ -442,12 +497,31 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 
 		if (SkelMesh)
 		{
+			SkelMesh->bPauseAnims = false;
+			SkelMesh->bNoSkeletonUpdate = false;
 			SkelMesh->SetComponentTickEnabled(true);
 			SkelMesh->SetComponentTickInterval(Tier1TickIntervalSeconds);
 			SkelMesh->OverrideMinLOD(1); // Enforce AnimLOD1 floor regardless of screen size
 			SkelMesh->SetForcedLOD(2);   // AnimLOD1 (1-based ForcedLOD: 0=Auto, 1=LOD0, 2=LOD1; UE clamps to NumLODs)
 			SkelMesh->bEnableUpdateRateOptimizations = true;
 			SkelMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+			if (FAnimUpdateRateParameters* URO = SkelMesh->AnimUpdateRateParams)
+			{
+				URO->bShouldUseLodMap = true;
+				URO->LODToFrameSkipMap.Reset();
+				URO->LODToFrameSkipMap.Add(0, 2); // Eval every 3rd frame even on single-LOD fallback meshes
+				URO->LODToFrameSkipMap.Add(1, 3); // Eval every 4th frame at AnimLOD1
+				URO->LODToFrameSkipMap.Add(2, 4);
+				URO->LODToFrameSkipMap.Add(3, 5);
+				URO->bInterpolateSkippedFrames = true;
+				URO->MaxEvalRateForInterpolation = 4;
+				URO->BaseNonRenderedUpdateRate = 8;
+				const int32 BucketCount = static_cast<int32>(EUpdateRateShiftBucket::ShiftBucketMax);
+				if (BucketCount > 0)
+				{
+					URO->ShiftBucket = static_cast<EUpdateRateShiftBucket>(FMath::Abs(Record.TributeId) % BucketCount);
+				}
+			}
 		}
 
 		if (NavInvoker)
@@ -462,8 +536,15 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 		{
 			AICon->SetActorTickEnabled(true);
 			AICon->SetActorTickInterval(Tier1TickIntervalSeconds);
+			if (UPathFollowingComponent* PFComp = AICon->GetPathFollowingComponent())
+			{
+				PFComp->SetComponentTickEnabled(true);
+				PFComp->SetComponentTickInterval(Tier1TickIntervalSeconds);
+			}
 			if (UBrainComponent* Brain = AICon->GetBrainComponent())
 			{
+				Brain->SetComponentTickEnabled(true);
+				Brain->SetComponentTickInterval(Tier1TickIntervalSeconds);
 				Brain->ResumeLogic(TEXT("Tier1_Throttled10Hz"));
 			}
 		}
@@ -471,7 +552,7 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 
 	case EAISignificanceTier::Tier2_AbstractedOffscreen:
 	default:
-		// Disable heavy movement/animation/AI/NavInvoker ticks while keeping ATributeCharacter,
+		// Disable heavy movement/animation/AI/NavInvoker/overlap ticks while keeping ATributeCharacter,
 		// UTributeAbilitySystemComponent, UTributeTokenComponent, and UInventoryComponent alive in memory.
 		if (MoveComp)
 		{
@@ -480,11 +561,27 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 			MoveComp->SetComponentTickEnabled(false);
 		}
 
+		if (Capsule)
+		{
+			Capsule->SetGenerateOverlapEvents(false);
+		}
+
+		if (TributeASC)
+		{
+			// Periodic GE_VitalsDecay runs via FTimerManager, so ASC component tick is unnecessary offscreen.
+			TributeASC->SetComponentTickEnabled(false);
+		}
+
 		if (SkelMesh)
 		{
+			SkelMesh->bPauseAnims = true;
+			SkelMesh->bNoSkeletonUpdate = true;
+			SkelMesh->SetGenerateOverlapEvents(false);
 			SkelMesh->SetComponentTickEnabled(false);
+			SkelMesh->OverrideMinLOD(1);
+			SkelMesh->SetForcedLOD(2);
 			SkelMesh->bEnableUpdateRateOptimizations = true;
-			SkelMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered;
+			SkelMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 		}
 
 		if (NavInvoker)
@@ -497,9 +594,14 @@ void UAISignificanceSubsystem::ApplyTierToTribute(FAISignificanceRecord& Record,
 		{
 			AICon->StopMovement();
 			AICon->SetActorTickEnabled(false);
+			if (UPathFollowingComponent* PFComp = AICon->GetPathFollowingComponent())
+			{
+				PFComp->SetComponentTickEnabled(false);
+			}
 			if (UBrainComponent* Brain = AICon->GetBrainComponent())
 			{
 				Brain->PauseLogic(TEXT("Tier2_AbstractedOffscreen"));
+				Brain->SetComponentTickEnabled(false);
 			}
 		}
 
@@ -680,6 +782,100 @@ void UAISignificanceSubsystem::ForceStepTier2OffscreenSim(float StepSeconds)
 {
 	EnsureAIRNGInitialized();
 	StepTier2OffscreenSimulation(FMath::Max(0.05f, StepSeconds));
+	DrainPendingAftermathLootQueue(MAX_int32);
+}
+
+void UAISignificanceSubsystem::StepTier2OffscreenSlice(float DeltaTime)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Cornucopia_AISignificance_Tier2Slice);
+	const double StartSec = FPlatformTime::Seconds();
+
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	const float ClampedDt = FMath::Min(DeltaTime, 0.25f);
+
+	// 1. Drain at most <= 1 queued offscreen aftermath loot actor per frame
+	DrainPendingAftermathLootQueue(MaxAftermathLootSpawnsPerFrame);
+
+	// 2. Collect all living, unlocked Tier-2 bots in deterministic TributeId order & accumulate elapsed time
+	TArray<int32> Tier2Indices;
+	Tier2Indices.Reserve(TrackedBots.Num());
+	for (int32 i = 0; i < TrackedBots.Num(); ++i)
+	{
+		FAISignificanceRecord& Rec = TrackedBots[i];
+		const ATributeCharacter* Bot = Rec.Tribute.Get();
+		if (!IsValid(Bot) || Bot->IsDead() || Bot->IsPodiumLocked())
+		{
+			continue;
+		}
+		if (Rec.CurrentTier == EAISignificanceTier::Tier2_AbstractedOffscreen)
+		{
+			Rec.PendingTier2SimTime = FMath::Min(Rec.PendingTier2SimTime + ClampedDt, 1.0f);
+			Tier2Indices.Add(i);
+		}
+	}
+
+	if (Tier2Indices.IsEmpty())
+	{
+		CachedStats.LastTier2SimMs = static_cast<float>((FPlatformTime::Seconds() - StartSec) * 1000.0);
+		return;
+	}
+
+	Tier2Indices.Sort([this](int32 A, int32 B) { return TrackedBots[A].TributeId < TrackedBots[B].TributeId; });
+
+	// 3. Fractional 2 Hz budget: distributes all living Tier-2 bots evenly across the 0.50 s period
+	//    (e.g. 30 bots at 60 FPS -> ~1 bot/frame, capped <= Tier2BotsPerSlice) so per-bot cadence stays 2 Hz
+	//    while eliminating 0.50 s burst spikes.
+	const int32 NumTier2 = Tier2Indices.Num();
+	Tier2BotStepBudget += static_cast<float>(NumTier2) * (ClampedDt / Tier2SimStepSeconds);
+	const int32 DesiredSteps = FMath::FloorToInt(Tier2BotStepBudget);
+	const int32 SliceCount = FMath::Clamp(DesiredSteps, 0, FMath::Min(Tier2BotsPerSlice, NumTier2));
+	if (SliceCount <= 0)
+	{
+		CachedStats.LastTier2SimMs = static_cast<float>((FPlatformTime::Seconds() - StartSec) * 1000.0);
+		return;
+	}
+	Tier2BotStepBudget =
+	    FMath::Clamp(Tier2BotStepBudget - static_cast<float>(SliceCount), 0.0f, static_cast<float>(Tier2BotsPerSlice));
+
+	const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>();
+	const UArenaWaypointGraph* WaypointGraph = ArenaGen ? ArenaGen->GetWaypointGraph() : nullptr;
+	const float SafeZoneRadiusCm = ResolveCurrentSafeZoneRadiusCm();
+
+	if (Tier2SliceCursor >= NumTier2 || Tier2SliceCursor < 0)
+	{
+		Tier2SliceCursor = 0;
+	}
+
+	TArray<int32> SlicedIndices;
+	SlicedIndices.Reserve(SliceCount);
+
+	for (int32 s = 0; s < SliceCount; ++s)
+	{
+		const int32 Idx = Tier2Indices[(Tier2SliceCursor + s) % NumTier2];
+		FAISignificanceRecord& Rec = TrackedBots[Idx];
+		const float BotStepSec = FMath::Max(Rec.PendingTier2SimTime, ClampedDt);
+		Rec.PendingTier2SimTime = 0.0f;
+
+		if (Rec.OffscreenCombatCooldown > 0.0f)
+		{
+			Rec.OffscreenCombatCooldown = FMath::Max(0.0f, Rec.OffscreenCombatCooldown - BotStepSec);
+		}
+
+		StepTier2BotGraphMovement(Rec, WaypointGraph, SafeZoneRadiusCm, BotStepSec);
+		SlicedIndices.Add(Idx);
+	}
+
+	Tier2SliceCursor = (Tier2SliceCursor + SliceCount) % NumTier2;
+
+	// 4. Resolve deterministic Tier-2 offscreen combat for this frame's slice (capped <= MaxTier2EncountersPerFrame)
+	ResolveTier2OffscreenCombatForSubset(SlicedIndices, Tier2Indices, MaxTier2EncountersPerFrame);
+
+	CachedStats.LastTier2SimMs = static_cast<float>((FPlatformTime::Seconds() - StartSec) * 1000.0);
 }
 
 void UAISignificanceSubsystem::StepTier2OffscreenSimulation(float StepSeconds)
@@ -757,12 +953,6 @@ void UAISignificanceSubsystem::StepTier2BotGraphMovement(FAISignificanceRecord& 
 
 	if (WaypointGraph && WaypointGraph->IsValidated())
 	{
-		const int32 NearestNode = WaypointGraph->FindNearestReachableNode(CurrentLoc);
-		if (NearestNode != INDEX_NONE)
-		{
-			Record.CurrentWaypointNodeIndex = NearestNode;
-		}
-
 		// Re-plan path if empty, completed, or current goal now lies outside the shrinking safe zone
 		const FVector SafeCenter = ResolveCurrentSafeZoneCenter();
 		bool bNeedsNewGoal =
@@ -773,6 +963,15 @@ void UAISignificanceSubsystem::StepTier2BotGraphMovement(FAISignificanceRecord& 
 			if (FVector::Dist2D(GoalLoc, SafeCenter) > SafeZoneRadiusCm * 1.05f)
 			{
 				bNeedsNewGoal = true;
+			}
+		}
+
+		if (bNeedsNewGoal || Record.CurrentWaypointNodeIndex == INDEX_NONE)
+		{
+			const int32 NearestNode = WaypointGraph->FindNearestReachableNode(CurrentLoc);
+			if (NearestNode != INDEX_NONE)
+			{
+				Record.CurrentWaypointNodeIndex = NearestNode;
 			}
 		}
 
@@ -842,7 +1041,10 @@ void UAISignificanceSubsystem::StepTier2BotGraphMovement(FAISignificanceRecord& 
 			const FRotator TravelRot = TravelDir2D.IsNearlyZero() ? Bot->GetActorRotation() : TravelDir2D.Rotation();
 			Bot->SetActorLocationAndRotation(NewLoc, FRotator(0.0f, TravelRot.Yaw, 0.0f), false, nullptr,
 			                                 ETeleportType::TeleportPhysics);
-			Record.CurrentWaypointNodeIndex = WaypointGraph->FindNearestReachableNode(NewLoc);
+			if (!Record.PlannedWaypoints.IsValidIndex(Record.CurrentPathStepIndex))
+			{
+				Record.CurrentWaypointNodeIndex = Record.GoalWaypointNodeIndex;
+			}
 			return;
 		}
 	}
@@ -936,6 +1138,115 @@ float UAISignificanceSubsystem::ComputeOffscreenCombatRating(const ATributeChara
 	}
 
 	return WeaponPower * VitalsFactor * TokenFactor;
+}
+
+void UAISignificanceSubsystem::ResolveTier2OffscreenCombatForSubset(const TArray<int32>& SliceIndices,
+                                                                    const TArray<int32>& AllTier2Indices,
+                                                                    int32 MaxEncounters)
+{
+	if (SliceIndices.IsEmpty() || AllTier2Indices.Num() < 2 || MaxEncounters <= 0)
+	{
+		return;
+	}
+
+	TSet<int32> EngagedThisStep;
+	const float EncounterRadiusSq = Tier2EncounterRadiusCm * Tier2EncounterRadiusCm;
+	const UWorld* World = GetWorld();
+	UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
+	int32 EncountersResolved = 0;
+
+	for (const int32 IdxA : SliceIndices)
+	{
+		if (EncountersResolved >= MaxEncounters)
+		{
+			break;
+		}
+		if (!TrackedBots.IsValidIndex(IdxA) || EngagedThisStep.Contains(IdxA))
+		{
+			continue;
+		}
+
+		const FAISignificanceRecord& RecA = TrackedBots[IdxA];
+		ATributeCharacter* BotA = RecA.Tribute.Get();
+		if (!IsValid(BotA) || BotA->IsDead() || BotA->IsPodiumLocked() || RecA.OffscreenCombatCooldown > 0.0f)
+		{
+			continue;
+		}
+
+		int32 BestOpponentIdx = INDEX_NONE;
+		float BestDistSq = EncounterRadiusSq;
+		const FVector LocA = BotA->GetActorLocation();
+
+		for (const int32 IdxB : AllTier2Indices)
+		{
+			if (IdxB == IdxA || !TrackedBots.IsValidIndex(IdxB) || EngagedThisStep.Contains(IdxB))
+			{
+				continue;
+			}
+
+			const FAISignificanceRecord& RecB = TrackedBots[IdxB];
+			if (RecB.OffscreenCombatCooldown > 0.0f)
+			{
+				continue;
+			}
+
+			const ATributeCharacter* BotB = RecB.Tribute.Get();
+			if (!IsValid(BotB) || BotB->IsDead() || BotB->IsPodiumLocked())
+			{
+				continue;
+			}
+
+			if (TrustSub && TrustSub->AreTributesAllied(BotA->GetTributeId(), BotB->GetTributeId()))
+			{
+				continue;
+			}
+
+			const float DistSq = static_cast<float>(FVector::DistSquared2D(LocA, BotB->GetActorLocation()));
+			if (DistSq <= BestDistSq)
+			{
+				BestDistSq = DistSq;
+				BestOpponentIdx = IdxB;
+			}
+		}
+
+		if (BestOpponentIdx == INDEX_NONE)
+		{
+			continue;
+		}
+
+		ATributeCharacter* BotB = TrackedBots[BestOpponentIdx].Tribute.Get();
+		if (!IsValid(BotB) || BotB->IsDead())
+		{
+			continue;
+		}
+
+		EngagedThisStep.Add(IdxA);
+		EngagedThisStep.Add(BestOpponentIdx);
+		++EncountersResolved;
+		++CachedStats.TotalOffscreenEncounters;
+
+		const float RatingA = ComputeOffscreenCombatRating(BotA) * OffscreenAIRng.FRandRange(0.75f, 1.25f);
+		const float RatingB = ComputeOffscreenCombatRating(BotB) * OffscreenAIRng.FRandRange(0.75f, 1.25f);
+
+		ATributeCharacter* FirstAttacker = (RatingA >= RatingB) ? BotA : BotB;
+		ATributeCharacter* FirstDefender = (RatingA >= RatingB) ? BotB : BotA;
+
+		ExecuteOffscreenStrike(FirstAttacker, FirstDefender);
+
+		if (IsValid(FirstDefender) && !FirstDefender->IsDead() && IsValid(FirstAttacker) && !FirstAttacker->IsDead())
+		{
+			ExecuteOffscreenStrike(FirstDefender, FirstAttacker);
+		}
+
+		if (TrackedBots.IsValidIndex(IdxA))
+		{
+			TrackedBots[IdxA].OffscreenCombatCooldown = Tier2CombatCooldownSeconds;
+		}
+		if (TrackedBots.IsValidIndex(BestOpponentIdx))
+		{
+			TrackedBots[BestOpponentIdx].OffscreenCombatCooldown = Tier2CombatCooldownSeconds;
+		}
+	}
 }
 
 void UAISignificanceSubsystem::ResolveTier2OffscreenCombat(float /*StepSeconds*/)
@@ -1136,13 +1447,75 @@ void UAISignificanceSubsystem::ExecuteOffscreenStrike(ATributeCharacter* Attacke
 		HitBone = FName(TEXT("thigh_r")); // 0.70x limb
 	}
 
+	bExecutingOffscreenStrike = true;
 	const FCombatDamageResult Res = DefenderASC->ApplyCombatDamageViaGAS(
 	    BaseDamage * RollScalar, DamageTag, Attacker, Attacker, PoiseDamage * RollScalar, BleedRate, 0.0f, HitBone);
+	bExecutingOffscreenStrike = false;
 
 	if (Res.bWasLethal || Defender->IsDead())
 	{
 		HandleOffscreenElimination(Attacker, Defender, DamageTag);
 	}
+}
+
+int32 UAISignificanceSubsystem::EnqueueAftermathLoot(ATributeCharacter* Victim, const FVector& DeathLocation,
+                                                     int32 MaxDroppedActors)
+{
+	if (!IsValid(Victim) || MaxDroppedActors <= 0)
+	{
+		return 0;
+	}
+
+	UInventoryComponent* VictimInv = Victim->GetInventoryComponent();
+	if (!VictimInv)
+	{
+		return 0;
+	}
+
+	TArray<FInventoryItemSlot> Drops;
+	if (!VictimInv->ExtractAftermathLootDrops(MaxDroppedActors, Drops))
+	{
+		return 0;
+	}
+
+	for (int32 i = 0; i < Drops.Num(); ++i)
+	{
+		FPendingAftermathLootDrop Entry;
+		Entry.DeathLocation = DeathLocation;
+		Entry.ItemSlot = Drops[i];
+		Entry.DropIndex = i;
+		Entry.TotalDrops = Drops.Num();
+		Entry.IgnoredVictim = Victim;
+		PendingAftermathLootQueue.Add(MoveTemp(Entry));
+	}
+
+	return Drops.Num();
+}
+
+int32 UAISignificanceSubsystem::DrainPendingAftermathLootQueue(int32 MaxSpawns)
+{
+	UWorld* World = GetWorld();
+	if (!World || PendingAftermathLootQueue.IsEmpty() || MaxSpawns <= 0)
+	{
+		return 0;
+	}
+
+	int32 Spawned = 0;
+	while (Spawned < MaxSpawns && !PendingAftermathLootQueue.IsEmpty())
+	{
+		FPendingAftermathLootDrop NextDrop = MoveTemp(PendingAftermathLootQueue[0]);
+		PendingAftermathLootQueue.RemoveAt(0);
+
+		if (UInventoryComponent::SpawnSingleAftermathLootDrop(World, NextDrop.DeathLocation, NextDrop.ItemSlot,
+		                                                      NextDrop.DropIndex, NextDrop.TotalDrops,
+		                                                      NextDrop.IgnoredVictim.Get()))
+		{
+			++Spawned;
+			++CachedStats.TotalAftermathLootSpawned;
+		}
+	}
+
+	return Spawned;
 }
 
 void UAISignificanceSubsystem::HandleOffscreenElimination(ATributeCharacter* Attacker, ATributeCharacter* Victim,
@@ -1173,13 +1546,8 @@ void UAISignificanceSubsystem::HandleOffscreenElimination(ATributeCharacter* Att
 		}
 	}
 
-	// Spawn a ground-snapped lootable aftermath pack at the offscreen death coordinates
-	int32 DroppedCount = 0;
-	if (UInventoryComponent* VictimInv = Victim->GetInventoryComponent())
-	{
-		DroppedCount = VictimInv->SpawnAftermathLootPack(DeathLoc, /*MaxDroppedActors=*/3);
-		CachedStats.TotalAftermathLootSpawned += DroppedCount;
-	}
+	// Queue ground-snapped aftermath drops so live frames spawn <= 1 ALootPickupActor per frame (no burst hitch)
+	const int32 QueuedCount = EnqueueAftermathLoot(Victim, DeathLoc, /*MaxDroppedActors=*/3);
 
 	int32 RemainingAlive = CachedStats.LivingBots;
 	if (const UWorld* World = GetWorld())
@@ -1193,8 +1561,8 @@ void UAISignificanceSubsystem::HandleOffscreenElimination(ATributeCharacter* Att
 	const FString TagStr = DamageTag.IsValid() ? DamageTag.ToString() : TEXT("Damage.Offscreen");
 	UE_LOG(LogCornucopia, Warning,
 	       TEXT("[CANNON] Offscreen Tier-2 Elimination: Victim=%d killed by Attacker=%d (%s) at (%.0f, %.0f, %.0f) | "
-	            "AftermathLoot=%d | Alive=%d"),
-	       VictimId, AttackerId, *TagStr, DeathLoc.X, DeathLoc.Y, DeathLoc.Z, DroppedCount, RemainingAlive);
+	            "AftermathLootQueued=%d | Alive=%d"),
+	       VictimId, AttackerId, *TagStr, DeathLoc.X, DeathLoc.Y, DeathLoc.Z, QueuedCount, RemainingAlive);
 
 	OnGlobalCannonElimination.Broadcast(VictimId, AttackerId, DeathLoc, RemainingAlive);
 }

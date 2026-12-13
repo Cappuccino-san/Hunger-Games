@@ -200,8 +200,14 @@ ALootPickupActor::ALootPickupActor()
 	VisualMeshComponent->SetupAttachment(PickupBounds);
 	VisualMeshComponent->SetMobility(EComponentMobility::Static);
 	VisualMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	VisualMeshComponent->SetGenerateOverlapEvents(false);
 	VisualMeshComponent->SetCanEverAffectNavigation(false);
 	VisualMeshComponent->SetCastShadow(true);
+	VisualMeshComponent->bAffectDistanceFieldLighting = false;
+	VisualMeshComponent->bCastFarShadow = false;
+	VisualMeshComponent->bCastContactShadow = false;
+	VisualMeshComponent->PrimaryComponentTick.bCanEverTick = false;
+	VisualMeshComponent->PrimaryComponentTick.bStartWithTickEnabled = false;
 }
 
 FVector ALootPickupActor::ComputeHalfExtentForItem(const FItemDataRow& ItemRow)

@@ -18,6 +18,11 @@
 
 namespace
 {
+struct FBTTacticalEvalMemory
+{
+	double LastEvalWorldTime = -100.0;
+};
+
 struct FBTCombatEngageMemory
 {
 	float ActionCooldownRemaining = 0.0f;
@@ -125,19 +130,48 @@ EBlackboardNotificationResult UBTDecorator_TacticalState::OnBlackboardKeyValueCh
 UBTService_TributeTacticalEval::UBTService_TributeTacticalEval()
 {
 	NodeName = TEXT("Evaluate Tribute Tactical State");
-	Interval = 0.20f;
+	Interval = Tier0EvalIntervalSeconds;
 	RandomDeviation = 0.0f;
 	bCallTickOnSearchStart = true;
+}
+
+uint16 UBTService_TributeTacticalEval::GetInstanceMemorySize() const
+{
+	return sizeof(FBTTacticalEvalMemory);
 }
 
 void UBTService_TributeTacticalEval::TickNode(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, float DeltaSeconds)
 {
 	Super::TickNode(OwnerComp, NodeMemory, DeltaSeconds);
 
-	if (ATributeAIController* AICon = ResolveTributeAIController(OwnerComp))
+	ATributeAIController* AICon = ResolveTributeAIController(OwnerComp);
+	if (!AICon)
 	{
-		AICon->EvaluateAndSyncTacticalState();
+		return;
 	}
+
+	const ATributeCharacter* Tribute = AICon->GetControlledTribute();
+	const EAISignificanceTier Tier = Tribute ? Tribute->GetAISignificanceTier() : EAISignificanceTier::Tier0_Full60Hz;
+	if (Tier == EAISignificanceTier::Tier2_AbstractedOffscreen)
+	{
+		return;
+	}
+
+	if (FBTTacticalEvalMemory* Mem = reinterpret_cast<FBTTacticalEvalMemory*>(NodeMemory))
+	{
+		const UWorld* World = AICon->GetWorld();
+		const double NowSec = World ? World->GetTimeSeconds() : 0.0;
+		const float MinInterval =
+		    (Tier == EAISignificanceTier::Tier1_Throttled10Hz) ? Tier1EvalIntervalSeconds : Tier0EvalIntervalSeconds;
+		// Enforce widened Tier-1 eval cadence (0.50 s) and prevent search-start re-entry thrashing
+		if (World && (NowSec - Mem->LastEvalWorldTime) < (MinInterval - 0.02f))
+		{
+			return;
+		}
+		Mem->LastEvalWorldTime = NowSec;
+	}
+
+	AICon->EvaluateAndSyncTacticalState();
 }
 
 // ============================================================================

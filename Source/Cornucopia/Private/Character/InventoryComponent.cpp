@@ -700,17 +700,12 @@ bool UInventoryComponent::SpawnDroppedLootActor(FName CanonicalId, const FItemDa
 	return true;
 }
 
-int32 UInventoryComponent::SpawnAftermathLootPack(const FVector& DeathLocation, int32 MaxDroppedActors)
+bool UInventoryComponent::ExtractAftermathLootDrops(int32 MaxDroppedActors, TArray<FInventoryItemSlot>& OutDrops)
 {
-	if (bAftermathLootDropped)
+	OutDrops.Reset();
+	if (bAftermathLootDropped || MaxDroppedActors <= 0)
 	{
-		return LastAftermathDroppedCount;
-	}
-
-	UWorld* World = GetWorld();
-	if (!World || MaxDroppedActors <= 0)
-	{
-		return 0;
+		return false;
 	}
 
 	// Build prioritized list of items to drop (Equipped Weapon > Other Weapons > Matching Ammo > Medical > Consumable >
@@ -824,52 +819,10 @@ int32 UInventoryComponent::SpawnAftermathLootPack(const FVector& DeathLocation, 
 	}
 
 	const int32 NumToDrop = FMath::Min(MaxDroppedActors, DropCandidates.Num());
-	const AActor* OwnerActor = GetOwner();
-	const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>();
-
-	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CornucopiaAftermathLootSnap), /*bTraceComplex=*/true);
-	if (OwnerActor)
-	{
-		TraceParams.AddIgnoredActor(OwnerActor);
-	}
-
-	int32 SpawnedCount = 0;
+	OutDrops.Reserve(NumToDrop);
 	for (int32 i = 0; i < NumToDrop; ++i)
 	{
-		const FInventoryItemSlot& Slot = DropCandidates[i];
-		const float AngleRad = (static_cast<float>(i) / static_cast<float>(FMath::Max(1, NumToDrop))) * UE_TWO_PI;
-		const float ScatterRadiusCm = (NumToDrop == 1) ? 45.0f : 72.0f;
-		const FVector DropXY(DeathLocation.X + FMath::Cos(AngleRad) * ScatterRadiusCm,
-		                     DeathLocation.Y + FMath::Sin(AngleRad) * ScatterRadiusCm, DeathLocation.Z);
-
-		const FVector HalfExtent = ALootPickupActor::ComputeHalfExtentForItem(Slot.ItemRow);
-		float GroundZ = static_cast<float>(DeathLocation.Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
-		if (ArenaGen && !ArenaGen->GetTerrainChunks().IsEmpty())
-		{
-			GroundZ = ArenaGen->SampleHeightAtWorldXY(static_cast<float>(DropXY.X), static_cast<float>(DropXY.Y));
-		}
-
-		FHitResult GroundHit;
-		if (World->LineTraceSingleByChannel(GroundHit, FVector(DropXY.X, DropXY.Y, GroundZ + 1200.0f),
-		                                    FVector(DropXY.X, DropXY.Y, GroundZ - 1200.0f), ECC_WorldStatic,
-		                                    TraceParams) &&
-		    !GroundHit.bStartPenetrating)
-		{
-			GroundZ = static_cast<float>(GroundHit.ImpactPoint.Z);
-		}
-
-		const FTransform SpawnXform(FRotator(0.0f, FMath::RadiansToDegrees(AngleRad), 0.0f),
-		                            FVector(DropXY.X, DropXY.Y, GroundZ + HalfExtent.Z));
-		ALootPickupActor* Dropped =
-		    World->SpawnActorDeferred<ALootPickupActor>(ALootPickupActor::StaticClass(), SpawnXform, nullptr, nullptr,
-		                                                ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-		if (Dropped)
-		{
-			Dropped->FinishSpawning(SpawnXform);
-			Dropped->InitializeFromItemRow(Slot.ItemId, Slot.ItemRow, FMath::Max(1, Slot.Quantity), INDEX_NONE,
-			                               HalfExtent, 0.0f, nullptr);
-			++SpawnedCount;
-		}
+		OutDrops.Add(DropCandidates[i]);
 	}
 
 	Items.Reset();
@@ -879,10 +832,93 @@ int32 UInventoryComponent::SpawnAftermathLootPack(const FVector& DeathLocation, 
 	}
 	ActiveQuickSlotIndex = INDEX_NONE;
 	bAftermathLootDropped = true;
-	LastAftermathDroppedCount = SpawnedCount;
+	LastAftermathDroppedCount = NumToDrop;
 	RecalculateAndSyncEncumbrance();
 	OnInventoryChanged.Broadcast();
 
+	return !OutDrops.IsEmpty();
+}
+
+ALootPickupActor* UInventoryComponent::SpawnSingleAftermathLootDrop(UWorld* World, const FVector& DeathLocation,
+                                                                    const FInventoryItemSlot& Slot, int32 DropIndex,
+                                                                    int32 TotalDrops, const AActor* IgnoredActor)
+{
+	if (!World || Slot.ItemId.IsNone())
+	{
+		return nullptr;
+	}
+
+	const int32 SafeTotal = FMath::Max(1, TotalDrops);
+	const float AngleRad = (static_cast<float>(DropIndex) / static_cast<float>(SafeTotal)) * UE_TWO_PI;
+	const float ScatterRadiusCm = (SafeTotal == 1) ? 45.0f : 72.0f;
+	const FVector DropXY(DeathLocation.X + FMath::Cos(AngleRad) * ScatterRadiusCm,
+	                     DeathLocation.Y + FMath::Sin(AngleRad) * ScatterRadiusCm, DeathLocation.Z);
+
+	const FVector HalfExtent = ALootPickupActor::ComputeHalfExtentForItem(Slot.ItemRow);
+	float GroundZ = static_cast<float>(DeathLocation.Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
+	const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>();
+	if (ArenaGen && !ArenaGen->GetTerrainChunks().IsEmpty())
+	{
+		GroundZ = ArenaGen->SampleHeightAtWorldXY(static_cast<float>(DropXY.X), static_cast<float>(DropXY.Y));
+	}
+
+	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CornucopiaAftermathLootSnap), /*bTraceComplex=*/true);
+	if (IgnoredActor)
+	{
+		TraceParams.AddIgnoredActor(IgnoredActor);
+	}
+
+	FHitResult GroundHit;
+	if (World->LineTraceSingleByChannel(GroundHit, FVector(DropXY.X, DropXY.Y, GroundZ + 1200.0f),
+	                                    FVector(DropXY.X, DropXY.Y, GroundZ - 1200.0f), ECC_WorldStatic, TraceParams) &&
+	    !GroundHit.bStartPenetrating)
+	{
+		GroundZ = static_cast<float>(GroundHit.ImpactPoint.Z);
+	}
+
+	const FTransform SpawnXform(FRotator(0.0f, FMath::RadiansToDegrees(AngleRad), 0.0f),
+	                            FVector(DropXY.X, DropXY.Y, GroundZ + HalfExtent.Z));
+	ALootPickupActor* Dropped = World->SpawnActorDeferred<ALootPickupActor>(
+	    ALootPickupActor::StaticClass(), SpawnXform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Dropped)
+	{
+		Dropped->FinishSpawning(SpawnXform);
+		Dropped->InitializeFromItemRow(Slot.ItemId, Slot.ItemRow, FMath::Max(1, Slot.Quantity), INDEX_NONE, HalfExtent,
+		                               0.0f, nullptr);
+	}
+	return Dropped;
+}
+
+int32 UInventoryComponent::SpawnAftermathLootPack(const FVector& DeathLocation, int32 MaxDroppedActors)
+{
+	if (bAftermathLootDropped)
+	{
+		return LastAftermathDroppedCount;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World || MaxDroppedActors <= 0)
+	{
+		return 0;
+	}
+
+	TArray<FInventoryItemSlot> Drops;
+	if (!ExtractAftermathLootDrops(MaxDroppedActors, Drops))
+	{
+		return 0;
+	}
+
+	const AActor* OwnerActor = GetOwner();
+	int32 SpawnedCount = 0;
+	for (int32 i = 0; i < Drops.Num(); ++i)
+	{
+		if (SpawnSingleAftermathLootDrop(World, DeathLocation, Drops[i], i, Drops.Num(), OwnerActor))
+		{
+			++SpawnedCount;
+		}
+	}
+
+	LastAftermathDroppedCount = SpawnedCount;
 	return SpawnedCount;
 }
 

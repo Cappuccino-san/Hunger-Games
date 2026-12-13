@@ -267,7 +267,13 @@ UHierarchicalInstancedStaticMeshComponent* AArenaBiomeScatterActor::CreateConfig
 		}
 	}
 
-	// Enforce strict HISM distance culling per foliage/prop tier
+	// Enforce strict HISM distance culling per foliage/prop tier and strip unnecessary DF/contact shadow overhead
+	HISM->SetGenerateOverlapEvents(false);
+	HISM->bAffectDistanceFieldLighting = false;
+	HISM->bCastFarShadow = false;
+	HISM->bCastContactShadow = false;
+	HISM->PrimaryComponentTick.bCanEverTick = false;
+	HISM->PrimaryComponentTick.bStartWithTickEnabled = false;
 	switch (Spec.CullTier)
 	{
 	case EBiomePropCullTier::GroundCover:

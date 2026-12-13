@@ -495,7 +495,7 @@ public:
 	int32 GetTributeId() const { return TributeId; }
 
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
-	void SetIsAISimulatedTribute(bool bInAISimulated) { bIsAISimulatedTribute = bInAISimulated; }
+	void SetIsAISimulatedTribute(bool bInAISimulated);
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|AI")
 	bool IsAISimulatedTribute() const { return bIsAISimulatedTribute; }
@@ -592,6 +592,7 @@ protected:
 	float CameraInterpSpeed = 12.0f;
 
 private:
+	void ConfigureComponentsForControlMode(bool bIsAIControlled);
 	void TryHydrateCharacterMesh();
 	void BuildFallbackSilhouetteMesh();
 	void UpdateFallbackVisualPose(float DeltaSeconds);

@@ -44,6 +44,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
@@ -287,8 +288,11 @@ ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer
 	FallbackBodyMesh->SetupAttachment(RootComponent);
 	FallbackBodyMesh->SetRelativeLocation(FVector(0.0f, 0.0f, -DefaultCapsuleHalfHeightCm));
 	FallbackBodyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FallbackBodyMesh->SetGenerateOverlapEvents(false);
 	FallbackBodyMesh->SetCastShadow(true);
 	FallbackBodyMesh->SetVisibility(false);
+	FallbackBodyMesh->PrimaryComponentTick.bCanEverTick = false;
+	FallbackBodyMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
 
 	// Soft references to local GASP hydration targets (only resolved if present on disk; never break clean clones)
 	PreferredGASPSkeletalMeshPath = FSoftObjectPath(
@@ -400,13 +404,63 @@ void ATributeCharacter::BeginPlay()
 
 	TryHydrateCharacterMesh();
 	RefreshMovementRotationPolicy();
+	ConfigureComponentsForControlMode(bIsAISimulatedTribute || (GetController() != nullptr && !IsPlayerControlled()));
+}
+
+void ATributeCharacter::SetIsAISimulatedTribute(bool bInAISimulated)
+{
+	bIsAISimulatedTribute = bInAISimulated;
+	ConfigureComponentsForControlMode(bIsAISimulatedTribute);
+}
+
+void ATributeCharacter::ConfigureComponentsForControlMode(bool bIsAIControlled)
+{
+	if (CameraBoom)
+	{
+		if (bIsAIControlled)
+		{
+			CameraBoom->bDoCollisionTest = false;
+			CameraBoom->bEnableCameraLag = false;
+			CameraBoom->SetComponentTickEnabled(false);
+			CameraBoom->Deactivate();
+		}
+		else
+		{
+			CameraBoom->bDoCollisionTest = true;
+			CameraBoom->bEnableCameraLag = true;
+			CameraBoom->Activate(false);
+			CameraBoom->SetComponentTickEnabled(true);
+		}
+	}
+
+	if (FollowCamera)
+	{
+		if (bIsAIControlled)
+		{
+			FollowCamera->SetComponentTickEnabled(false);
+			FollowCamera->Deactivate();
+		}
+		else
+		{
+			FollowCamera->Activate(false);
+			FollowCamera->SetComponentTickEnabled(true);
+		}
+	}
+
+	if (FallbackBodyMesh)
+	{
+		FallbackBodyMesh->SetComponentTickEnabled(false);
+	}
 }
 
 void ATributeCharacter::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
 
-	if (IsValid(NewController) && !NewController->IsPlayerController() && !bIsTrainingDummy)
+	const bool bIsAIController = IsValid(NewController) && !NewController->IsPlayerController();
+	ConfigureComponentsForControlMode(bIsAIController || bIsAISimulatedTribute);
+
+	if (bIsAIController && !bIsTrainingDummy)
 	{
 		if (UWorld* World = GetWorld())
 		{
@@ -768,7 +822,7 @@ void ATributeCharacter::Tick(float DeltaSeconds)
 
 void ATributeCharacter::UpdateCameraTargets(float DeltaSeconds)
 {
-	if (!CameraBoom || !FollowCamera)
+	if (bIsAISimulatedTribute || !IsPlayerControlled() || !CameraBoom || !FollowCamera)
 	{
 		return;
 	}
@@ -830,6 +884,10 @@ void ATributeCharacter::UpdateCameraTargets(float DeltaSeconds)
 void ATributeCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
 	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	if (bIsAISimulatedTribute || !IsPlayerControlled())
+	{
+		return;
+	}
 	// Counter-offset camera boom upward by the exact capsule shrink so world-space camera Z interpolates smoothly
 	CrouchCameraHeightOffsetZ += ScaledHalfHeightAdjust;
 	if (CameraBoom)
@@ -841,6 +899,10 @@ void ATributeCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHe
 void ATributeCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
 	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	if (bIsAISimulatedTribute || !IsPlayerControlled())
+	{
+		return;
+	}
 	CrouchCameraHeightOffsetZ -= ScaledHalfHeightAdjust;
 	if (CameraBoom)
 	{
@@ -1981,10 +2043,33 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 		DrawnArrowMesh->SetVisibility(false);
 	}
 
-	// Drop fallen enemy's equipped weapon, matching ammo, and carried loot so the player can loot them with [E]
+	// Drop fallen enemy's equipped weapon, matching ammo, and carried loot so the player can loot them with [E].
+	// For Tier-2 offscreen bots, route through UAISignificanceSubsystem's <= 1 actor/frame queue to prevent bursts.
 	if (InventoryComponent && !IsPlayerControlled())
 	{
-		InventoryComponent->SpawnAftermathLootPack(GetActorLocation(), /*MaxDroppedActors=*/4);
+		const bool bIsTier2Offscreen =
+		    bIsAISimulatedTribute && (CurrentAISignificanceTier == EAISignificanceTier::Tier2_AbstractedOffscreen);
+		if (bIsTier2Offscreen)
+		{
+			if (UWorld* World = GetWorld())
+			{
+				if (UAISignificanceSubsystem* AISig = World->GetSubsystem<UAISignificanceSubsystem>())
+				{
+					if (!AISig->IsExecutingOffscreenStrike())
+					{
+						AISig->EnqueueAftermathLoot(this, GetActorLocation(), /*MaxDroppedActors=*/3);
+					}
+				}
+				else
+				{
+					InventoryComponent->SpawnAftermathLootPack(GetActorLocation(), /*MaxDroppedActors=*/3);
+				}
+			}
+		}
+		else
+		{
+			InventoryComponent->SpawnAftermathLootPack(GetActorLocation(), /*MaxDroppedActors=*/4);
+		}
 	}
 	DestroyEquippedWeaponVisual();
 
@@ -2766,6 +2851,10 @@ void ATributeCharacter::HandleQuickSlotPressed(int32 SlotIndex)
 void ATributeCharacter::SetTributeId(int32 InTributeId)
 {
 	TributeId = InTributeId;
+	if (AbilitySystemComponent)
+	{
+		AbilitySystemComponent->ApplyVitalsDecayStaggerForTributeId(TributeId);
+	}
 	if (TributeId >= 0 && !bIsTrainingDummy)
 	{
 		if (UWorld* World = GetWorld())
@@ -2952,9 +3041,13 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 	{
 		EquippedWeaponMesh = NewObject<UDynamicMeshComponent>(this, TEXT("EquippedWeaponMesh_Runtime"));
 		EquippedWeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		EquippedWeaponMesh->SetGenerateOverlapEvents(false);
 		EquippedWeaponMesh->SetCanEverAffectNavigation(false);
 		EquippedWeaponMesh->SetCastShadow(true);
+		EquippedWeaponMesh->PrimaryComponentTick.bCanEverTick = false;
+		EquippedWeaponMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
 		EquippedWeaponMesh->RegisterComponent();
+		EquippedWeaponMesh->SetComponentTickEnabled(false);
 	}
 
 	// Attach to SkeletalMesh hand/weapon socket if hydrated (RecurveBow -> left bow-hand, melee/sling -> right hand)
@@ -3179,9 +3272,13 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 		{
 			BowStringMesh = NewObject<UDynamicMeshComponent>(this, TEXT("BowStringMesh_Runtime"));
 			BowStringMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			BowStringMesh->SetGenerateOverlapEvents(false);
 			BowStringMesh->SetCanEverAffectNavigation(false);
 			BowStringMesh->SetCastShadow(false);
+			BowStringMesh->PrimaryComponentTick.bCanEverTick = false;
+			BowStringMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
 			BowStringMesh->RegisterComponent();
+			BowStringMesh->SetComponentTickEnabled(false);
 		}
 		BowStringMesh->AttachToComponent(EquippedWeaponMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 		BowStringMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
@@ -3195,9 +3292,13 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 		{
 			DrawnArrowMesh = NewObject<UDynamicMeshComponent>(this, TEXT("DrawnArrowMesh_Runtime"));
 			DrawnArrowMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			DrawnArrowMesh->SetGenerateOverlapEvents(false);
 			DrawnArrowMesh->SetCanEverAffectNavigation(false);
 			DrawnArrowMesh->SetCastShadow(true);
+			DrawnArrowMesh->PrimaryComponentTick.bCanEverTick = false;
+			DrawnArrowMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
 			DrawnArrowMesh->RegisterComponent();
+			DrawnArrowMesh->SetComponentTickEnabled(false);
 
 			// Build crisp broadhead arrow (76 cm shaft, crimson cross-fletching, steel broadhead point)
 			// Local origin X = 0 sits at the rear string nock; tip extends forward along +X to X = +76 cm.
@@ -3826,11 +3927,17 @@ void ATributeCharacter::UpdateAllianceBodyTint(float DeltaSeconds)
 				if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(
 				        nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
 				{
-					if (UMaterialInstanceDynamic* BodyMID = UMaterialInstanceDynamic::Create(BaseMat, this))
+					// Only assign fallback MID onto SkeletalMesh when its parent material supports SkeletalMesh usage
+					// (prevents mid-match RenderThread shader-fallback hitches on TutorialTPP).
+					const UMaterial* ParentMat = BaseMat->GetMaterial();
+					if (ParentMat && ParentMat->bUsedWithSkeletalMesh)
 					{
-						CharMesh->SetMaterial(0, BodyMID);
-						AllianceTintMaterials.Add(BodyMID);
-						AllianceTintParamNames.Add(FName(TEXT("Color")));
+						if (UMaterialInstanceDynamic* BodyMID = UMaterialInstanceDynamic::Create(BaseMat, this))
+						{
+							CharMesh->SetMaterial(0, BodyMID);
+							AllianceTintMaterials.Add(BodyMID);
+							AllianceTintParamNames.Add(FName(TEXT("Color")));
+						}
 					}
 				}
 			}

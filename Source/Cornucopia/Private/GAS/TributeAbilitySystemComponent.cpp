@@ -68,17 +68,6 @@ FBiomeEnvironmentSample MakeDefaultBiomeEnvironment(EBiomeArchetype BiomeType)
 	return Sample;
 }
 
-void AddMMCModifier(UGameplayEffect* Effect, const FGameplayAttribute& Attribute,
-                    TSubclassOf<UGameplayModMagnitudeCalculation> CalcClass)
-{
-	FGameplayModifierInfo ModInfo;
-	ModInfo.Attribute = Attribute;
-	ModInfo.ModifierOp = EGameplayModOp::Additive;
-	FCustomCalculationBasedFloat CustomCalc;
-	CustomCalc.CalculationClassMagnitude = CalcClass;
-	ModInfo.ModifierMagnitude = FGameplayEffectModifierMagnitude(CustomCalc);
-	Effect->Modifiers.Add(ModInfo);
-}
 } // namespace
 
 UTributeAbilitySystemComponent::UTributeAbilitySystemComponent()
@@ -86,10 +75,21 @@ UTributeAbilitySystemComponent::UTributeAbilitySystemComponent()
 	PrimaryComponentTick.bCanEverTick = true;
 }
 
+void UTributeAbilitySystemComponent::TickComponent(float DeltaTime, ELevelTick TickType,
+                                                   FActorComponentTickFunction* ThisTickFunction)
+{
+	if (bPendingStaggeredVitalsStart)
+	{
+		TickPendingVitalsDecayStart();
+	}
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+}
+
 void UTributeAbilitySystemComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (UWorld* World = GetWorld())
 	{
+		World->GetTimerManager().ClearTimer(VitalsStaggerTimerHandle);
 		World->GetTimerManager().ClearTimer(ExhaustedTimerHandle);
 		World->GetTimerManager().ClearTimer(PoiseBrokenTimerHandle);
 		World->GetTimerManager().ClearTimer(ParryStaggerTimerHandle);
@@ -132,21 +132,8 @@ void UTributeAbilitySystemComponent::EnsureEffectTemplatesCreated()
 		VitalsDecayEffectTemplate->Period = FScalableFloat(VitalsTickPeriodSeconds);
 		VitalsDecayEffectTemplate->bExecutePeriodicEffectOnApplication = false;
 
-		AddMMCModifier(VitalsDecayEffectTemplate, UTributeAttributeSet::GetHydrationAttribute(),
-		               UMMC_HydrationDecay::StaticClass());
-		AddMMCModifier(VitalsDecayEffectTemplate, UTributeAttributeSet::GetNutritionAttribute(),
-		               UMMC_NutritionDecay::StaticClass());
-		AddMMCModifier(VitalsDecayEffectTemplate, UTributeAttributeSet::GetBodyTempAttribute(),
-		               UMMC_BodyTempDelta::StaticClass());
-		AddMMCModifier(VitalsDecayEffectTemplate, UTributeAttributeSet::GetStaminaAttribute(),
-		               UMMC_StaminaDelta::StaticClass());
-		AddMMCModifier(VitalsDecayEffectTemplate, UTributeAttributeSet::GetPoiseAttribute(),
-		               UMMC_PoiseRegen::StaticClass());
-		AddMMCModifier(VitalsDecayEffectTemplate, UTributeAttributeSet::GetBleedRateAttribute(),
-		               UMMC_BleedDecay::StaticClass());
-		AddMMCModifier(VitalsDecayEffectTemplate, UTributeAttributeSet::GetToxicityAttribute(),
-		               UMMC_ToxicityClearance::StaticClass());
-
+		// Single consolidated GAS ExecutionCalculation applies all 7 §2.2 survival vital deltas + attrition DPS
+		// in one ProcessEvent (eliminating 7x redundant MMC BlueprintNativeEvent + PostGameplayEffectExecute overhead).
 		FGameplayEffectExecutionDefinition AttritionExec;
 		AttritionExec.CalculationClass = UExecCalc_VitalsAttrition::StaticClass();
 		VitalsDecayEffectTemplate->Executions.Add(AttritionExec);
@@ -170,11 +157,57 @@ void UTributeAbilitySystemComponent::EnsureEffectTemplatesCreated()
 			CachedBiomeTable = Cast<UDataTable>(BiomeTablePath.TryLoad());
 		}
 	}
+
+	if (!bBiomeSamplesCached)
+	{
+		for (int32 Idx = 0; Idx < 5; ++Idx)
+		{
+			CachedBiomeSamples[Idx] = MakeDefaultBiomeEnvironment(static_cast<EBiomeArchetype>(Idx));
+		}
+		if (CachedBiomeTable)
+		{
+			TArray<FArenaBiomeRow*> Rows;
+			CachedBiomeTable->GetAllRows<FArenaBiomeRow>(TEXT("CacheBiomeEnvironment"), Rows);
+			for (const FArenaBiomeRow* Row : Rows)
+			{
+				if (Row)
+				{
+					const int32 BiomeIdx = static_cast<int32>(Row->BiomeType);
+					if (BiomeIdx >= 0 && BiomeIdx < 5)
+					{
+						FBiomeEnvironmentSample& Sample = CachedBiomeSamples[BiomeIdx];
+						Sample.BiomeType = Row->BiomeType;
+						Sample.AmbientTempC = Row->AmbientTempC;
+						Sample.HydrationDrainMult = Row->HydrationDrainMult;
+						Sample.StandardToxicWaterChance = Row->StandardToxicWaterChance;
+						Sample.QuarterQuellToxicWaterChance = Row->QuarterQuellToxicWaterChance;
+					}
+				}
+			}
+		}
+		bBiomeSamplesCached = true;
+	}
 }
 
-void UTributeAbilitySystemComponent::StartVitalsDecayEffect()
+float UTributeAbilitySystemComponent::ComputeVitalsStaggerDelaySeconds(int32 InTributeId)
 {
-	if (ActiveVitalsDecayHandle.IsValid())
+	if (InTributeId <= 0)
+	{
+		return 0.0f;
+	}
+
+	const int32 Slot = InTributeId % VitalsStaggerSlotCount;
+	if (Slot <= 0)
+	{
+		return 0.0f;
+	}
+
+	return (static_cast<float>(Slot) / static_cast<float>(VitalsStaggerSlotCount)) * VitalsTickPeriodSeconds;
+}
+
+void UTributeAbilitySystemComponent::ApplyVitalsDecayEffectNow()
+{
+	if (ActiveVitalsDecayHandle.IsValid() || HasMatchingGameplayTag(CornucopiaTags::State_Dead))
 	{
 		return;
 	}
@@ -191,8 +224,94 @@ void UTributeAbilitySystemComponent::StartVitalsDecayEffect()
 	ActiveVitalsDecayHandle = ApplyGameplayEffectSpecToSelf(Spec);
 }
 
+void UTributeAbilitySystemComponent::TickPendingVitalsDecayStart()
+{
+	if (!bPendingStaggeredVitalsStart)
+	{
+		return;
+	}
+
+	if (HasMatchingGameplayTag(CornucopiaTags::State_Dead))
+	{
+		bPendingStaggeredVitalsStart = false;
+		return;
+	}
+
+	if (GFrameCounter >= PendingVitalsStartFrame)
+	{
+		bPendingStaggeredVitalsStart = false;
+		ApplyVitalsDecayEffectNow();
+	}
+}
+
+void UTributeAbilitySystemComponent::StartVitalsDecayEffect()
+{
+	bVitalsDecayRequested = true;
+	if (ActiveVitalsDecayHandle.IsValid() || bPendingStaggeredVitalsStart)
+	{
+		return;
+	}
+
+	int32 OwnerTributeId = INDEX_NONE;
+	if (const ATributeCharacter* Tribute = Cast<ATributeCharacter>(GetAvatarActor()))
+	{
+		OwnerTributeId = Tribute->GetTributeId();
+	}
+
+	AppliedVitalsStaggerTributeId = OwnerTributeId;
+
+	if (OwnerTributeId > 0)
+	{
+		// Frame-counter stagger guarantees 48 tributes spread strictly across 15 distinct frames even after
+		// a multi-second map-load / terrain-scatter frame (unlike wall-time SetTimer which collapses in one tick).
+		const uint64 FrameSlot = static_cast<uint64>(OwnerTributeId % VitalsStaggerFrameSpan);
+		PendingVitalsStartFrame = GFrameCounter + 2ULL + FrameSlot;
+		bPendingStaggeredVitalsStart = true;
+		return;
+	}
+
+	ApplyVitalsDecayEffectNow();
+}
+
+void UTributeAbilitySystemComponent::ApplyVitalsDecayStaggerForTributeId(int32 InTributeId)
+{
+	if (InTributeId <= 0 || AppliedVitalsStaggerTributeId == InTributeId ||
+	    HasMatchingGameplayTag(CornucopiaTags::State_Dead))
+	{
+		return;
+	}
+
+	const bool bWasActiveOrPending =
+	    bVitalsDecayRequested || bPendingStaggeredVitalsStart || ActiveVitalsDecayHandle.IsValid();
+	AppliedVitalsStaggerTributeId = InTributeId;
+	if (!bWasActiveOrPending)
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(VitalsStaggerTimerHandle);
+	}
+	if (ActiveVitalsDecayHandle.IsValid())
+	{
+		RemoveActiveGameplayEffect(ActiveVitalsDecayHandle);
+		ActiveVitalsDecayHandle.Invalidate();
+	}
+
+	const uint64 FrameSlot = static_cast<uint64>(InTributeId % VitalsStaggerFrameSpan);
+	PendingVitalsStartFrame = GFrameCounter + 2ULL + FrameSlot;
+	bPendingStaggeredVitalsStart = true;
+}
+
 void UTributeAbilitySystemComponent::StopVitalsDecayEffect()
 {
+	bVitalsDecayRequested = false;
+	bPendingStaggeredVitalsStart = false;
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(VitalsStaggerTimerHandle);
+	}
 	if (ActiveVitalsDecayHandle.IsValid())
 	{
 		RemoveActiveGameplayEffect(ActiveVitalsDecayHandle);
@@ -411,22 +530,12 @@ FBiomeEnvironmentSample UTributeAbilitySystemComponent::SampleBiomeEnvironmentAt
 		}
 	}
 
-	if (CachedBiomeTable)
+	if (bBiomeSamplesCached)
 	{
-		TArray<FArenaBiomeRow*> Rows;
-		CachedBiomeTable->GetAllRows<FArenaBiomeRow>(TEXT("SampleBiomeEnvironment"), Rows);
-		for (const FArenaBiomeRow* Row : Rows)
+		const int32 BiomeIdx = static_cast<int32>(BiomeType);
+		if (BiomeIdx >= 0 && BiomeIdx < 5)
 		{
-			if (Row && Row->BiomeType == BiomeType)
-			{
-				FBiomeEnvironmentSample Sample;
-				Sample.BiomeType = Row->BiomeType;
-				Sample.AmbientTempC = Row->AmbientTempC;
-				Sample.HydrationDrainMult = Row->HydrationDrainMult;
-				Sample.StandardToxicWaterChance = Row->StandardToxicWaterChance;
-				Sample.QuarterQuellToxicWaterChance = Row->QuarterQuellToxicWaterChance;
-				return Sample;
-			}
+			return CachedBiomeSamples[BiomeIdx];
 		}
 	}
 

@@ -103,6 +103,8 @@ class CORNUCOPIA_API UTributeAbilitySystemComponent : public UAbilitySystemCompo
 
 public:
 	static constexpr float VitalsTickPeriodSeconds = 0.25f;
+	static constexpr int32 VitalsStaggerSlotCount = 48;
+	static constexpr int32 VitalsStaggerFrameSpan = 15; // Spread 48 bots across 15 frames (~0.25 s @ 60 FPS)
 	static constexpr float StaminaRegenDelaySeconds = 1.2f;
 	static constexpr float PoiseRegenDelaySeconds = 2.5f;
 	static constexpr float ExhaustedDurationSeconds = 2.0f;
@@ -116,14 +118,31 @@ public:
 	UTributeAbilitySystemComponent();
 
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
+	                           FActorComponentTickFunction* ThisTickFunction) override;
 
 	/** Grants all default [M2.03] combat GAS abilities once (Melee, Block/Parry, Bow/Sling, Throw, Dodge). */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
 	void GrantDefaultCombatAbilities();
 
-	/** Starts the infinite periodic Vitals/Toxicity decay GameplayEffect (0.25 s period). Idempotent. */
+	/** Starts the infinite periodic Vitals/Toxicity decay GameplayEffect (0.25 s period), staggered by TributeId.
+	 * Idempotent. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|GAS")
 	void StartVitalsDecayEffect();
+
+	/** Deterministically phase-staggers the periodic 0.25 s Vitals Decay timer by TributeId to avoid 48-bot lockstep
+	 * spikes (immune to long load/scatter frames via GFrameCounter). */
+	void ApplyVitalsDecayStaggerForTributeId(int32 InTributeId);
+
+	/** Advances frame-based staggered vitals start (safe to invoke from UAISignificanceSubsystem even on Tier-2 bots).
+	 */
+	void TickPendingVitalsDecayStart();
+
+	bool IsPendingVitalsDecayStart() const { return bPendingStaggeredVitalsStart; }
+
+	/** Computes the deterministic [0, VitalsTickPeriodSeconds) phase delay for a given TributeId (0.0 s for ID <= 0).
+	 */
+	static float ComputeVitalsStaggerDelaySeconds(int32 InTributeId);
 
 	/** Stops the periodic Vitals/Toxicity decay GameplayEffect (e.g. on elimination). */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|GAS")
@@ -223,6 +242,7 @@ public:
 
 private:
 	void EnsureEffectTemplatesCreated();
+	void ApplyVitalsDecayEffectNow();
 	void ClearExhaustedState();
 	void ClearPoiseBrokenState();
 	void ClearParryStaggerState();
@@ -238,15 +258,23 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UDataTable> CachedBiomeTable;
 
+	FBiomeEnvironmentSample CachedBiomeSamples[5];
+	bool bBiomeSamplesCached = false;
+
 	FActiveGameplayEffectHandle ActiveVitalsDecayHandle;
 	FActiveGameplayEffectHandle ActiveTokenEffectHandle;
 	FGameplayTag ActiveTokenTag;
 
+	FTimerHandle VitalsStaggerTimerHandle;
 	FTimerHandle ExhaustedTimerHandle;
 	FTimerHandle PoiseBrokenTimerHandle;
 	FTimerHandle ParryStaggerTimerHandle;
 	FTimerHandle InCombatTimerHandle;
 
+	int32 AppliedVitalsStaggerTributeId = INDEX_NONE;
+	uint64 PendingVitalsStartFrame = 0;
+	bool bPendingStaggeredVitalsStart = false;
+	bool bVitalsDecayRequested = false;
 	bool bDefaultCombatAbilitiesGranted = false;
 
 	double LastStaminaSpendWorldTime = -100.0;

@@ -24,7 +24,12 @@ AArenaTerrainChunk::AArenaTerrainChunk()
 	DynamicMeshComponent->bUseAsyncCooking = true;
 	DynamicMeshComponent->bEnableComplexCollision = true;
 	DynamicMeshComponent->bDeferCollisionUpdates = true;
+	DynamicMeshComponent->SetGenerateOverlapEvents(false);
 	DynamicMeshComponent->SetCastShadow(true);
+	DynamicMeshComponent->bCastFarShadow = false;
+	DynamicMeshComponent->bCastContactShadow = false;
+	DynamicMeshComponent->PrimaryComponentTick.bCanEverTick = false;
+	DynamicMeshComponent->PrimaryComponentTick.bStartWithTickEnabled = false;
 }
 
 void AArenaTerrainChunk::InitializeChunkMesh(const FIntPoint& InChunkCoord, UE::Geometry::FDynamicMesh3&& InMesh,

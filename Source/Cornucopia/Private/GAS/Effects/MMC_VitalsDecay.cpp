@@ -254,15 +254,122 @@ void UExecCalc_VitalsAttrition::Execute_Implementation(const FGameplayEffectCust
 	}
 
 	const float PeriodSec = FMath::Max(0.01f, ExecutionParams.GetOwningSpec().GetPeriod());
+	const ATributeCharacter* Tribute = Cast<ATributeCharacter>(TargetASC->GetAvatarActor());
+	const UCharacterMovementComponent* MoveComp = Tribute ? Tribute->GetCharacterMovement() : nullptr;
+	const float Speed2D = MoveComp ? static_cast<float>(MoveComp->Velocity.Size2D()) : 0.0f;
+	const bool bIsSprinting = Tribute && !TargetASC->HasMatchingGameplayTag(CornucopiaTags::State_Exhausted) &&
+	                          Tribute->IsSprinting() && MoveComp && !MoveComp->IsFalling() &&
+	                          Speed2D > (ATributeCharacter::WalkSpeedCmPerSec * 0.5f);
 
-	// §2.2 Survival Attrition DPS channels:
-	const float BleedDPS = FMath::Max(0.0f, Attrs->GetBleedRate());
+	// Sample biome once per periodic tick (O(1) cached table lookup)
+	const FVector Loc = Tribute ? Tribute->GetActorLocation() : FVector::ZeroVector;
+	const FBiomeEnvironmentSample Env = TargetASC->SampleBiomeEnvironmentAtLocation(Loc);
+
+	auto EmitDelta = [&OutExecutionOutput](const FGameplayAttribute& Attr, float Delta)
+	{
+		if (!FMath::IsNearlyZero(Delta))
+		{
+			OutExecutionOutput.AddOutputModifier(FGameplayModifierEvaluatedData(Attr, EGameplayModOp::Additive, Delta));
+		}
+	};
+
+	// 1. Hydration decay (§2.2)
+	const float CurrentHydration = Attrs->GetHydration();
+	if (CurrentHydration > 0.0f)
+	{
+		const float HydSprintMult = bIsSprinting ? 1.5f : 1.0f;
+		const float HeatstrokeMult = Attrs->IsHeatstroked() ? 2.0f : 1.0f;
+		const float TokenHydMult = FMath::Clamp(Attrs->GetHydrationDrainRate(), UTributeAttributeSet::MinTokenScalar,
+		                                        UTributeAttributeSet::MaxTokenScalar);
+		const float HydDelta = -UMMC_VitalsDecay::BaseHydrationDrainPerSec * Env.HydrationDrainMult * TokenHydMult *
+		                       HydSprintMult * HeatstrokeMult * PeriodSec;
+		EmitDelta(UTributeAttributeSet::GetHydrationAttribute(), HydDelta);
+	}
+
+	// 2. Nutrition decay (§2.2: -0.085 * (1 + 0.35 * IsSprinting))
+	const float CurrentNutrition = Attrs->GetNutrition();
+	if (CurrentNutrition > 0.0f)
+	{
+		const float NutSprintMult = bIsSprinting ? 1.35f : 1.0f;
+		const float NutDelta = -UMMC_VitalsDecay::BaseNutritionDrainPerSec * NutSprintMult * PeriodSec;
+		EmitDelta(UTributeAttributeSet::GetNutritionAttribute(), NutDelta);
+	}
+
+	// 3. BodyTemp convergence toward ambient biome + clothing + fire warmth
+	{
+		const float AmbientOffset = (Env.AmbientTempC - 20.0f) * 0.22f;
+		const float TargetTempC =
+		    FMath::Clamp(UTributeAttributeSet::DefaultBodyTempC + AmbientOffset + TargetASC->GetClothingThermalModC() +
+		                     TargetASC->GetFireProximityThermalModC(),
+		                 UTributeAttributeSet::MinBodyTempC, UTributeAttributeSet::MaxBodyTempC);
+		const float CurrentTempC = Attrs->GetBodyTemp();
+		const float MaxStepC = UMMC_VitalsDecay::BodyTempConvergenceRatePerSec * PeriodSec;
+		const float DiffC = TargetTempC - CurrentTempC;
+		if (!FMath::IsNearlyZero(DiffC, 1e-4f))
+		{
+			const float TempDelta = (FMath::Abs(DiffC) <= MaxStepC) ? DiffC : (FMath::Sign(DiffC) * MaxStepC);
+			EmitDelta(UTributeAttributeSet::GetBodyTempAttribute(), TempDelta);
+		}
+	}
+
+	// 4. Stamina drain (sprinting) or regen after 1.2 s delay (skip write if already at EffectiveMaxStamina)
+	if (bIsSprinting)
+	{
+		TargetASC->NotifyStaminaSpent();
+		const float TokenSprintMult = FMath::Clamp(Attrs->GetSprintStaminaCost(), UTributeAttributeSet::MinTokenScalar,
+		                                           UTributeAttributeSet::MaxTokenScalar);
+		const float StamDelta = -UMMC_VitalsDecay::BaseSprintStaminaDrainPerSec * TokenSprintMult * PeriodSec;
+		EmitDelta(UTributeAttributeSet::GetStaminaAttribute(), StamDelta);
+	}
+	else if (TargetASC->IsStaminaRegenDelayElapsed())
+	{
+		const float EffectiveMaxStam = Attrs->GetEffectiveMaxStamina();
+		if (Attrs->GetStamina() < EffectiveMaxStam - KINDA_SMALL_NUMBER)
+		{
+			const float HydrationFactor =
+			    (CurrentHydration < UTributeAttributeSet::LowHydrationThreshold) ? 0.70f : 1.0f;
+			const float EncRatio = Attrs->GetEncumbranceRatio();
+			const float EncumbranceFactor = (EncRatio >= 1.0f) ? 0.65f : (EncRatio > 0.75f ? 0.85f : 1.0f);
+			const float StamDelta =
+			    UMMC_VitalsDecay::BaseStaminaRegenPerSec * HydrationFactor * EncumbranceFactor * PeriodSec;
+			EmitDelta(UTributeAttributeSet::GetStaminaAttribute(), StamDelta);
+		}
+	}
+
+	// 5. Poise regen (+22/s * PoiseRegenRate after 2.5 s delay; skip write when already at MaxPoise)
+	if (!TargetASC->HasMatchingGameplayTag(CornucopiaTags::State_PoiseBroken) &&
+	    TargetASC->IsPoiseRegenDelayElapsed() && Attrs->GetPoise() < Attrs->GetMaxPoise() - KINDA_SMALL_NUMBER)
+	{
+		const float TokenPoiseMult = FMath::Clamp(Attrs->GetPoiseRegenRate(), UTributeAttributeSet::MinTokenScalar,
+		                                          UTributeAttributeSet::MaxTokenScalar);
+		const float PoiseDelta = UMMC_VitalsDecay::BasePoiseRegenPerSec * TokenPoiseMult * PeriodSec;
+		EmitDelta(UTributeAttributeSet::GetPoiseAttribute(), PoiseDelta);
+	}
+
+	// 6. Natural BleedRate decay (-0.05/s)
+	const float CurrentBleed = Attrs->GetBleedRate();
+	if (CurrentBleed > KINDA_SMALL_NUMBER)
+	{
+		EmitDelta(UTributeAttributeSet::GetBleedRateAttribute(),
+		          -UMMC_VitalsDecay::BaseBleedNaturalDecayPerSec * PeriodSec);
+	}
+
+	// 7. Natural Toxicity clearance (-0.25/s)
+	const float CurrentToxicity = Attrs->GetToxicity();
+	if (CurrentToxicity > KINDA_SMALL_NUMBER)
+	{
+		EmitDelta(UTributeAttributeSet::GetToxicityAttribute(),
+		          -UMMC_VitalsDecay::BaseToxicityClearancePerSec * PeriodSec);
+	}
+
+	// 8. §2.2 Survival Attrition DPS channels:
+	const float BleedDPS = FMath::Max(0.0f, CurrentBleed);
 	const float DehydrationDPS =
-	    (Attrs->GetHydration() <= KINDA_SMALL_NUMBER) ? UMMC_VitalsDecay::DehydrationDamagePerSec : 0.0f;
+	    (CurrentHydration <= KINDA_SMALL_NUMBER) ? UMMC_VitalsDecay::DehydrationDamagePerSec : 0.0f;
 	const float StarvationDPS =
-	    (Attrs->GetNutrition() <= KINDA_SMALL_NUMBER) ? UMMC_VitalsDecay::StarvationDamagePerSec : 0.0f;
-	const float ToxicityDPS = (Attrs->GetToxicity() > UTributeAttributeSet::IntoxicatedThreshold)
-	                              ? (Attrs->GetToxicity() * UMMC_VitalsDecay::ToxicityDamageScalePerPoint)
+	    (CurrentNutrition <= KINDA_SMALL_NUMBER) ? UMMC_VitalsDecay::StarvationDamagePerSec : 0.0f;
+	const float ToxicityDPS = (CurrentToxicity > UTributeAttributeSet::IntoxicatedThreshold)
+	                              ? (CurrentToxicity * UMMC_VitalsDecay::ToxicityDamageScalePerPoint)
 	                              : 0.0f;
 
 	const float TotalDPS = BleedDPS + DehydrationDPS + StarvationDPS + ToxicityDPS;
@@ -292,5 +399,4 @@ void UExecCalc_VitalsAttrition::Execute_Implementation(const FGameplayEffectCust
 	// Route survival attrition through ApplyDamageViaGAS so DominantTag is attached as the Damage.Survival.* asset tag
 	const float TotalTickDamage = TotalDPS * PeriodSec;
 	TargetASC->ApplyDamageViaGAS(TotalTickDamage, DominantTag, TargetASC->GetOwner(), TargetASC->GetOwner());
-	(void)OutExecutionOutput;
 }

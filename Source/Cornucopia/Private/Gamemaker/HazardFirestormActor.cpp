@@ -90,6 +90,9 @@ AHazardFirestormActor::AHazardFirestormActor()
 	HazardVolumeMesh->SetCanEverAffectNavigation(false);
 	HazardVolumeMesh->SetCastShadow(false);
 	HazardVolumeMesh->SetGenerateOverlapEvents(false);
+	HazardVolumeMesh->bAffectDistanceFieldLighting = false;
+	HazardVolumeMesh->PrimaryComponentTick.bCanEverTick = false;
+	HazardVolumeMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
 
 	HazardPointLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("HazardPointLight"));
 	HazardPointLight->SetupAttachment(RootScene);

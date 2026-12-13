@@ -922,7 +922,10 @@ void UTributeTokenComponent::CreateOrUpdateCharmVisual()
 					OverrideCharmStaticMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 					OverrideCharmStaticMesh->SetGenerateOverlapEvents(false);
 					OverrideCharmStaticMesh->SetCastShadow(false);
+					OverrideCharmStaticMesh->PrimaryComponentTick.bCanEverTick = false;
+					OverrideCharmStaticMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
 					OverrideCharmStaticMesh->RegisterComponent();
+					OverrideCharmStaticMesh->SetComponentTickEnabled(false);
 					AttachCharmComponent(OverrideCharmStaticMesh);
 					return;
 				}
@@ -941,7 +944,10 @@ void UTributeTokenComponent::CreateOrUpdateCharmVisual()
 	ProceduralCharmMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ProceduralCharmMesh->SetGenerateOverlapEvents(false);
 	ProceduralCharmMesh->SetCastShadow(false);
+	ProceduralCharmMesh->PrimaryComponentTick.bCanEverTick = false;
+	ProceduralCharmMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
 	ProceduralCharmMesh->RegisterComponent();
+	ProceduralCharmMesh->SetComponentTickEnabled(false);
 
 	BuildProceduralCharmMesh(ProceduralCharmMesh, EquippedTokenId);
 	AttachCharmComponent(ProceduralCharmMesh);

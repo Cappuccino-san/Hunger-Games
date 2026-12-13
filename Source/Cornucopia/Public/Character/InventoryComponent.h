@@ -129,6 +129,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Inventory")
 	int32 SpawnAftermathLootPack(const FVector& DeathLocation, int32 MaxDroppedActors = 3);
 
+	/**
+	 * Extracts up to MaxDroppedActors prioritized aftermath drops and clears carried inventory (idempotent).
+	 * Used by UAISignificanceSubsystem to rate-limit Tier-2 offscreen aftermath spawns to <= 1 actor/frame.
+	 */
+	bool ExtractAftermathLootDrops(int32 MaxDroppedActors, TArray<FInventoryItemSlot>& OutDrops);
+
+	/** Spawns a single ground-snapped aftermath ALootPickupActor for DropIndex of TotalDrops around DeathLocation. */
+	static ALootPickupActor* SpawnSingleAftermathLootDrop(UWorld* World, const FVector& DeathLocation,
+	                                                      const FInventoryItemSlot& Slot, int32 DropIndex,
+	                                                      int32 TotalDrops, const AActor* IgnoredActor = nullptr);
+
+	/** Marks aftermath loot count after deferred rate-limited spawning. */
+	void SetLastAftermathDroppedCount(int32 InCount) { LastAftermathDroppedCount = InCount; }
+
 	/** Queries the nearest interactable ALootPickupActor or recoverable ACornucopiaProjectile within range. */
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Inventory")
 	FFocusedInteractTarget FindBestInteractTarget(float SearchRadiusCm = 260.0f) const;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Character/InventoryComponent.h"
 #include "Core/CornucopiaTypes.h"
 #include "GameplayTagContainer.h"
 #include "Subsystems/WorldSubsystem.h"
@@ -43,6 +44,9 @@ struct CORNUCOPIA_API FAISignificanceRecord
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|AI")
 	float OffscreenCombatCooldown = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|AI")
+	float PendingTier2SimTime = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|AI")
 	bool bTierAppliedOnce = false;
@@ -130,6 +134,9 @@ public:
 	static constexpr float Tier0TickIntervalSeconds = 0.0f;  // 60 Hz (every frame)
 	static constexpr float Tier1TickIntervalSeconds = 0.10f; // 10 Hz
 	static constexpr float Tier2SimStepSeconds = 0.50f;      // 2 Hz deterministic offscreen step
+	static constexpr int32 Tier2BotsPerSlice = 3;          // Cap round-robin Tier-2 bots/frame (fractional 2 Hz budget)
+	static constexpr int32 MaxTier2EncountersPerFrame = 1; // Cap offscreen combat resolutions per frame
+	static constexpr int32 MaxAftermathLootSpawnsPerFrame = 1; // Strictly <= 1 offscreen aftermath loot actor/frame
 
 	static constexpr float Tier2TravelSpeedCmPerSec = 380.0f;
 	static constexpr float Tier2EncounterRadiusCm = 4800.0f; // 48 m (~1.5 coarse graph cells)
@@ -183,6 +190,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
 	void ForceStepTier2OffscreenSim(float StepSeconds = 0.50f);
 
+	/** Queues a fallen Tier-2 tribute's aftermath loot drops for rate-limited (<= 1 actor/frame) spawning. */
+	int32 EnqueueAftermathLoot(ATributeCharacter* Victim, const FVector& DeathLocation, int32 MaxDroppedActors = 3);
+
+	/** True while ExecuteOffscreenStrike is running so HandleOutOfHealth defers aftermath drops to scavenge-first flow.
+	 */
+	bool IsExecutingOffscreenStrike() const { return bExecutingOffscreenStrike; }
+
 	/** Ground-snaps a waking tribute cleanly onto cooked ECC_WorldStatic terrain (zero floating / subterranean clip).
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
@@ -206,13 +220,26 @@ public:
 	FOnGlobalCannonElimination OnGlobalCannonElimination;
 
 private:
+	struct FPendingAftermathLootDrop
+	{
+		FVector DeathLocation = FVector::ZeroVector;
+		FInventoryItemSlot ItemSlot;
+		int32 DropIndex = 0;
+		int32 TotalDrops = 1;
+		TWeakObjectPtr<AActor> IgnoredVictim;
+	};
+
 	FVector ResolveActiveViewerLocation() const;
 	void EnsureAIRNGInitialized();
 	void ApplyTierToTribute(FAISignificanceRecord& Record, EAISignificanceTier NewTier, bool bForceApply);
 	void StepTier2OffscreenSimulation(float StepSeconds);
+	void StepTier2OffscreenSlice(float DeltaTime);
 	void StepTier2BotGraphMovement(FAISignificanceRecord& Record, const UArenaWaypointGraph* WaypointGraph,
 	                               float SafeZoneRadiusCm, float StepSeconds);
 	void ResolveTier2OffscreenCombat(float StepSeconds);
+	void ResolveTier2OffscreenCombatForSubset(const TArray<int32>& SliceIndices, const TArray<int32>& AllTier2Indices,
+	                                          int32 MaxEncounters);
+	int32 DrainPendingAftermathLootQueue(int32 MaxSpawns);
 	float ComputeOffscreenCombatRating(const ATributeCharacter* Tribute) const;
 	void ExecuteOffscreenStrike(ATributeCharacter* Attacker, ATributeCharacter* Defender);
 	void HandleOffscreenElimination(ATributeCharacter* Attacker, ATributeCharacter* Victim,
@@ -225,11 +252,16 @@ private:
 	UPROPERTY(Transient)
 	TArray<FAISignificanceRecord> TrackedBots;
 
+	TArray<FPendingAftermathLootDrop> PendingAftermathLootQueue;
+
 	FAISignificanceStats CachedStats;
 	FRandomStream OffscreenAIRng;
 	int32 SeededMatchSeed = INDEX_NONE;
 	bool bAIRNGInitialized = false;
+	bool bExecutingOffscreenStrike = false;
 
+	int32 Tier2SliceCursor = 0;
+	float Tier2BotStepBudget = 0.0f;
 	float Tier2SimAccumulator = 0.0f;
 	bool bHasViewerLocationOverride = false;
 	FVector ViewerLocationOverride = FVector::ZeroVector;
