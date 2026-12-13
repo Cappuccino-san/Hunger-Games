@@ -182,8 +182,8 @@ public:
 	                                const FString& TriggerReason = TEXT("ScheduledCountdown"));
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
-	bool GetPendingEventCountdown(FString& OutEventLabel, float& OutSecondsRemaining,
-	                              FVector& OutTargetLocation, FName& OutEventType) const;
+	bool GetPendingEventCountdown(FString& OutEventLabel, float& OutSecondsRemaining, FVector& OutTargetLocation,
+	                              FName& OutEventType) const;
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
 	FString FormatDirectorSummary() const;
@@ -227,9 +227,8 @@ private:
 	UPROPERTY(Transient)
 	TWeakObjectPtr<ASponsorParachuteActor> ActiveSponsorDrop;
 
-	bool PickNextAutonomousEvent(float MatchTimeSeconds, FNamedGamemakerEventEntry& OutEntry,
-	                             FVector& OutTargetLoc, ATributeCharacter*& OutFocalTribute,
-	                             FString& OutReason);
+	bool PickNextAutonomousEvent(float MatchTimeSeconds, FNamedGamemakerEventEntry& OutEntry, FVector& OutTargetLoc,
+	                             ATributeCharacter*& OutFocalTribute, FString& OutReason);
 
 	bool bHasPendingCountdownEvent = false;
 	FNamedGamemakerEventEntry PendingCountdownEntry;

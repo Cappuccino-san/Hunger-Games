@@ -255,7 +255,8 @@ void UGamemakerDirectorSubsystem::Tick(float DeltaTime)
 	if (PacingEvalAccumulator >= PacingEvalIntervalSeconds)
 	{
 		PacingEvalAccumulator = 0.0f;
-		if (EffectiveMatchTime >= FirstAutonomousEventTimeSeconds && EffectiveMatchTime >= NextScheduledEventTimeSeconds)
+		if (EffectiveMatchTime >= FirstAutonomousEventTimeSeconds &&
+		    EffectiveMatchTime >= NextScheduledEventTimeSeconds)
 		{
 			FNamedGamemakerEventEntry Picked;
 			FVector TargetLoc = FVector::ZeroVector;
@@ -265,8 +266,9 @@ void UGamemakerDirectorSubsystem::Tick(float DeltaTime)
 			{
 				NextScheduledEventTimeSeconds = EffectiveMatchTime + GetEventCadenceSeconds();
 				const FName EvType = Picked.Row.EventType;
-				const bool bHasActorTelegraph = (EvType == FName(TEXT("ToxicFog")) || EvType == FName(TEXT("Firestorm")) ||
-				                                 EvType == FName(TEXT("AcidSquall")));
+				const bool bHasActorTelegraph =
+				    (EvType == FName(TEXT("ToxicFog")) || EvType == FName(TEXT("Firestorm")) ||
+				     EvType == FName(TEXT("AcidSquall")));
 				if (bHasActorTelegraph)
 				{
 					// Fog/Firestorm/AcidSquall run their own 8-second zero-damage ground-ring telegraph immediately
@@ -1028,8 +1030,8 @@ bool UGamemakerDirectorSubsystem::GetPendingEventCountdown(FString& OutEventLabe
 	}
 	else
 	{
-		OutEventLabel = FString::Printf(TEXT("GAMEMAKER EVENT: %s"), *PendingCountdownEntry.RowName.ToString().ToUpper());
+		OutEventLabel =
+		    FString::Printf(TEXT("GAMEMAKER EVENT: %s"), *PendingCountdownEntry.RowName.ToString().ToUpper());
 	}
 	return true;
 }
-

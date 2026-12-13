@@ -127,8 +127,7 @@ void AHazardFirestormActor::InitializeHazard(float InDurationSeconds, float InEf
 		HazardVolumeMesh->SetRelativeScale3D(FVector(InitialRadiusFraction, InitialRadiusFraction, 0.14f));
 	}
 
-	UE_LOG(LogCornucopia, Log,
-	       TEXT("%s telegraphing at %s (%.1f s warning) | StartR=%.1f m -> MaxR=%.1f m | DPS=%.1f"),
+	UE_LOG(LogCornucopia, Log, TEXT("%s telegraphing at %s (%.1f s warning) | StartR=%.1f m -> MaxR=%.1f m | DPS=%.1f"),
 	       bIsAcidSquall ? TEXT("AHazardFirestormActor(AcidSquall)") : TEXT("AHazardFirestormActor(Firestorm)"),
 	       *GetActorLocation().ToCompactString(), TelegraphDurationSeconds, CurrentRadiusMeters, EffectRadiusMeters,
 	       DamagePerSecond);
@@ -266,7 +265,8 @@ void AHazardFirestormActor::Tick(float DeltaSeconds)
 
 	// Stage 2: Smooth small-to-full expansion (15% -> 100% over 14 s) + rolling drift
 	const float ActiveElapsed = ElapsedSeconds - TelegraphDurationSeconds;
-	const float ExpandAlpha = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(ActiveElapsed / ExpansionDurationSeconds, 0.0f, 1.0f));
+	const float ExpandAlpha =
+	    FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(ActiveElapsed / ExpansionDurationSeconds, 0.0f, 1.0f));
 	CurrentRadiusMeters = FMath::Lerp(EffectRadiusMeters * InitialRadiusFraction, EffectRadiusMeters, ExpandAlpha);
 	const float RadiusScale = FMath::Clamp(CurrentRadiusMeters / FMath::Max(1.0f, EffectRadiusMeters), 0.10f, 1.0f);
 
@@ -293,7 +293,8 @@ void AHazardFirestormActor::Tick(float DeltaSeconds)
 	{
 		const float Flicker =
 		    1.0f + 0.14f * FMath::Sin(ElapsedSeconds * 11.3f) + 0.08f * FMath::Cos(ElapsedSeconds * 19.7f);
-		HazardPointLight->SetIntensity((bIsAcidSquall ? 65000.0f : 95000.0f) * FMath::Lerp(0.45f, 1.0f, ExpandAlpha) * Flicker);
+		HazardPointLight->SetIntensity((bIsAcidSquall ? 65000.0f : 95000.0f) * FMath::Lerp(0.45f, 1.0f, ExpandAlpha) *
+		                               Flicker);
 	}
 
 	NoiseEmitAccumulator += DeltaSeconds;

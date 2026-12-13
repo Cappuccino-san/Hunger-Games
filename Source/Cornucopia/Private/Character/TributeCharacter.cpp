@@ -3865,4 +3865,3 @@ void ATributeCharacter::UpdateAllianceBodyTint(float DeltaSeconds)
 		FallbackMaterials[0]->SetVectorParameterValue(FName(TEXT("Color")), TintColor);
 	}
 }
-

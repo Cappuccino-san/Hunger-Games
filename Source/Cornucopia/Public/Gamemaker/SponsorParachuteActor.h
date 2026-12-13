@@ -47,7 +47,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Gamemaker")
 	float GetEstimatedSecondsToLanding() const
 	{
-		if (bHasLanded) { return 0.0f; }
+		if (bHasLanded)
+		{
+			return 0.0f;
+		}
 		const float AltRem = FMath::Max(0.0f, static_cast<float>(GetActorLocation().Z - TargetGroundLocation.Z));
 		return AltRem / FMath::Max(1.0f, DescentSpeedCmPerSec);
 	}

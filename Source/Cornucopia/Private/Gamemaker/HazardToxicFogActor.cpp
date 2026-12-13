@@ -201,8 +201,7 @@ void AHazardToxicFogActor::Tick(float DeltaSeconds)
 		const float Pulse = 0.5f + 0.5f * FMath::Sin(ElapsedSeconds * 8.0f);
 		if (FogCanopyMesh)
 		{
-			FogCanopyMesh->SetRelativeScale3D(
-			    FVector(CurrentRadiusMeters, CurrentRadiusMeters, 0.18f + 0.12f * Pulse));
+			FogCanopyMesh->SetRelativeScale3D(FVector(CurrentRadiusMeters, CurrentRadiusMeters, 0.18f + 0.12f * Pulse));
 		}
 #if !UE_BUILD_SHIPPING
 		if (const UWorld* World = GetWorld())
@@ -219,7 +218,8 @@ void AHazardToxicFogActor::Tick(float DeltaSeconds)
 
 	// Stage 2: Smooth small-to-full expansion (15% -> 100% over 14 s) + creeping advance
 	const float ActiveElapsed = ElapsedSeconds - TelegraphDurationSeconds;
-	const float ExpandAlpha = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(ActiveElapsed / ExpansionDurationSeconds, 0.0f, 1.0f));
+	const float ExpandAlpha =
+	    FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(ActiveElapsed / ExpansionDurationSeconds, 0.0f, 1.0f));
 	CurrentRadiusMeters = FMath::Lerp(MaxRadiusMeters * InitialRadiusFraction, MaxRadiusMeters, ExpandAlpha);
 
 	FVector NewLoc = GetActorLocation() + CreepDirection2D * (CreepSpeedCmPerSec * DeltaSeconds);

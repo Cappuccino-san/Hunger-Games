@@ -713,7 +713,8 @@ int32 UInventoryComponent::SpawnAftermathLootPack(const FVector& DeathLocation, 
 		return 0;
 	}
 
-	// Build prioritized list of items to drop (Equipped Weapon > Other Weapons > Matching Ammo > Medical > Consumable > Ammo > Gear > Mats)
+	// Build prioritized list of items to drop (Equipped Weapon > Other Weapons > Matching Ammo > Medical > Consumable >
+	// Ammo > Gear > Mats)
 	TArray<FInventoryItemSlot> DropCandidates = Items;
 	FName EquippedWeaponId = NAME_None;
 	FName MatchingAmmoId = NAME_None;
