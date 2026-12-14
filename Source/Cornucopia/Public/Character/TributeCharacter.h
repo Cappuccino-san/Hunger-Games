@@ -258,6 +258,41 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
 	bool HasTributeUniformAccessories() const { return GetUniformAccessoryCount() >= 5; }
 
+	/** Back upper-torso District jersey plate (01-12) attached to spine_03. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
+	UDynamicMeshComponent* GetDistrictJerseyBackMesh() const { return DistrictJerseyBackMesh; }
+
+	/** Front chest District badge (01-12) attached to spine_03. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
+	UDynamicMeshComponent* GetDistrictJerseyFrontMesh() const { return DistrictJerseyFrontMesh; }
+
+	/** Returns true when both back and front District jersey number plates are mounted on spine_03. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
+	bool HasDistrictJerseyPlates() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
+	int32 GetBuiltJerseyDistrictNumber() const { return BuiltJerseyDistrictNumber; }
+
+	/** Returns the soft object path of the skeletal mesh currently hydrated onto GetMesh(). */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
+	FSoftObjectPath GetResolvedCharacterMeshPath() const { return ResolvedCharacterMeshPath; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
+	bool IsUsingCustomBlenderMesh() const { return bUsingCustomBlenderMesh; }
+
+	/** Returns candidate skeletal mesh paths in exact priority order: Per-Tribute -> Variant -> TutorialTPP fallback.
+	 */
+	static TArray<FSoftObjectPath> GetCandidateCharacterMeshPaths(int32 InTributeId, ETributeBodyVariant InBodyVariant);
+
+	/** Resolves the highest-priority character mesh path against an explicit set of available long package names. */
+	static FSoftObjectPath ResolvePreferredCharacterMeshPath(int32 InTributeId, ETributeBodyVariant InBodyVariant,
+	                                                         const TSet<FString>& AvailableLongPackageNames);
+
+	/** Deterministic per-tribute skin tone, hair color, and neutral player District shirt tone. */
+	static FLinearColor GetDeterministicSkinColor(int32 InTributeId);
+	static FLinearColor GetDeterministicHairColor(int32 InTributeId);
+	static FLinearColor GetDeterministicPlayerDistrictShirtColor(int32 InDistrictNumber);
+
 	/** Editor-only utility invoked by Scripts/ue_editor/stage_character_assets.py to rebind duplicated character
 	 * assets. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Visuals")
@@ -265,6 +300,14 @@ public:
 	                                                UPhysicsAsset* InPhysicsAsset,
 	                                                const TArray<UAnimSequence*>& InAnimations,
 	                                                UMaterialInterface* InMaterial);
+
+	/** Editor-only utility invoked by Scripts/ue_editor/import_blender_tributes.py to bind Blender FBX skeletal meshes
+	 * to TutorialTPP_Skeleton, TutorialTPP_PhysicsAsset, and cooked multi-slot PBR materials. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Visuals")
+	static bool EditorBindImportedTributeMesh(USkeletalMesh* InMesh, USkeleton* InSkeleton,
+	                                          UPhysicsAsset* InPhysicsAsset,
+	                                          const TMap<FName, UMaterialInterface*>& SlotMaterialMap,
+	                                          UMaterialInterface* DefaultMaterial);
 
 	/** Drinks untreated water at the tribute's world position (biome-weighted Standard24 vs. QuarterQuell48 roll). */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Survival")
@@ -568,8 +611,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|State")
 	void SetTributeId(int32 InTributeId);
 
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|State")
+	void SetTributeIdentity(int32 InTributeId, int32 InDistrictNumber, ETributeBodyVariant InBodyVariant);
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|State")
 	int32 GetTributeId() const { return TributeId; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|State")
+	int32 GetDistrictNumber() const { return DistrictNumber; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|State")
+	ETributeBodyVariant GetBodyVariant() const { return BodyVariant; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|State")
+	FString GetDistrictLabel() const { return CornucopiaRoster::FormatDistrictLabel(DistrictNumber); }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|State")
+	FString GetBodyVariantName() const { return FString(CornucopiaRoster::BodyVariantToString(BodyVariant)); }
 
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
 	void SetIsAISimulatedTribute(bool bInAISimulated);
@@ -578,7 +636,7 @@ public:
 	bool IsAISimulatedTribute() const { return bIsAISimulatedTribute; }
 
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|AI")
-	void SetAISignificanceTier(EAISignificanceTier NewTier) { CurrentAISignificanceTier = NewTier; }
+	void SetAISignificanceTier(EAISignificanceTier NewTier);
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|AI")
 	EAISignificanceTier GetAISignificanceTier() const { return CurrentAISignificanceTier; }
@@ -671,8 +729,12 @@ protected:
 private:
 	void ConfigureComponentsForControlMode(bool bIsAIControlled);
 	void TryHydrateCharacterMesh();
+	void InitializeCharacterAppearanceMaterials();
 	void BuildTributeUniformAccessories();
 	void DestroyTributeUniformAccessories();
+	void BuildDistrictJerseyPlates();
+	void DestroyDistrictJerseyPlates();
+	void UpdateJerseyAndAccessoryTierVisibility();
 	void BuildFallbackSilhouetteMesh();
 	void UpdateFallbackVisualPose(float DeltaSeconds);
 	void UpdateCameraTargets(float DeltaSeconds);
@@ -759,6 +821,14 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UDynamicMeshComponent> UniformHeadgearMesh;
 
+	// High-contrast Back & Front District Number (01-12) jersey plates attached to spine_03 (NoCollision, 0 tick,
+	// distance-culled & hidden for Tier-2 offscreen bots)
+	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> DistrictJerseyBackMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> DistrictJerseyFrontMesh;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> UniformBaseGearMaterial;
 
@@ -766,12 +836,22 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> UniformAccentGearMaterial;
 
 	int32 BuiltUniformVariantId = INDEX_NONE;
+	int32 BuiltJerseyDistrictNumber = INDEX_NONE;
+	bool bBuiltJerseyForCustomMesh = false;
+	FSoftObjectPath ResolvedCharacterMeshPath;
+	bool bUsingCustomBlenderMesh = false;
 
 	UPROPERTY(Transient)
 	TWeakObjectPtr<APodiumActor> AssignedPodium;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|State", meta = (AllowPrivateAccess = "true"))
 	int32 TributeId = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|State", meta = (AllowPrivateAccess = "true"))
+	int32 DistrictNumber = 1;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|State", meta = (AllowPrivateAccess = "true"))
+	ETributeBodyVariant BodyVariant = ETributeBodyVariant::Male_A;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Camera", meta = (AllowPrivateAccess = "true"))
 	ETributeCameraMode CameraMode = ETributeCameraMode::Explore;

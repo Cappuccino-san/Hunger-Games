@@ -17,7 +17,19 @@ struct CORNUCOPIA_API FEliminationTelemetryRecord
 	int32 VictimId = -1;
 
 	UPROPERTY()
+	int32 VictimDistrict = 0;
+
+	UPROPERTY()
+	FString VictimBodyVariant;
+
+	UPROPERTY()
 	int32 AttackerId = -1;
+
+	UPROPERTY()
+	int32 AttackerDistrict = 0;
+
+	UPROPERTY()
+	FString AttackerBodyVariant;
 
 	UPROPERTY()
 	FString VictimToken;
@@ -120,6 +132,10 @@ public:
 	void RecordEquippedToken(int32 TributeId, const FString& TokenRowName);
 	FString GetEquippedTokenForTribute(int32 TributeId) const;
 
+	void RecordTributeRoster(const TMap<int32, FTributeRosterIdentity>& InRoster);
+	void RecordTributeIdentity(const FTributeRosterIdentity& InIdentity);
+	bool GetTributeIdentity(int32 TributeId, FTributeRosterIdentity& OutIdentity) const;
+
 	const FString& GetCornucopiaArchetype() const { return CornucopiaArchetype; }
 	const FString& GetLootManifestHash() const { return LootManifestHash; }
 	int32 GetSpawnedLootCount() const { return SpawnedLootCount; }
@@ -146,6 +162,7 @@ private:
 	FString CornucopiaArchetype;
 	FString LootManifestHash;
 	TMap<int32, FString> EquippedTokensByTributeId;
+	TMap<int32, FTributeRosterIdentity> RosterByTributeId;
 	TArray<FEliminationTelemetryRecord> Eliminations;
 	TArray<FGamemakerTelemetryRecord> GamemakerEvents;
 	TArray<FGamemakerTelemetryRecord> ZonePhaseTransitions;

@@ -99,6 +99,19 @@ public:
 
 	const TMap<int32, FString>& GetAssignedTokensByTributeId() const { return AssignedTokensByTributeId; }
 
+	/** Deterministically assigns District 1..12 & Gender/BodyVariant for every tribute (1M+1F in Standard24, 2M+2F in
+	 * QuarterQuell48). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Roster")
+	TMap<int32, FTributeRosterIdentity> AssignMatchTributeRoster();
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Roster")
+	FTributeRosterIdentity GetAssignedRosterForTribute(int32 TributeId) const;
+
+	const TMap<int32, FTributeRosterIdentity>& GetAssignedRosterByTributeId() const
+	{
+		return AssignedRosterByTributeId;
+	}
+
 	/** Records tribute elimination in telemetry & GameState (deduplicates podium landmine blasts already logged). */
 	void NotifyTributeEliminated(ATributeCharacter* Victim, AActor* InstigatorActor, AActor* CauserActor,
 	                             const FGameplayTag& DamageSourceTag);
@@ -192,6 +205,7 @@ private:
 	FString TelemetryFileSuffix;
 	FString ProfileOutputPrefix;
 	TMap<int32, FString> AssignedTokensByTributeId;
+	TMap<int32, FTributeRosterIdentity> AssignedRosterByTributeId;
 	double ArenaGenerationStartSeconds = 0.0;
 	float ProfileWarmupSeconds = 3.0f;
 	float ProfileDurationSeconds = 32.0f;

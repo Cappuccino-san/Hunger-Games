@@ -1,5 +1,6 @@
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaModule.h"
+#include "Engine/World.h"
 
 ACornucopiaGameState::ACornucopiaGameState()
 {
@@ -24,6 +25,7 @@ void ACornucopiaGameState::InitializeMatchState(const FMatchConfiguration& InCon
 	PlayerEliminationCause.Reset();
 	MatchEndSurvivalSeconds = 0.0f;
 	bPlayerEliminated = false;
+	KillfeedEntries.Reset();
 
 	OnAliveTributeCountChanged.Broadcast(AliveTributeCount, TotalTributeCount);
 
@@ -141,6 +143,7 @@ void ACornucopiaGameState::SetMatchPhaseMainMenu()
 	PlayerEliminationCause.Reset();
 	MatchEndSurvivalSeconds = 0.0f;
 	bPlayerEliminated = false;
+	KillfeedEntries.Reset();
 	MatchClockSeconds = -DefaultCountdownSeconds;
 	ActiveZonePhaseIndex = 0;
 	SetMatchPhaseInternal(EMatchPhase::MainMenu);
@@ -155,9 +158,36 @@ void ACornucopiaGameState::SetMatchPhaseInitializing()
 	PlayerEliminationCause.Reset();
 	MatchEndSurvivalSeconds = 0.0f;
 	bPlayerEliminated = false;
+	KillfeedEntries.Reset();
 	MatchClockSeconds = -DefaultCountdownSeconds;
 	ActiveZonePhaseIndex = 0;
 	SetMatchPhaseInternal(EMatchPhase::Initializing);
+}
+
+void ACornucopiaGameState::PushKillfeedEntry(int32 VictimId, int32 VictimDistrict, int32 AttackerId,
+                                             int32 AttackerDistrict, const FString& CauseLabel)
+{
+	constexpr int32 MaxKillfeedEntries = 6;
+	FKillfeedEntry Entry;
+	Entry.MatchTimestampSeconds = MatchClockSeconds;
+	Entry.WorldTimeAddedSeconds = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	Entry.VictimId = VictimId;
+	Entry.VictimDistrict = (VictimDistrict >= 1 && VictimDistrict <= CornucopiaRoster::NumDistricts)
+	                           ? VictimDistrict
+	                           : CornucopiaRoster::ResolveDistrictNumber(VictimId);
+	Entry.AttackerId = AttackerId;
+	Entry.AttackerDistrict = (AttackerId >= 0)
+	                             ? ((AttackerDistrict >= 1 && AttackerDistrict <= CornucopiaRoster::NumDistricts)
+	                                    ? AttackerDistrict
+	                                    : CornucopiaRoster::ResolveDistrictNumber(AttackerId))
+	                             : 0;
+	Entry.CauseLabel = CauseLabel;
+
+	KillfeedEntries.Add(MoveTemp(Entry));
+	while (KillfeedEntries.Num() > MaxKillfeedEntries)
+	{
+		KillfeedEntries.RemoveAt(0);
+	}
 }
 
 void ACornucopiaGameState::RecordPlayerEliminatedOutcome(int32 InFinalRank, const FString& InCause,

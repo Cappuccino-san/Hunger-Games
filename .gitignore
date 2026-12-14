@@ -28,6 +28,9 @@ compile_commands.json
 Content/External/*
 !Content/External/MANIFEST.json
 
+# Local Blender FBX Skeleton Templates & Temporary Tool Outputs
+Tools/
+
 # Starter / Scratch / Auto-generated Editor Content
 Content/Developers/
 Content/Collections/

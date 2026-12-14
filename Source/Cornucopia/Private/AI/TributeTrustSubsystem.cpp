@@ -965,11 +965,15 @@ void UTributeTrustSubsystem::TriggerBetrayalEvent(int32 BetrayerId, int32 Victim
 	{
 		if (VictimId == 0)
 		{
-			SetBetrayalHUDWarning(FString::Printf(TEXT("BETRAYAL // TRIBUTE #%d TURNED HOSTILE"), BetrayerId));
+			SetBetrayalHUDWarning(FString::Printf(
+			    TEXT("BETRAYAL // TRIBUTE #%d (%s) TURNED HOSTILE"), BetrayerId,
+			    *CornucopiaRoster::FormatDistrictLabel(CornucopiaRoster::ResolveDistrictNumber(BetrayerId))));
 		}
 		else
 		{
-			SetBetrayalHUDWarning(FString::Printf(TEXT("ALLIANCE SHATTERED // TRIBUTE #%d NOW HOSTILE"), VictimId));
+			SetBetrayalHUDWarning(FString::Printf(
+			    TEXT("ALLIANCE SHATTERED // TRIBUTE #%d (%s) NOW HOSTILE"), VictimId,
+			    *CornucopiaRoster::FormatDistrictLabel(CornucopiaRoster::ResolveDistrictNumber(VictimId))));
 		}
 	}
 
@@ -1379,17 +1383,20 @@ FTruceInteractionInfo UTributeTrustSubsystem::EvaluatePlayerTrucePrompt(const AT
 	Info.bIsAllied = AreTributesAllied(PlayerId, BotId);
 	Info.bEndgameLocked = (ResolveCurrentAliveTributeCount() <= EndgameBetrayalAliveThreshold);
 
+	const FString BotDistrictStr = CornucopiaRoster::FormatDistrictLabel(TargetBot->GetDistrictNumber());
+
 	if (Info.bIsAllied)
 	{
 		Info.bCanPropose = false;
-		Info.PromptLabel = FString::Printf(TEXT("[T] BREAK TRUCE — TRIBUTE #%d (ALLY)"), BotId);
+		Info.PromptLabel = FString::Printf(TEXT("[T] BREAK TRUCE — TRIBUTE #%d (%s | ALLY)"), BotId, *BotDistrictStr);
 		return Info;
 	}
 
 	if (Info.bEndgameLocked)
 	{
 		Info.bCanPropose = false;
-		Info.PromptLabel = FString::Printf(TEXT("TRIBUTE #%d  //  ENDGAME (<=6 ALIVE) — NO NEW TRUCES"), BotId);
+		Info.PromptLabel =
+		    FString::Printf(TEXT("TRIBUTE #%d (%s)  //  ENDGAME (<=6 ALIVE) — NO NEW TRUCES"), BotId, *BotDistrictStr);
 		return Info;
 	}
 
@@ -1402,7 +1409,7 @@ FTruceInteractionInfo UTributeTrustSubsystem::EvaluatePlayerTrucePrompt(const AT
 	{
 		Info.bCanPropose = false;
 		Info.bHostileRefused = true;
-		Info.PromptLabel = FString::Printf(TEXT("TRIBUTE #%d HOSTILE — TRUCE REFUSED"), BotId);
+		Info.PromptLabel = FString::Printf(TEXT("TRIBUTE #%d (%s) HOSTILE — TRUCE REFUSED"), BotId, *BotDistrictStr);
 		return Info;
 	}
 
@@ -1415,7 +1422,7 @@ FTruceInteractionInfo UTributeTrustSubsystem::EvaluatePlayerTrucePrompt(const AT
 	}
 
 	Info.bCanPropose = true;
-	Info.PromptLabel = FString::Printf(TEXT("[T] PROPOSE TRUCE — TRIBUTE #%d"), BotId);
+	Info.PromptLabel = FString::Printf(TEXT("[T] PROPOSE TRUCE — TRIBUTE #%d (%s)"), BotId, *BotDistrictStr);
 	return Info;
 }
 

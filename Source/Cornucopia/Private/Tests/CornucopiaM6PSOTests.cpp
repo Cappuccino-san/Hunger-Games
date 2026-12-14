@@ -16,17 +16,23 @@
 #include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
+#include "Core/CornucopiaTelemetrySubsystem.h"
+#include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/WorldSettings.h"
+#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "UI/CornucopiaHUDWidget.h"
 
 namespace
@@ -890,6 +896,216 @@ bool FCornucopiaM6SkipCountdownWireSnareAndBleedTest::RunTest(const FString& /*P
 	World->DestroyWorld(/*bInformEngineOfWorld=*/false);
 	GEngine->DestroyWorldContext(World);
 	GI->RemoveFromRoot();
+	return true;
+}
+
+// ============================================================================
+// District 1-12 & Gender Roster Balance (Standard24 1M+1F / QuarterQuell48 2M+2F),
+// HUD/Killfeed/Spectator Readouts, & Telemetry JSON Export Audit
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM6DistrictRosterGenderAndTelemetryTest,
+                                 "Cornucopia.M6.DistrictRosterGenderBalanceAndTelemetry", CornucopiaM6PSOTestFlags)
+
+bool FCornucopiaM6DistrictRosterGenderAndTelemetryTest::RunTest(const FString& /*Parameters*/)
+{
+	FScopedM6PSOTestWorld Scope;
+	TestNotNull(TEXT("Test world created"), Scope.World);
+	TestNotNull(TEXT("Test GameMode created"), Scope.GameMode);
+	TestNotNull(TEXT("Test GameState created"), Scope.GameState);
+	if (!Scope.World || !Scope.GameMode || !Scope.GameState)
+	{
+		return false;
+	}
+
+	// 1. Standard24: exact 24 tributes, 2 per District 1..12 (exact 1 Male + 1 Female per district)
+	{
+		Scope.GameMode->ConfigureMatchForTest(1001, EMatchMode::Standard24);
+		const TMap<int32, FTributeRosterIdentity> StdRoster = Scope.GameMode->AssignMatchTributeRoster();
+		TestEqual(TEXT("Standard24 assigns exact 24 roster identities"), StdRoster.Num(), 24);
+
+		int32 DistrictMale[13] = {0};
+		int32 DistrictFemale[13] = {0};
+		int32 VariantCounts[4] = {0};
+
+		for (int32 Id = 0; Id < 24; ++Id)
+		{
+			const FTributeRosterIdentity* Ident = StdRoster.Find(Id);
+			TestNotNull(FString::Printf(TEXT("Standard24 has identity for Tribute %d"), Id), Ident);
+			if (!Ident)
+			{
+				continue;
+			}
+			TestTrue(TEXT("District in [1..12]"), Ident->DistrictNumber >= 1 && Ident->DistrictNumber <= 12);
+			if (CornucopiaRoster::IsFemaleVariant(Ident->BodyVariant))
+			{
+				++DistrictFemale[Ident->DistrictNumber];
+			}
+			else
+			{
+				++DistrictMale[Ident->DistrictNumber];
+			}
+			++VariantCounts[static_cast<int32>(Ident->BodyVariant)];
+		}
+
+		for (int32 d = 1; d <= 12; ++d)
+		{
+			TestEqual(FString::Printf(TEXT("Standard24 District %02d has exact 1 Male"), d), DistrictMale[d], 1);
+			TestEqual(FString::Printf(TEXT("Standard24 District %02d has exact 1 Female"), d), DistrictFemale[d], 1);
+		}
+		for (int32 v = 0; v < 4; ++v)
+		{
+			TestEqual(FString::Printf(TEXT("Standard24 variant[%d] count == 6"), v), VariantCounts[v], 6);
+		}
+	}
+
+	// 2. QuarterQuell48: exact 48 tributes, 4 per District 1..12 (exact 2 Males + 2 Females, all 4 variants per
+	// district)
+	{
+		Scope.GameMode->ConfigureMatchForTest(1001, EMatchMode::QuarterQuell48);
+		const TMap<int32, FTributeRosterIdentity> QuellRoster = Scope.GameMode->AssignMatchTributeRoster();
+		TestEqual(TEXT("QuarterQuell48 assigns exact 48 roster identities"), QuellRoster.Num(), 48);
+
+		int32 DistrictMale[13] = {0};
+		int32 DistrictFemale[13] = {0};
+		int32 DistrictVariantMask[13] = {0};
+
+		for (int32 Id = 0; Id < 48; ++Id)
+		{
+			const FTributeRosterIdentity* Ident = QuellRoster.Find(Id);
+			TestNotNull(FString::Printf(TEXT("QuarterQuell48 has identity for Tribute %d"), Id), Ident);
+			if (!Ident)
+			{
+				continue;
+			}
+			TestTrue(TEXT("District in [1..12]"), Ident->DistrictNumber >= 1 && Ident->DistrictNumber <= 12);
+			if (CornucopiaRoster::IsFemaleVariant(Ident->BodyVariant))
+			{
+				++DistrictFemale[Ident->DistrictNumber];
+			}
+			else
+			{
+				++DistrictMale[Ident->DistrictNumber];
+			}
+			DistrictVariantMask[Ident->DistrictNumber] |= (1 << static_cast<int32>(Ident->BodyVariant));
+		}
+
+		for (int32 d = 1; d <= 12; ++d)
+		{
+			TestEqual(FString::Printf(TEXT("QuarterQuell48 District %02d has exact 2 Males"), d), DistrictMale[d], 2);
+			TestEqual(FString::Printf(TEXT("QuarterQuell48 District %02d has exact 2 Females"), d), DistrictFemale[d],
+			          2);
+			TestEqual(FString::Printf(TEXT("QuarterQuell48 District %02d covers all 4 body variants"), d),
+			          DistrictVariantMask[d], 0x0F);
+		}
+	}
+
+	// 3. Verify HUD District, Spectator & Killfeed readouts
+	{
+		const FString PlayerHud = UCornucopiaHUDWidget::FormatTributeDistrictReadout(0, 1, /*bIsSpectating=*/false);
+		const FString SpecHud = UCornucopiaHUDWidget::FormatTributeDistrictReadout(23, 12, /*bIsSpectating=*/true);
+		TestTrue(TEXT("Player HUD readout displays DISTRICT 01"), PlayerHud.Contains(TEXT("DISTRICT 01")));
+		TestTrue(TEXT("Spectator HUD readout displays SPECTATING and DISTRICT 12"),
+		         SpecHud.Contains(TEXT("SPECTATING")) && SpecHud.Contains(TEXT("DISTRICT 12")));
+
+		Scope.GameState->PushKillfeedEntry(23, 12, 4, 3, TEXT("COMBAT"));
+		TestEqual(TEXT("GameState killfeed recorded 1 entry"), Scope.GameState->GetKillfeedEntries().Num(), 1);
+		if (!Scope.GameState->GetKillfeedEntries().IsEmpty())
+		{
+			const FString KfLine =
+			    UCornucopiaHUDWidget::FormatKillfeedEntryText(Scope.GameState->GetKillfeedEntries()[0]);
+			TestTrue(TEXT("Killfeed entry includes attacker DISTRICT 03 and victim DISTRICT 12"),
+			         KfLine.Contains(TEXT("DISTRICT 03")) && KfLine.Contains(TEXT("DISTRICT 12")));
+		}
+	}
+
+	// 4. Verify UCornucopiaTelemetrySubsystem JSON export includes TributeRoster (District + BodyVariant),
+	//    WinnerDistrict/WinnerBodyVariant, and Victim/Attacker District+BodyVariant in Eliminations
+	UCornucopiaTelemetrySubsystem* Telemetry = Scope.World->GetSubsystem<UCornucopiaTelemetrySubsystem>();
+	TestNotNull(TEXT("UCornucopiaTelemetrySubsystem available"), Telemetry);
+	if (Telemetry)
+	{
+		FMatchConfiguration Cfg;
+		Cfg.MatchSeed = 9991;
+		Cfg.MatchMode = EMatchMode::Standard24;
+		TMap<int32, FString> Tokens;
+		Tokens.Add(0, TEXT("TOK_MockingjayPin"));
+		Tokens.Add(5, TEXT("TOK_SilverLocket"));
+		Telemetry->BeginMatchSession(Cfg, TEXT("HASH_ROSTER_TEST"), TEXT("CORN_ClassicHorn"), TEXT("LOOT_TEST"),
+		                             Tokens);
+
+		FEliminationTelemetryRecord Elim;
+		Elim.MatchTimestampSeconds = 42.5f;
+		Elim.VictimId = 5;
+		Elim.AttackerId = 0;
+		Elim.VictimToken = TEXT("TOK_SilverLocket");
+		Elim.AttackerToken = TEXT("TOK_MockingjayPin");
+		Elim.DamageSourceTag = TEXT("Damage.Melee.Heavy");
+		Telemetry->RecordElimination(Elim);
+
+		FString ExportedPath;
+		TestTrue(
+		    TEXT("Telemetry JSON exported cleanly"),
+		    Telemetry->FinalizeAndExportJson(/*WinnerTributeId=*/0, 120.0f, ExportedPath, TEXT("_roster_unit_test")));
+
+		FString JsonText;
+		TestTrue(TEXT("Exported telemetry JSON readable"), FFileHelper::LoadFileToString(JsonText, *ExportedPath));
+
+		TSharedPtr<FJsonObject> RootObj;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonText);
+		TestTrue(TEXT("Telemetry JSON deserializes cleanly"), FJsonSerializer::Deserialize(Reader, RootObj) && RootObj);
+
+		if (RootObj.IsValid())
+		{
+			TestEqual(TEXT("WinnerDistrict == 1"), static_cast<int32>(RootObj->GetNumberField(TEXT("WinnerDistrict"))),
+			          1);
+			TestEqual(TEXT("WinnerBodyVariant == Male_A"), RootObj->GetStringField(TEXT("WinnerBodyVariant")),
+			          FString(TEXT("Male_A")));
+
+			const TSharedPtr<FJsonObject>* RosterObj = nullptr;
+			TestTrue(TEXT("JSON includes TributeRoster object"),
+			         RootObj->TryGetObjectField(TEXT("TributeRoster"), RosterObj));
+			if (RosterObj && RosterObj->IsValid())
+			{
+				TestEqual(TEXT("TributeRoster has 24 entries for Standard24"), (*RosterObj)->Values.Num(), 24);
+				const TSharedPtr<FJsonObject>* T5Obj = nullptr;
+				TestTrue(TEXT("TributeRoster['5'] present"), (*RosterObj)->TryGetObjectField(TEXT("5"), T5Obj));
+				if (T5Obj && T5Obj->IsValid())
+				{
+					TestEqual(TEXT("Tribute 5 District == 3"),
+					          static_cast<int32>((*T5Obj)->GetNumberField(TEXT("District"))), 3);
+					TestEqual(TEXT("Tribute 5 BodyVariant == Female_A"), (*T5Obj)->GetStringField(TEXT("BodyVariant")),
+					          FString(TEXT("Female_A")));
+				}
+			}
+
+			const TArray<TSharedPtr<FJsonValue>>* ElimsArr = nullptr;
+			TestTrue(TEXT("JSON includes Eliminations array"),
+			         RootObj->TryGetArrayField(TEXT("Eliminations"), ElimsArr));
+			if (ElimsArr && ElimsArr->Num() == 1)
+			{
+				const TSharedPtr<FJsonObject> ElimObj = (*ElimsArr)[0]->AsObject();
+				TestTrue(TEXT("Elimination object valid"), ElimObj.IsValid());
+				if (ElimObj.IsValid())
+				{
+					TestEqual(TEXT("Elimination VictimDistrict == 3"),
+					          static_cast<int32>(ElimObj->GetNumberField(TEXT("VictimDistrict"))), 3);
+					TestEqual(TEXT("Elimination VictimBodyVariant == Female_A"),
+					          ElimObj->GetStringField(TEXT("VictimBodyVariant")), FString(TEXT("Female_A")));
+					TestEqual(TEXT("Elimination AttackerDistrict == 1"),
+					          static_cast<int32>(ElimObj->GetNumberField(TEXT("AttackerDistrict"))), 1);
+					TestEqual(TEXT("Elimination AttackerBodyVariant == Male_A"),
+					          ElimObj->GetStringField(TEXT("AttackerBodyVariant")), FString(TEXT("Male_A")));
+				}
+			}
+		}
+
+		// Clean up temporary test JSON so Saved/Telemetry stays tidy
+		if (!ExportedPath.IsEmpty())
+		{
+			IFileManager::Get().Delete(*ExportedPath, false, true, true);
+		}
+	}
+
 	return true;
 }
 

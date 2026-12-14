@@ -294,6 +294,24 @@ public:
 			return LayerId;
 		}
 
+		// Support spectator view-targets (viewing another tribute or post-elimination camera)
+		bool bIsSpectatingTarget = false;
+		if (const APlayerController* PC = HUD->GetOwningPlayer())
+		{
+			if (const ATributeCharacter* ViewTribute = Cast<ATributeCharacter>(PC->GetViewTarget()))
+			{
+				if (ViewTribute != Tribute)
+				{
+					Tribute = ViewTribute;
+					bIsSpectatingTarget = true;
+				}
+			}
+			else if (Tribute->IsDead())
+			{
+				bIsSpectatingTarget = true;
+			}
+		}
+
 		const UWorld* World = Tribute->GetWorld();
 		const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
 		const UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
@@ -720,6 +738,63 @@ public:
 				            CardPos + FVector2D(10.0f, 24.0f), SubCol);
 			}
 
+			// Subtle diegetic Tribute District & Spectator Identity Badge beneath left Alive wing
+			float LeftSubStackY = LeftWingPos.Y + CompassH + 6.0f;
+			{
+				const FString DistrictReadout = UCornucopiaHUDWidget::FormatTributeDistrictReadout(
+				    FMath::Max(0, Tribute->GetTributeId()), Tribute->GetDistrictNumber(), bIsSpectatingTarget);
+				const TSharedRef<FSlateFontMeasure> DistMeasure =
+				    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+				const FVector2D DistTxtSz = DistMeasure->Measure(DistrictReadout, FontMicro);
+				const FVector2D DistPillSz(FMath::Max(WingW, DistTxtSz.X + 16.0f), 20.0f);
+				const FVector2D DistPillPos(LeftWingPos.X, LeftSubStackY);
+				const FLinearColor DistAccent = bIsSpectatingTarget ? HudCyan : HudGold;
+				DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, DistPillPos, DistPillSz, HudBgVoid,
+				            DistAccent, 1.15f);
+				DrawHudText(OutDrawElements, LayerId + 3, AllottedGeometry, DistrictReadout, FontMicro,
+				            DistPillPos + FVector2D(8.0f, 4.0f), DistAccent);
+				LeftSubStackY += 24.0f;
+			}
+
+			// Compact Live Killfeed beneath District pill (recent eliminations with Victim/Attacker District 01..12)
+			if (GS && World)
+			{
+				const TArray<FKillfeedEntry>& Killfeed = GS->GetKillfeedEntries();
+				const double NowSec = World->GetTimeSeconds();
+				const TSharedRef<FSlateFontMeasure> KfMeasure =
+				    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+				float KfY = LeftSubStackY + 26.0f;
+				int32 ShownCount = 0;
+				for (int32 idx = Killfeed.Num() - 1; idx >= 0 && ShownCount < 4; --idx)
+				{
+					const FKillfeedEntry& Entry = Killfeed[idx];
+					const double Age = NowSec - Entry.WorldTimeAddedSeconds;
+					if (Age < 0.0 || Age > 9.0)
+					{
+						continue;
+					}
+					const float Fade =
+					    static_cast<float>(FMath::Clamp(1.0 - FMath::Max(0.0, Age - 6.5) / 2.5, 0.0, 1.0));
+					const FString Line = UCornucopiaHUDWidget::FormatKillfeedEntryText(Entry);
+					const FVector2D LineSz = KfMeasure->Measure(Line, FontMicro);
+					const FVector2D KfSz(FMath::Max(160.0f, LineSz.X + 14.0f), 18.0f);
+					const FVector2D KfPos(26.0f, KfY);
+
+					FLinearColor Bg = HudBgVoid;
+					Bg.A *= Fade;
+					FLinearColor Border = (Entry.AttackerId == Tribute->GetTributeId()) ? HudGold : HudCrimson;
+					Border.A *= Fade;
+					FLinearColor Txt = HudTextBright;
+					Txt.A = Fade;
+
+					DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, KfPos, KfSz, Bg, Border, 1.0f);
+					DrawHudText(OutDrawElements, LayerId + 3, AllottedGeometry, Line, FontMicro,
+					            KfPos + FVector2D(7.0f, 3.0f), Txt);
+					KfY += 21.0f;
+					++ShownCount;
+				}
+			}
+
 			// Podium Lock countdown banner OR Betrayal / Gamemaker Alert strip beneath compass
 			if (bCountdown)
 			{
@@ -791,7 +866,7 @@ public:
 						    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
 						const FVector2D PackTxtSz = PackMeasure->Measure(PackText, FontMicro);
 						const FVector2D PackPillSz(FMath::Max(WingW, PackTxtSz.X + 16.0f), 20.0f);
-						const FVector2D PackPillPos(LeftWingPos.X, LeftWingPos.Y + CompassH + 6.0f);
+						const FVector2D PackPillPos(LeftWingPos.X, LeftSubStackY);
 						const FLinearColor PackAccent = bEndgameTension ? HudCrimson : HudEmerald;
 						DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, PackPillPos, PackPillSz, HudBgVoid,
 						            PackAccent, 1.1f);
@@ -1216,13 +1291,16 @@ public:
 			DrawTickedBar(OutDrawElements, LayerId + 1, AllottedGeometry, FVector2D(TmpX, MicroY + 15.0f),
 			              FVector2D(MicroW, 5.0f), TempNorm, TempCol, 5);
 
-			// Compact equipped weapon + combat stance footer inside vitals card
+			// Compact equipped weapon + District badge footer inside vitals card
 			const FString WpnFoot =
 			    Tribute->GetEquippedWeaponId().IsNone()
 			        ? TEXT("STANCE: UNARMED")
 			        : FString::Printf(TEXT("ARMED: %s"), *Tribute->GetEquippedWeaponRow().DisplayName.ToUpper());
-			DrawHudText(OutDrawElements, LayerId + 2, AllottedGeometry, WpnFoot.Left(32), FontMicro,
+			DrawHudText(OutDrawElements, LayerId + 2, AllottedGeometry, WpnFoot.Left(22), FontMicro,
 			            FVector2D(PanelPos.X + 10.0f, PanelPos.Y + 124.0f), HudTextDim);
+			DrawHudTextRight(OutDrawElements, LayerId + 2, AllottedGeometry,
+			                 CornucopiaRoster::FormatDistrictLabel(Tribute->GetDistrictNumber()), FontMicro,
+			                 FVector2D(PanelPos.X + PanelW - 10.0f, PanelPos.Y + 124.0f), HudGold);
 		}
 
 		// =========================================================================
@@ -2138,8 +2216,11 @@ public:
 							                             ESlateDrawEffect::None, HudCyan, true, 1.8f);
 							if (DistCm <= 5500.0f)
 							{
-								DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry, TEXT("ALLY"),
-								                    FontMicro, IconPos - FVector2D(0.0f, 16.0f), HudEmerald);
+								DrawHudTextCentered(
+								    OutDrawElements, LayerId + 3, AllottedGeometry,
+								    FString::Printf(TEXT("ALLY %s"),
+								                    *CornucopiaRoster::FormatDistrictShort(Other->GetDistrictNumber())),
+								    FontMicro, IconPos - FVector2D(0.0f, 16.0f), HudEmerald);
 							}
 						}
 						else
@@ -2186,6 +2267,12 @@ public:
 							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3,
 							                             AllottedGeometry.ToPaintGeometry(), Tooth2,
 							                             ESlateDrawEffect::None, HudCrimson, true, 1.2f);
+							if (DistCm <= 3000.0f)
+							{
+								DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry,
+								                    CornucopiaRoster::FormatDistrictShort(Other->GetDistrictNumber()),
+								                    FontMicro, IconPos - FVector2D(0.0f, 16.0f), HudCrimson);
+							}
 						}
 					}
 				}
@@ -3000,11 +3087,17 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMatchEndOverlay()
 		                                                                      {
 			                                                                      const int32 VId =
 			                                                                          GS->GetVictorTributeId();
+			                                                                      const FString VDist =
+			                                                                          CornucopiaRoster::
+			                                                                              FormatDistrictLabel(
+			                                                                                  CornucopiaRoster::
+			                                                                                      ResolveDistrictNumber(
+			                                                                                          VId));
 			                                                                      return FText::FromString(
 			                                                                          FString::Printf(
 			                                                                              TEXT("FINAL TRIBUTE: TRIBUTE "
-			                                                                                   "#%d%s"),
-			                                                                              VId,
+			                                                                                   "#%d (%s)%s"),
+			                                                                              VId, *VDist,
 			                                                                              (VId == 0) ? TEXT(" (YOU)")
 			                                                                                         : TEXT("")));
 		                                                                      }
@@ -3265,6 +3358,35 @@ bool UCornucopiaHUDWidget::ShouldShowPodiumSkipHint(const ACornucopiaGameState* 
 		return false;
 	}
 	return GameState->GetCountdownRemainingSeconds() > ACornucopiaGameState::SkipCountdownTargetSeconds;
+}
+
+FString UCornucopiaHUDWidget::FormatTributeDistrictReadout(int32 TributeId, int32 DistrictNumber, bool bIsSpectating)
+{
+	const int32 SafeDistrict = (DistrictNumber >= 1 && DistrictNumber <= CornucopiaRoster::NumDistricts)
+	                               ? DistrictNumber
+	                               : CornucopiaRoster::ResolveDistrictNumber(TributeId);
+	const FString DistStr = CornucopiaRoster::FormatDistrictLabel(SafeDistrict);
+	if (bIsSpectating)
+	{
+		return FString::Printf(TEXT("SPECTATING  //  TRIBUTE #%02d  //  %s"), FMath::Max(0, TributeId), *DistStr);
+	}
+	return FString::Printf(TEXT("%s  //  TRIBUTE #%02d"), *DistStr, FMath::Max(0, TributeId));
+}
+
+FString UCornucopiaHUDWidget::FormatKillfeedEntryText(const FKillfeedEntry& Entry)
+{
+	const FString VictimDist = CornucopiaRoster::FormatDistrictLabel(
+	    Entry.VictimDistrict > 0 ? Entry.VictimDistrict : CornucopiaRoster::ResolveDistrictNumber(Entry.VictimId));
+	if (Entry.AttackerId >= 0)
+	{
+		const FString AttackerDist = CornucopiaRoster::FormatDistrictLabel(
+		    Entry.AttackerDistrict > 0 ? Entry.AttackerDistrict
+		                               : CornucopiaRoster::ResolveDistrictNumber(Entry.AttackerId));
+		return FString::Printf(TEXT("#%02d [%s] ELIMINATED #%02d [%s]"), Entry.AttackerId, *AttackerDist,
+		                       Entry.VictimId, *VictimDist);
+	}
+	const FString Cause = Entry.CauseLabel.IsEmpty() ? TEXT("ARENA ELIMINATION") : Entry.CauseLabel;
+	return FString::Printf(TEXT("#%02d [%s] — %s"), Entry.VictimId, *VictimDist, *Cause);
 }
 
 FCornucopiaBleedHUDFeedback UCornucopiaHUDWidget::EvaluateBleedingHUDFeedback(const ATributeCharacter* Tribute,

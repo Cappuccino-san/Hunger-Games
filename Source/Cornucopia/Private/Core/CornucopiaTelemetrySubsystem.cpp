@@ -24,6 +24,13 @@ void UCornucopiaTelemetrySubsystem::BeginMatchSession(const FMatchConfiguration&
 		LootManifestHash = InLootManifestHash;
 	}
 	EquippedTokensByTributeId = InEquippedTokens;
+	RosterByTributeId.Reset();
+	const int32 TotalTributes = ActiveConfig.GetTotalTributeCount();
+	RosterByTributeId.Reserve(TotalTributes);
+	for (int32 TributeIdx = 0; TributeIdx < TotalTributes; ++TributeIdx)
+	{
+		RosterByTributeId.Add(TributeIdx, CornucopiaRoster::BuildIdentityForTribute(TributeIdx));
+	}
 	Eliminations.Reset();
 	GamemakerEvents.Reset();
 	ZonePhaseTransitions.Reset();
@@ -71,11 +78,70 @@ FString UCornucopiaTelemetrySubsystem::GetEquippedTokenForTribute(int32 TributeI
 	return EquippedTokensByTributeId.FindRef(TributeId);
 }
 
+void UCornucopiaTelemetrySubsystem::RecordTributeRoster(const TMap<int32, FTributeRosterIdentity>& InRoster)
+{
+	RosterByTributeId = InRoster;
+}
+
+void UCornucopiaTelemetrySubsystem::RecordTributeIdentity(const FTributeRosterIdentity& InIdentity)
+{
+	if (InIdentity.TributeId >= 0)
+	{
+		RosterByTributeId.Add(InIdentity.TributeId, InIdentity);
+	}
+}
+
+bool UCornucopiaTelemetrySubsystem::GetTributeIdentity(int32 TributeId, FTributeRosterIdentity& OutIdentity) const
+{
+	if (const FTributeRosterIdentity* Found = RosterByTributeId.Find(TributeId))
+	{
+		OutIdentity = *Found;
+		return true;
+	}
+	if (TributeId >= 0)
+	{
+		OutIdentity = CornucopiaRoster::BuildIdentityForTribute(TributeId);
+		return true;
+	}
+	return false;
+}
+
 void UCornucopiaTelemetrySubsystem::RecordElimination(const FEliminationTelemetryRecord& Record)
 {
 	if (bSessionActive)
 	{
-		Eliminations.Add(Record);
+		FEliminationTelemetryRecord Enriched = Record;
+		if (Enriched.VictimId >= 0)
+		{
+			FTributeRosterIdentity VictimIdent;
+			if (GetTributeIdentity(Enriched.VictimId, VictimIdent))
+			{
+				if (Enriched.VictimDistrict <= 0)
+				{
+					Enriched.VictimDistrict = VictimIdent.DistrictNumber;
+				}
+				if (Enriched.VictimBodyVariant.IsEmpty())
+				{
+					Enriched.VictimBodyVariant = CornucopiaRoster::BodyVariantToString(VictimIdent.BodyVariant);
+				}
+			}
+		}
+		if (Enriched.AttackerId >= 0)
+		{
+			FTributeRosterIdentity AttackerIdent;
+			if (GetTributeIdentity(Enriched.AttackerId, AttackerIdent))
+			{
+				if (Enriched.AttackerDistrict <= 0)
+				{
+					Enriched.AttackerDistrict = AttackerIdent.DistrictNumber;
+				}
+				if (Enriched.AttackerBodyVariant.IsEmpty())
+				{
+					Enriched.AttackerBodyVariant = CornucopiaRoster::BodyVariantToString(AttackerIdent.BodyVariant);
+				}
+			}
+		}
+		Eliminations.Add(MoveTemp(Enriched));
 	}
 }
 
@@ -139,9 +205,29 @@ bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(int32 WinnerTributeId,
 	Root->SetNumberField(TEXT("DroppedLootSlots"), DroppedLootSlots);
 	Root->SetNumberField(TEXT("MaxLootGroundGapCm"), MaxLootGroundGapCm);
 	Root->SetNumberField(TEXT("WinnerTributeId"), WinnerTributeId);
+	FTributeRosterIdentity WinnerIdent;
+	if (WinnerTributeId >= 0 && GetTributeIdentity(WinnerTributeId, WinnerIdent))
+	{
+		Root->SetNumberField(TEXT("WinnerDistrict"), WinnerIdent.DistrictNumber);
+		Root->SetStringField(TEXT("WinnerBodyVariant"), CornucopiaRoster::BodyVariantToString(WinnerIdent.BodyVariant));
+	}
 	Root->SetStringField(TEXT("WinnerToken"), EquippedTokensByTributeId.FindRef(WinnerTributeId));
 	Root->SetNumberField(TEXT("DurationSeconds"), TotalDurationSeconds);
 	Root->SetNumberField(TEXT("UnnavigableSpawns"), UnnavigableSpawnCount);
+
+	const TSharedRef<FJsonObject> RosterObj = MakeShared<FJsonObject>();
+	TArray<int32> SortedRosterIds;
+	RosterByTributeId.GetKeys(SortedRosterIds);
+	SortedRosterIds.Sort();
+	for (const int32 Id : SortedRosterIds)
+	{
+		const FTributeRosterIdentity& Ident = RosterByTributeId[Id];
+		const TSharedRef<FJsonObject> EntryObj = MakeShared<FJsonObject>();
+		EntryObj->SetNumberField(TEXT("District"), Ident.DistrictNumber);
+		EntryObj->SetStringField(TEXT("BodyVariant"), CornucopiaRoster::BodyVariantToString(Ident.BodyVariant));
+		RosterObj->SetObjectField(FString::FromInt(Id), EntryObj);
+	}
+	Root->SetObjectField(TEXT("TributeRoster"), RosterObj);
 
 	const TSharedRef<FJsonObject> TokensObj = MakeShared<FJsonObject>();
 	TArray<int32> SortedIds;
@@ -159,7 +245,11 @@ bool UCornucopiaTelemetrySubsystem::FinalizeAndExportJson(int32 WinnerTributeId,
 		const TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
 		Obj->SetNumberField(TEXT("Timestamp"), E.MatchTimestampSeconds);
 		Obj->SetNumberField(TEXT("VictimId"), E.VictimId);
+		Obj->SetNumberField(TEXT("VictimDistrict"), E.VictimDistrict);
+		Obj->SetStringField(TEXT("VictimBodyVariant"), E.VictimBodyVariant);
 		Obj->SetNumberField(TEXT("AttackerId"), E.AttackerId);
+		Obj->SetNumberField(TEXT("AttackerDistrict"), E.AttackerDistrict);
+		Obj->SetStringField(TEXT("AttackerBodyVariant"), E.AttackerBodyVariant);
 		Obj->SetStringField(TEXT("VictimToken"), E.VictimToken);
 		Obj->SetStringField(TEXT("AttackerToken"), E.AttackerToken);
 		Obj->SetStringField(TEXT("DamageSource"), E.DamageSourceTag);

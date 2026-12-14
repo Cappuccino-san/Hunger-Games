@@ -359,7 +359,9 @@ FString ACornucopiaGameMode::FormatEliminationCauseLabel(const FGameplayTag& Dam
 	}
 	if (AttackerId != INDEX_NONE)
 	{
-		return FString::Printf(TEXT("ELIMINATED BY TRIBUTE #%d"), AttackerId);
+		const int32 AttackerDistrict = CornucopiaRoster::ResolveDistrictNumber(AttackerId);
+		return FString::Printf(TEXT("ELIMINATED BY TRIBUTE #%d (%s)"), AttackerId,
+		                       *CornucopiaRoster::FormatDistrictLabel(AttackerDistrict));
 	}
 	return DamageSourceTag.IsValid() ? DamageSourceTag.ToString().ToUpper() : TEXT("ARENA ELIMINATION");
 }
@@ -591,8 +593,9 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 	CachedLootManifestHash = LootManifestHash;
 	CachedSpawnedLootCount = SpawnedLootCount;
 
-	// Assign deterministic match tokens (pre-match player selection + isolated Tokens RNG channel for AI tributes)
+	// Assign deterministic match tokens & District 1..12 / Gender roster
 	AssignMatchTributeTokens();
+	AssignMatchTributeRoster();
 
 	if (UWorld* World = GetWorld())
 	{
@@ -600,6 +603,7 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 		{
 			Telemetry->BeginMatchSession(MatchConfig, CachedArenaLayoutHash, ArchetypeRowName, LootManifestHash,
 			                             AssignedTokensByTributeId);
+			Telemetry->RecordTributeRoster(AssignedRosterByTributeId);
 		}
 	}
 
@@ -909,6 +913,8 @@ void ACornucopiaGameMode::RestartPlayer(AController* NewPlayer)
 
 	if (ATributeCharacter* Tribute = Cast<ATributeCharacter>(NewPlayer->GetPawn()))
 	{
+		const FTributeRosterIdentity PlayerIdent = GetAssignedRosterForTribute(0);
+		Tribute->SetTributeIdentity(0, PlayerIdent.DistrictNumber, PlayerIdent.BodyVariant);
 		if (APodiumActor* Podium0 = GetPodiumForTribute(0))
 		{
 			Tribute->AssignToPodium(Podium0, /*InTributeId=*/0);
@@ -960,6 +966,8 @@ void ACornucopiaGameMode::SeatPlayerTributesOnPodiums()
 			APodiumActor* Assigned = GetPodiumForTribute(NextPodiumIdx);
 			if (IsValid(Assigned))
 			{
+				const FTributeRosterIdentity Ident = GetAssignedRosterForTribute(NextPodiumIdx);
+				Tribute->SetTributeIdentity(NextPodiumIdx, Ident.DistrictNumber, Ident.BodyVariant);
 				Tribute->AssignToPodium(Assigned, NextPodiumIdx);
 				const FName AssignedToken = GetAssignedTokenForTribute(NextPodiumIdx);
 				if (!AssignedToken.IsNone())
@@ -1556,6 +1564,10 @@ int32 ACornucopiaGameMode::SpawnAITributesOnPodiums()
 	{
 		AssignMatchTributeTokens();
 	}
+	if (AssignedRosterByTributeId.Num() < TotalTributes)
+	{
+		AssignMatchTributeRoster();
+	}
 
 	UClass* BotClass = (DefaultPawnClass && DefaultPawnClass->IsChildOf(ATributeCharacter::StaticClass()))
 	                       ? DefaultPawnClass.Get()
@@ -1591,7 +1603,8 @@ int32 ACornucopiaGameMode::SpawnAITributesOnPodiums()
 			continue;
 		}
 
-		Bot->SetTributeId(TributeId);
+		const FTributeRosterIdentity BotIdent = GetAssignedRosterForTribute(TributeId);
+		Bot->SetTributeIdentity(TributeId, BotIdent.DistrictNumber, BotIdent.BodyVariant);
 		Bot->SetIsAISimulatedTribute(true);
 
 		ATributeAIController* AIController =
@@ -2016,6 +2029,34 @@ FName ACornucopiaGameMode::GetAssignedTokenForTribute(int32 TributeId) const
 	return (TributeId == 0) ? MatchConfig.PlayerTokenRowName : NAME_None;
 }
 
+TMap<int32, FTributeRosterIdentity> ACornucopiaGameMode::AssignMatchTributeRoster()
+{
+	AssignedRosterByTributeId.Reset();
+	const int32 TotalTributes = MatchConfig.GetTotalTributeCount();
+	AssignedRosterByTributeId.Reserve(TotalTributes);
+
+	for (int32 TributeId = 0; TributeId < TotalTributes; ++TributeId)
+	{
+		AssignedRosterByTributeId.Add(TributeId, CornucopiaRoster::BuildIdentityForTribute(TributeId));
+	}
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("ACornucopiaGameMode::AssignMatchTributeRoster READY | Mode=%s | Tributes=%d | Districts=1..12"),
+	       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
+	       TotalTributes);
+
+	return AssignedRosterByTributeId;
+}
+
+FTributeRosterIdentity ACornucopiaGameMode::GetAssignedRosterForTribute(int32 TributeId) const
+{
+	if (const FTributeRosterIdentity* Found = AssignedRosterByTributeId.Find(TributeId))
+	{
+		return *Found;
+	}
+	return CornucopiaRoster::BuildIdentityForTribute(TributeId);
+}
+
 void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AActor* InstigatorActor,
                                                   AActor* CauserActor, const FGameplayTag& DamageSourceTag)
 {
@@ -2069,6 +2110,12 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 	// APodiumActor::DetonateLandmine already records telemetry & decrements AliveTributeCount for landmine step-offs.
 	if (!bAlreadyRecordedLandmine)
 	{
+		const int32 VictimDistrict = Victim->GetDistrictNumber();
+		const int32 AttackerDistrict =
+		    (AttackerTribute && AttackerId != INDEX_NONE)
+		        ? AttackerTribute->GetDistrictNumber()
+		        : (AttackerId != INDEX_NONE ? CornucopiaRoster::ResolveDistrictNumber(AttackerId) : 0);
+
 		if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
 		{
 			FEliminationTelemetryRecord Record;
@@ -2077,7 +2124,14 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 				Record.MatchTimestampSeconds = GS->GetMatchClockSeconds();
 			}
 			Record.VictimId = Victim->GetTributeId();
+			Record.VictimDistrict = VictimDistrict;
+			Record.VictimBodyVariant = CornucopiaRoster::BodyVariantToString(Victim->GetBodyVariant());
 			Record.AttackerId = AttackerId;
+			Record.AttackerDistrict = AttackerDistrict;
+			if (AttackerTribute && AttackerId != INDEX_NONE)
+			{
+				Record.AttackerBodyVariant = CornucopiaRoster::BodyVariantToString(AttackerTribute->GetBodyVariant());
+			}
 			const FName VictimTokenId = Victim->GetEquippedTokenId();
 			Record.VictimToken =
 			    !VictimTokenId.IsNone() ? VictimTokenId.ToString() : AssignedTokensByTributeId.FindRef(Record.VictimId);
@@ -2094,6 +2148,8 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 
 		if (GS)
 		{
+			GS->PushKillfeedEntry(Victim->GetTributeId(), VictimDistrict, AttackerId, AttackerDistrict,
+			                      FormatEliminationCauseLabel(DamageSourceTag, AttackerId));
 			GS->RecordTributeEliminated();
 		}
 	}

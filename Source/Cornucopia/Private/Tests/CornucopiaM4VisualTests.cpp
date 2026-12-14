@@ -923,8 +923,32 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 	{
 		TestTrue(TEXT("M_TributeCharacter has bUsedWithSkeletalMesh == true"), CharMat->bUsedWithSkeletalMesh != 0);
 		FLinearColor BodyColorVal;
+		FLinearColor SkinColorVal;
+		FLinearColor HairColorVal;
 		TestTrue(TEXT("M_TributeCharacter exposes BodyColor vector param for MID tinting"),
 		         CharMatIface->GetVectorParameterValue(FName(TEXT("BodyColor")), BodyColorVal));
+		TestTrue(TEXT("M_TributeCharacter exposes SkinColor vector param for per-tribute variation"),
+		         CharMatIface->GetVectorParameterValue(FName(TEXT("SkinColor")), SkinColorVal));
+		TestTrue(TEXT("M_TributeCharacter exposes HairColor vector param for per-tribute variation"),
+		         CharMatIface->GetVectorParameterValue(FName(TEXT("HairColor")), HairColorVal));
+	}
+
+	const TCHAR* MultiSlotMatPaths[5] = {
+	    TEXT("/Game/Cornucopia/Character/Mat_Skin.Mat_Skin"),
+	    TEXT("/Game/Cornucopia/Character/Mat_Hair.Mat_Hair"),
+	    TEXT("/Game/Cornucopia/Character/Mat_Shirt.Mat_Shirt"),
+	    TEXT("/Game/Cornucopia/Character/Mat_PantsBoots.Mat_PantsBoots"),
+	    TEXT("/Game/Cornucopia/Character/Mat_Trim.Mat_Trim"),
+	};
+	for (const TCHAR* SlotPath : MultiSlotMatPaths)
+	{
+		UMaterialInterface* SlotMatIface = LoadObject<UMaterialInterface>(nullptr, SlotPath);
+		TestNotNull(FString::Printf(TEXT("Multi-slot skeletal PBR material loads: %s"), SlotPath), SlotMatIface);
+		if (SlotMatIface && SlotMatIface->GetMaterial())
+		{
+			TestTrue(FString::Printf(TEXT("%s has bUsedWithSkeletalMesh == true"), SlotPath),
+			         SlotMatIface->GetMaterial()->bUsedWithSkeletalMesh != 0);
+		}
 	}
 
 	if (const UMaterial* BloodMat = BloodDecalIface->GetMaterial())
@@ -950,6 +974,11 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 	    TEXT("/Game/Cornucopia/Character/Tutorial_Walk_Fwd"),
 	    TEXT("/Game/Cornucopia/Character/M_TributeCharacter"),
 	    TEXT("/Game/Cornucopia/Character/M_TributeGear"),
+	    TEXT("/Game/Cornucopia/Character/Mat_Skin"),
+	    TEXT("/Game/Cornucopia/Character/Mat_Hair"),
+	    TEXT("/Game/Cornucopia/Character/Mat_Shirt"),
+	    TEXT("/Game/Cornucopia/Character/Mat_PantsBoots"),
+	    TEXT("/Game/Cornucopia/Character/Mat_Trim"),
 	    TEXT("/Game/Cornucopia/Materials/M_BloodDecal"),
 	};
 	int32 ForbiddenDeps = 0;
@@ -1069,6 +1098,157 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 		                              "counts, actual=%d)"),
 		                         DistinctTriCounts.Num()),
 		         DistinctTriCounts.Num() >= 5);
+	}
+
+	return true;
+}
+
+// ============================================================================
+// Test 9: District Jersey Plates (01-12 Back & Front), Tier-2 Culling, Skin/Hair Variation & Mesh Priority
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM4DistrictJerseyAndMeshPriorityTest,
+                                 "Cornucopia.M4.DistrictJerseyMultiSlotAndMeshPriorityAudit",
+                                 CornucopiaM4VisualTestFlags)
+
+bool FCornucopiaM4DistrictJerseyAndMeshPriorityTest::RunTest(const FString& /*Parameters*/)
+{
+	// 1. Verify strict 3-tier Blender skeletal mesh resolution priority:
+	//    (1) Per-tribute override -> (2) Gender/BodyVariant -> (3) TutorialTPP cooked fallback
+	{
+		const TArray<FSoftObjectPath> Candidates =
+		    ATributeCharacter::GetCandidateCharacterMeshPaths(5, ETributeBodyVariant::Female_B);
+		TestEqual(TEXT("Exactly 3 candidate character mesh paths returned"), Candidates.Num(), 3);
+		if (Candidates.Num() == 3)
+		{
+			TestEqual(TEXT("Priority 1 is per-tribute override SKM_Tribute_05"), Candidates[0].GetLongPackageName(),
+			          FString(TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_05")));
+			TestEqual(TEXT("Priority 2 is body-variant mesh SKM_Tribute_Female_B"), Candidates[1].GetLongPackageName(),
+			          FString(TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_Female_B")));
+			TestEqual(TEXT("Priority 3 is cooked TutorialTPP fallback"), Candidates[2].GetLongPackageName(),
+			          FString(TEXT("/Game/Cornucopia/Character/TutorialTPP")));
+		}
+
+		const TSet<FString> AllPresent = {
+		    TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_05"),
+		    TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_Female_B"),
+		    TEXT("/Game/Cornucopia/Character/TutorialTPP"),
+		};
+		TestEqual(TEXT("Per-tribute override wins when present"),
+		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, AllPresent)
+		              .GetLongPackageName(),
+		          FString(TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_05")));
+
+		const TSet<FString> VariantOnly = {
+		    TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_Female_B"),
+		    TEXT("/Game/Cornucopia/Character/TutorialTPP"),
+		};
+		TestEqual(TEXT("Body-variant mesh wins when per-tribute override absent"),
+		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, VariantOnly)
+		              .GetLongPackageName(),
+		          FString(TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_Female_B")));
+
+		const TSet<FString> FallbackOnly = {
+		    TEXT("/Game/Cornucopia/Character/TutorialTPP"),
+		};
+		TestEqual(TEXT("TutorialTPP fallback selected when no custom Blender meshes present"),
+		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, FallbackOnly)
+		              .GetLongPackageName(),
+		          FString(TEXT("/Game/Cornucopia/Character/TutorialTPP")));
+	}
+
+	// 2. Verify deterministic per-tribute skin tone & hair color variation across tributes
+	{
+		TSet<FString> SkinHexes;
+		TSet<FString> HairHexes;
+		for (int32 Id = 0; Id < 24; ++Id)
+		{
+			const FLinearColor SkinA = ATributeCharacter::GetDeterministicSkinColor(Id);
+			const FLinearColor SkinB = ATributeCharacter::GetDeterministicSkinColor(Id);
+			TestTrue(TEXT("Skin tone deterministic per TributeId"), SkinA.Equals(SkinB, 1e-4f));
+			const FLinearColor HairA = ATributeCharacter::GetDeterministicHairColor(Id);
+			const FLinearColor HairB = ATributeCharacter::GetDeterministicHairColor(Id);
+			TestTrue(TEXT("Hair color deterministic per TributeId"), HairA.Equals(HairB, 1e-4f));
+
+			SkinHexes.Add(SkinA.ToFColor(true).ToHex());
+			HairHexes.Add(HairA.ToFColor(true).ToHex());
+		}
+		TestTrue(FString::Printf(TEXT("Multiple distinct skin tones across 24 tributes (actual=%d)"), SkinHexes.Num()),
+		         SkinHexes.Num() >= 4);
+		TestTrue(FString::Printf(TEXT("Multiple distinct hair colors across 24 tributes (actual=%d)"), HairHexes.Num()),
+		         HairHexes.Num() >= 4);
+	}
+
+	// 3. Spawn ATributeCharacter and verify spine_03 back & front District jersey attachment, bounds, NoCollision,
+	//    0-tick, distance culling, and Tier-2 offscreen visibility culling
+	FScopedM4VisualTestWorld Env;
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ATributeCharacter* Tribute = Env.World->SpawnActor<ATributeCharacter>(
+	    ATributeCharacter::StaticClass(), FVector(0.0f, 0.0f, 120.0f), FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("ATributeCharacter spawned"), Tribute);
+	if (!Tribute)
+	{
+		return false;
+	}
+
+	// Assign TributeId=23 -> District 12 (Female_B)
+	Tribute->SetTributeId(23);
+	TestEqual(TEXT("TributeId 23 resolves to District 12"), Tribute->GetDistrictNumber(), 12);
+	TestEqual(TEXT("TributeId 23 resolves to Female_B"), static_cast<uint8>(Tribute->GetBodyVariant()),
+	          static_cast<uint8>(ETributeBodyVariant::Female_B));
+	TestTrue(TEXT("Both Back & Front District jersey plates are mounted"), Tribute->HasDistrictJerseyPlates());
+	TestEqual(TEXT("Built jersey matches District 12"), Tribute->GetBuiltJerseyDistrictNumber(), 12);
+
+	UDynamicMeshComponent* BackJersey = Tribute->GetDistrictJerseyBackMesh();
+	UDynamicMeshComponent* FrontJersey = Tribute->GetDistrictJerseyFrontMesh();
+	TestNotNull(TEXT("DistrictJerseyBackMesh present"), BackJersey);
+	TestNotNull(TEXT("DistrictJerseyFrontMesh present"), FrontJersey);
+
+	if (BackJersey && FrontJersey)
+	{
+		TestEqual(TEXT("Back jersey attached to spine_03"), BackJersey->GetAttachSocketName(), FName(TEXT("spine_03")));
+		TestEqual(TEXT("Front jersey attached to spine_03"), FrontJersey->GetAttachSocketName(),
+		          FName(TEXT("spine_03")));
+		TestEqual(TEXT("Back jersey has NoCollision"), static_cast<uint8>(BackJersey->GetCollisionEnabled()),
+		          static_cast<uint8>(ECollisionEnabled::NoCollision));
+		TestEqual(TEXT("Front jersey has NoCollision"), static_cast<uint8>(FrontJersey->GetCollisionEnabled()),
+		          static_cast<uint8>(ECollisionEnabled::NoCollision));
+		TestFalse(TEXT("Back jersey Tick disabled"), BackJersey->PrimaryComponentTick.bCanEverTick);
+		TestFalse(TEXT("Front jersey Tick disabled"), FrontJersey->PrimaryComponentTick.bCanEverTick);
+		TestTrue(TEXT("Back jersey distance-culled (LDMaxDrawDistance > 0)"),
+		         BackJersey->LDMaxDrawDistance > 0.0f && BackJersey->LDMaxDrawDistance <= 7000.0f);
+		TestTrue(TEXT("Front jersey distance-culled (LDMaxDrawDistance > 0)"),
+		         FrontJersey->LDMaxDrawDistance > 0.0f && FrontJersey->LDMaxDrawDistance <= 5000.0f);
+
+		const UE::Geometry::FAxisAlignedBox3d BackLocalBox = BackJersey->GetDynamicMesh()->GetMeshRef().GetBounds();
+		const UE::Geometry::FAxisAlignedBox3d FrontLocalBox = FrontJersey->GetDynamicMesh()->GetMeshRef().GetBounds();
+		TestTrue(FString::Printf(TEXT("Back jersey sits cleanly outside rear vest/torso (Max.Y=%.2f <= -14.0 cm)"),
+		                         BackLocalBox.Max.Y),
+		         BackLocalBox.Max.Y <= -14.0f);
+		TestTrue(FString::Printf(TEXT("Front jersey sits cleanly outside front vest/torso (Min.Y=%.2f >= 14.5 cm)"),
+		                         FrontLocalBox.Min.Y),
+		         FrontLocalBox.Min.Y >= 14.5f);
+		TestTrue(TEXT("Back jersey has raised numeral triangles (>= 48 tris)"),
+		         BackJersey->GetDynamicMesh()->GetTriangleCount() >= 48);
+		TestTrue(TEXT("Front jersey has raised numeral triangles (>= 48 tris)"),
+		         FrontJersey->GetDynamicMesh()->GetTriangleCount() >= 48);
+
+		// Tier-2 offscreen culling hides jersey plates; Tier-0 restores visibility
+		Tribute->SetAISignificanceTier(EAISignificanceTier::Tier2_AbstractedOffscreen);
+		TestFalse(TEXT("Back jersey hidden when Tier-2 offscreen"), BackJersey->IsVisible());
+		TestFalse(TEXT("Front jersey hidden when Tier-2 offscreen"), FrontJersey->IsVisible());
+
+		Tribute->SetAISignificanceTier(EAISignificanceTier::Tier0_Full60Hz);
+		TestTrue(TEXT("Back jersey visible when promoted back to Tier-0"), BackJersey->IsVisible());
+		TestTrue(TEXT("Front jersey visible when promoted back to Tier-0"), FrontJersey->IsVisible());
+	}
+
+	// Verify rebuilding across all 12 districts updates cleanly without leaking components
+	for (int32 DistIdx = 0; DistIdx < 12; ++DistIdx)
+	{
+		Tribute->SetTributeId(DistIdx * 2);
+		TestEqual(FString::Printf(TEXT("District %02d jersey rebuilt"), DistIdx + 1),
+		          Tribute->GetBuiltJerseyDistrictNumber(), DistIdx + 1);
 	}
 
 	return true;

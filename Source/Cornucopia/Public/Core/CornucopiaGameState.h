@@ -15,6 +15,33 @@ enum class EMatchPhase : uint8
 	MainMenu
 };
 
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FKillfeedEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	float MatchTimestampSeconds = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	double WorldTimeAddedSeconds = 0.0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	int32 VictimId = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	int32 VictimDistrict = 1;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	int32 AttackerId = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	int32 AttackerDistrict = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	FString CauseLabel;
+};
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMatchPhaseChanged, EMatchPhase, NewPhase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnPodiumCountdownReleased);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAliveTributeCountChanged, int32, AliveCount, int32, TotalCount);
@@ -76,6 +103,13 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	void RecordPlayerEliminatedOutcome(int32 InFinalRank, const FString& InCause, float InSurvivalSeconds);
+
+	/** Appends a tribute elimination to the live HUD killfeed ring buffer (capped to 6 recent entries). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void PushKillfeedEntry(int32 VictimId, int32 VictimDistrict, int32 AttackerId, int32 AttackerDistrict,
+	                       const FString& CauseLabel);
+
+	const TArray<FKillfeedEntry>& GetKillfeedEntries() const { return KillfeedEntries; }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
 	EMatchPhase GetMatchPhase() const { return MatchPhase; }
@@ -204,4 +238,7 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match", meta = (AllowPrivateAccess = "true"))
 	bool bPlayerEliminated = false;
+
+	UPROPERTY(Transient)
+	TArray<FKillfeedEntry> KillfeedEntries;
 };

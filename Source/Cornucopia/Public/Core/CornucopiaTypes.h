@@ -87,6 +87,109 @@ enum class EMeleeAttackPhase : uint8
 	Recovery UMETA(DisplayName = "Recovery / Follow-Through")
 };
 
+UENUM(BlueprintType)
+enum class ETributeBodyVariant : uint8
+{
+	Male_A UMETA(DisplayName = "Male A"),
+	Female_A UMETA(DisplayName = "Female A"),
+	Male_B UMETA(DisplayName = "Male B"),
+	Female_B UMETA(DisplayName = "Female B")
+};
+
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FTributeRosterIdentity
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Roster")
+	int32 TributeId = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Roster")
+	int32 DistrictNumber = 1;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Roster")
+	ETributeBodyVariant BodyVariant = ETributeBodyVariant::Male_A;
+};
+
+namespace CornucopiaRoster
+{
+inline constexpr int32 NumDistricts = 12;
+
+/**
+ * Deterministic District 1..12 assignment:
+ *  - Standard24 (0..23): 2 tributes per District 1..12 (1 Male + 1 Female per district).
+ *  - QuarterQuell48 (0..47): 4 tributes per District 1..12 (2 Males + 2 Females per district).
+ */
+inline int32 ResolveDistrictNumber(int32 TributeId)
+{
+	const int32 SafeId = FMath::Max(0, TributeId);
+	const int32 InWave = SafeId % (NumDistricts * 2);
+	return (InWave / 2) + 1;
+}
+
+/**
+ * Deterministic Gender/BodyVariant assignment:
+ *  - Even slots in each district pair = Male, odd slots = Female.
+ *  - Standard24 yields exact 1M + 1F per district and 6 each of Male_A, Female_A, Male_B, Female_B.
+ *  - QuarterQuell48 yields exact 2M + 2F per district with all 4 variants represented in every district.
+ */
+inline ETributeBodyVariant ResolveBodyVariant(int32 TributeId)
+{
+	const int32 SafeId = FMath::Max(0, TributeId);
+	const int32 Wave = (SafeId / (NumDistricts * 2)) % 2;
+	const int32 InWave = SafeId % (NumDistricts * 2);
+	const int32 DistrictZeroBased = InWave / 2;
+	const bool bIsFemale = (InWave % 2) == 1;
+	const bool bUseVariantB = ((DistrictZeroBased + Wave) % 2) == 1;
+
+	if (bIsFemale)
+	{
+		return bUseVariantB ? ETributeBodyVariant::Female_B : ETributeBodyVariant::Female_A;
+	}
+	return bUseVariantB ? ETributeBodyVariant::Male_B : ETributeBodyVariant::Male_A;
+}
+
+inline bool IsFemaleVariant(ETributeBodyVariant Variant)
+{
+	return Variant == ETributeBodyVariant::Female_A || Variant == ETributeBodyVariant::Female_B;
+}
+
+inline const TCHAR* BodyVariantToString(ETributeBodyVariant Variant)
+{
+	switch (Variant)
+	{
+	case ETributeBodyVariant::Female_A:
+		return TEXT("Female_A");
+	case ETributeBodyVariant::Male_B:
+		return TEXT("Male_B");
+	case ETributeBodyVariant::Female_B:
+		return TEXT("Female_B");
+	case ETributeBodyVariant::Male_A:
+	default:
+		return TEXT("Male_A");
+	}
+}
+
+inline FString FormatDistrictLabel(int32 DistrictNumber)
+{
+	return FString::Printf(TEXT("DISTRICT %02d"), FMath::Clamp(DistrictNumber, 1, NumDistricts));
+}
+
+inline FString FormatDistrictShort(int32 DistrictNumber)
+{
+	return FString::Printf(TEXT("D%02d"), FMath::Clamp(DistrictNumber, 1, NumDistricts));
+}
+
+inline FTributeRosterIdentity BuildIdentityForTribute(int32 TributeId)
+{
+	FTributeRosterIdentity Identity;
+	Identity.TributeId = TributeId;
+	Identity.DistrictNumber = ResolveDistrictNumber(TributeId);
+	Identity.BodyVariant = ResolveBodyVariant(TributeId);
+	return Identity;
+}
+} // namespace CornucopiaRoster
+
 USTRUCT(BlueprintType)
 struct CORNUCOPIA_API FMatchConfiguration
 {

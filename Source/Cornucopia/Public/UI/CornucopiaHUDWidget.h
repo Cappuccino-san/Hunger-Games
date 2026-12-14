@@ -11,6 +11,7 @@ class ATributeCharacter;
 class SCornucopiaHUDCanvas;
 class SEditableTextBox;
 class UFieldCraftRadialWidget;
+struct FKillfeedEntry;
 
 USTRUCT(BlueprintType)
 struct CORNUCOPIA_API FCornucopiaBleedHUDFeedback
@@ -109,6 +110,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	static bool ShouldShowPodiumSkipHint(const ACornucopiaGameState* GameState, const ATributeCharacter* Tribute,
 	                                     bool bIsPaused);
+
+	/** Formats the HUD / spectator tribute identity readout including District 01..12. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	static FString FormatTributeDistrictReadout(int32 TributeId, int32 DistrictNumber, bool bIsSpectating = false);
+
+	/** Formats a killfeed entry with Victim & Attacker District 01..12 labels. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	static FString FormatKillfeedEntryText(const FKillfeedEntry& Entry);
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;

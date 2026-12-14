@@ -408,6 +408,7 @@ void APodiumActor::DetonateLandmine(AActor* ViolatingTribute, const FVector& Det
 			                              UDamageType::StaticClass());
 		}
 
+		const FTributeRosterIdentity VictimIdent = CornucopiaRoster::BuildIdentityForTribute(AssignedTributeId);
 		if (UCornucopiaTelemetrySubsystem* Telemetry = World->GetSubsystem<UCornucopiaTelemetrySubsystem>())
 		{
 			FEliminationTelemetryRecord Record;
@@ -416,6 +417,8 @@ void APodiumActor::DetonateLandmine(AActor* ViolatingTribute, const FVector& Det
 				Record.MatchTimestampSeconds = GS->GetMatchClockSeconds();
 			}
 			Record.VictimId = AssignedTributeId;
+			Record.VictimDistrict = VictimIdent.DistrictNumber;
+			Record.VictimBodyVariant = CornucopiaRoster::BodyVariantToString(VictimIdent.BodyVariant);
 			Record.AttackerId = INDEX_NONE;
 			Record.VictimToken = Telemetry->GetEquippedTokenForTribute(AssignedTributeId);
 			Record.DamageSourceTag = LandmineTag.ToString();
@@ -425,6 +428,8 @@ void APodiumActor::DetonateLandmine(AActor* ViolatingTribute, const FVector& Det
 
 		if (ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
 		{
+			GS->PushKillfeedEntry(AssignedTributeId, VictimIdent.DistrictNumber, INDEX_NONE, 0,
+			                      TEXT("PODIUM LANDMINE VIOLATION"));
 			GS->RecordTributeEliminated();
 		}
 	}

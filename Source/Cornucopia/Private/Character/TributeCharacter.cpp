@@ -286,6 +286,54 @@ void AppendHollowBandX(UE::Geometry::FDynamicMesh3& Mesh, double XStart, double 
 		AppendFallbackTri(Mesh, InA[i], InA[Next], OutA[Next], FVector3d(-DirSign, 0.0, 0.0), Color, MaterialID);
 	}
 }
+// Append crisp athletic jersey digits (01..12) using merged horizontal runs of a bold 5x7 glyph grid
+constexpr uint8 AthleticDigitGlyphs[10][7] = {
+    {0x0E, 0x1B, 0x1B, 0x1B, 0x1B, 0x1B, 0x0E}, // 0
+    {0x06, 0x0E, 0x06, 0x06, 0x06, 0x06, 0x0F}, // 1
+    {0x0E, 0x1B, 0x03, 0x06, 0x0C, 0x18, 0x1F}, // 2
+    {0x1E, 0x03, 0x03, 0x0E, 0x03, 0x03, 0x1E}, // 3
+    {0x18, 0x1B, 0x1B, 0x1F, 0x03, 0x03, 0x03}, // 4
+    {0x1F, 0x18, 0x1E, 0x03, 0x03, 0x1B, 0x0E}, // 5
+    {0x0E, 0x18, 0x1E, 0x1B, 0x1B, 0x1B, 0x0E}, // 6
+    {0x1F, 0x1B, 0x03, 0x06, 0x06, 0x0C, 0x0C}, // 7
+    {0x0E, 0x1B, 0x1B, 0x0E, 0x1B, 0x1B, 0x0E}, // 8
+    {0x0E, 0x1B, 0x1B, 0x0F, 0x03, 0x1B, 0x0E}, // 9
+};
+
+void AppendJerseyDigitMesh(UE::Geometry::FDynamicMesh3& Mesh, int32 Digit, double CenterX, double SurfaceY,
+                           double DigitCenterZ, double CellSizeX, double CellSizeZ, double HalfDepthY,
+                           double LeftToRightZSign, const FVector4f& DigitColor, int32 MaterialID)
+{
+	const int32 SafeDigit = FMath::Clamp(Digit, 0, 9);
+	// Row 0 = top (+X), Row 6 = bottom (-X); Col 0 = left, Col 4 = right along LeftToRightZSign
+	for (int32 Row = 0; Row < 7; ++Row)
+	{
+		const uint8 Bits = AthleticDigitGlyphs[SafeDigit][Row];
+		const double RowCenterX = CenterX + (3.0 - static_cast<double>(Row)) * CellSizeX;
+		int32 Col = 0;
+		while (Col < 5)
+		{
+			const bool bSet = ((Bits >> (4 - Col)) & 1) != 0;
+			if (!bSet)
+			{
+				++Col;
+				continue;
+			}
+			const int32 RunStart = Col;
+			while (Col < 5 && (((Bits >> (4 - Col)) & 1) != 0))
+			{
+				++Col;
+			}
+			const int32 RunLen = Col - RunStart;
+			const double RunMidCol = static_cast<double>(RunStart) + (static_cast<double>(RunLen) - 1.0) * 0.5;
+			const double RunCenterZ = DigitCenterZ + LeftToRightZSign * (RunMidCol - 2.0) * CellSizeZ;
+			const double HalfZ = (static_cast<double>(RunLen) * CellSizeZ) * 0.5 + 0.04;
+			const double HalfX = CellSizeX * 0.5 + 0.04;
+			AppendFallbackBox(Mesh, FVector3d(RowCenterX, SurfaceY, RunCenterZ), FVector3d(HalfX, HalfDepthY, HalfZ),
+			                  DigitColor, MaterialID);
+		}
+	}
+}
 } // namespace
 
 ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
@@ -588,6 +636,7 @@ void ATributeCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 	ClearCombatHitStop();
 	DestroyEquippedWeaponVisual();
+	DestroyDistrictJerseyPlates();
 	DestroyTributeUniformAccessories();
 
 	if (AbilitySystemComponent && PodiumLockedTagDelegateHandle.IsValid())
@@ -634,6 +683,87 @@ void ATributeCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+TArray<FSoftObjectPath> ATributeCharacter::GetCandidateCharacterMeshPaths(int32 InTributeId,
+                                                                          ETributeBodyVariant InBodyVariant)
+{
+	TArray<FSoftObjectPath> Candidates;
+	Candidates.Reserve(3);
+
+	if (InTributeId >= 0)
+	{
+		const FString PerTributeName = FString::Printf(TEXT("SKM_Tribute_%02d"), InTributeId);
+		Candidates.Add(FSoftObjectPath(
+		    FString::Printf(TEXT("/Game/Cornucopia/Character/Tributes/%s.%s"), *PerTributeName, *PerTributeName)));
+	}
+
+	const FString VariantName =
+	    FString::Printf(TEXT("SKM_Tribute_%s"), CornucopiaRoster::BodyVariantToString(InBodyVariant));
+	Candidates.Add(FSoftObjectPath(
+	    FString::Printf(TEXT("/Game/Cornucopia/Character/Tributes/%s.%s"), *VariantName, *VariantName)));
+
+	Candidates.Add(FSoftObjectPath(TEXT("/Game/Cornucopia/Character/TutorialTPP.TutorialTPP")));
+	return Candidates;
+}
+
+FSoftObjectPath ATributeCharacter::ResolvePreferredCharacterMeshPath(int32 InTributeId,
+                                                                     ETributeBodyVariant InBodyVariant,
+                                                                     const TSet<FString>& AvailableLongPackageNames)
+{
+	const TArray<FSoftObjectPath> Candidates = GetCandidateCharacterMeshPaths(InTributeId, InBodyVariant);
+	for (const FSoftObjectPath& Candidate : Candidates)
+	{
+		if (AvailableLongPackageNames.Contains(Candidate.GetLongPackageName()))
+		{
+			return Candidate;
+		}
+	}
+	return Candidates.IsEmpty() ? FSoftObjectPath(TEXT("/Game/Cornucopia/Character/TutorialTPP.TutorialTPP"))
+	                            : Candidates.Last();
+}
+
+FLinearColor ATributeCharacter::GetDeterministicSkinColor(int32 InTributeId)
+{
+	static const FLinearColor SkinPalette[6] = {
+	    FLinearColor(0.56f, 0.41f, 0.33f, 1.0f), // Fair warm
+	    FLinearColor(0.46f, 0.33f, 0.25f, 1.0f), // Light olive
+	    FLinearColor(0.38f, 0.26f, 0.19f, 1.0f), // Medium bronze
+	    FLinearColor(0.28f, 0.18f, 0.13f, 1.0f), // Deep chestnut
+	    FLinearColor(0.18f, 0.11f, 0.08f, 1.0f), // Rich umber
+	    FLinearColor(0.51f, 0.37f, 0.29f, 1.0f), // Warm sand
+	};
+	const int32 SafeId = FMath::Max(0, InTributeId);
+	const int32 District = CornucopiaRoster::ResolveDistrictNumber(SafeId);
+	return SkinPalette[(SafeId * 7 + District * 3) % 6];
+}
+
+FLinearColor ATributeCharacter::GetDeterministicHairColor(int32 InTributeId)
+{
+	static const FLinearColor HairPalette[6] = {
+	    FLinearColor(0.045f, 0.040f, 0.038f, 1.0f), // Raven charcoal
+	    FLinearColor(0.095f, 0.060f, 0.038f, 1.0f), // Espresso brown
+	    FLinearColor(0.155f, 0.098f, 0.058f, 1.0f), // Warm chestnut
+	    FLinearColor(0.145f, 0.068f, 0.042f, 1.0f), // Dark auburn
+	    FLinearColor(0.220f, 0.165f, 0.098f, 1.0f), // Muted sandy blonde
+	    FLinearColor(0.072f, 0.064f, 0.056f, 1.0f), // Ash dark brown
+	};
+	const int32 SafeId = FMath::Max(0, InTributeId);
+	const int32 District = CornucopiaRoster::ResolveDistrictNumber(SafeId);
+	return HairPalette[(SafeId * 5 + District) % 6];
+}
+
+FLinearColor ATributeCharacter::GetDeterministicPlayerDistrictShirtColor(int32 InDistrictNumber)
+{
+	// Subtle neutral slate-blue / steel-charcoal palette for the player so Ally Green and Enemy Red always pop clearly.
+	static const FLinearColor PlayerDistrictTones[4] = {
+	    FLinearColor(0.19f, 0.25f, 0.32f, 1.0f), // Tactical slate blue
+	    FLinearColor(0.22f, 0.24f, 0.29f, 1.0f), // Gunmetal indigo
+	    FLinearColor(0.18f, 0.26f, 0.30f, 1.0f), // Deep steel teal
+	    FLinearColor(0.23f, 0.23f, 0.26f, 1.0f), // Graphite tactical
+	};
+	const int32 SafeDist = FMath::Clamp(InDistrictNumber, 1, CornucopiaRoster::NumDistricts);
+	return PlayerDistrictTones[(SafeDist - 1) % 4];
+}
+
 void ATributeCharacter::TryHydrateCharacterMesh()
 {
 	USkeletalMeshComponent* CharMesh = GetMesh();
@@ -642,52 +772,54 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 		return;
 	}
 
-	// 1. If a Blueprint subclass did not already assign a SkeletalMesh, check whether GASP is hydrated locally.
-	if (!CharMesh->GetSkeletalMeshAsset() && PreferredGASPSkeletalMeshPath.IsValid())
-	{
-		const FString PackageName = PreferredGASPSkeletalMeshPath.GetLongPackageName();
-		if (!PackageName.IsEmpty() && FPackageName::DoesPackageExist(PackageName))
-		{
-			if (USkeletalMesh* GASPMesh = Cast<USkeletalMesh>(PreferredGASPSkeletalMeshPath.TryLoad()))
-			{
-				CharMesh->SetSkeletalMesh(GASPMesh);
-				UE_LOG(LogCornucopia, Log, TEXT("ATributeCharacter hydrated GASP SkeletalMesh: %s"),
-				       *PreferredGASPSkeletalMeshPath.ToString());
+	// Resolve character mesh in strict priority order:
+	//   1. /Game/Cornucopia/Character/Tributes/SKM_Tribute_{TributeId:02d} (optional per-tribute override)
+	//   2. /Game/Cornucopia/Character/Tributes/SKM_Tribute_{VariantName} (Male_A, Male_B, Female_A, Female_B)
+	//   3. Optional locally hydrated GASP mesh (if present on disk and no Blender tribute mesh exists)
+	//   4. /Game/Cornucopia/Character/TutorialTPP (default cooked fallback)
+	//   5. Editor-only /Engine/Tutorial/.../TutorialTPP fallback if project assets not staged
+	FSoftObjectPath SelectedPath;
+	USkeletalMesh* LoadedMesh = nullptr;
+	bool bSelectedCustomBlender = false;
+	bool bSelectedGASP = false;
 
-				const FString AnimPkg = PreferredGASPAnimBlueprintClass.GetLongPackageName();
-				if (!AnimPkg.IsEmpty() && FPackageName::DoesPackageExist(AnimPkg))
+	const TArray<FSoftObjectPath> Candidates = GetCandidateCharacterMeshPaths(TributeId, BodyVariant);
+	for (int32 Idx = 0; Idx < Candidates.Num(); ++Idx)
+	{
+		const FSoftObjectPath& Candidate = Candidates[Idx];
+		const bool bIsFallbackMannequin = (Idx == Candidates.Num() - 1);
+		const FString PkgName = Candidate.GetLongPackageName();
+
+		// Check locally hydrated GASP right before the TutorialTPP fallback if no custom Blender mesh matched
+		if (bIsFallbackMannequin && !LoadedMesh && PreferredGASPSkeletalMeshPath.IsValid())
+		{
+			const FString GaspPkg = PreferredGASPSkeletalMeshPath.GetLongPackageName();
+			if (!GaspPkg.IsEmpty() && FPackageName::DoesPackageExist(GaspPkg))
+			{
+				if (USkeletalMesh* GASPMesh = Cast<USkeletalMesh>(PreferredGASPSkeletalMeshPath.TryLoad()))
 				{
-					if (UClass* GASPAnimClass = PreferredGASPAnimBlueprintClass.TryLoadClass<UAnimInstance>())
-					{
-						CharMesh->SetAnimInstanceClass(GASPAnimClass);
-						UE_LOG(LogCornucopia, Log, TEXT("ATributeCharacter hydrated GASP AnimBP: %s"),
-						       *PreferredGASPAnimBlueprintClass.ToString());
-					}
+					LoadedMesh = GASPMesh;
+					SelectedPath = PreferredGASPSkeletalMeshPath;
+					bSelectedGASP = true;
+					break;
 				}
+			}
+		}
+
+		if (!PkgName.IsEmpty() && (bIsFallbackMannequin || FPackageName::DoesPackageExist(PkgName)))
+		{
+			if (USkeletalMesh* CandidateMesh = Cast<USkeletalMesh>(Candidate.TryLoad()))
+			{
+				LoadedMesh = CandidateMesh;
+				SelectedPath = Candidate;
+				bSelectedCustomBlender = !bIsFallbackMannequin;
+				break;
 			}
 		}
 	}
 
-	// 2. Primary cooked project-owned skeletal mannequin (/Game/Cornucopia/Character/TutorialTPP) for all builds
-	// (Editor PIE, Win64 Development, and Win64 Shipping).
-	if (!CharMesh->GetSkeletalMeshAsset())
-	{
-		static const FSoftObjectPath CookedMannequinPath(TEXT("/Game/Cornucopia/Character/TutorialTPP.TutorialTPP"));
-		if (USkeletalMesh* CookedMesh = Cast<USkeletalMesh>(CookedMannequinPath.TryLoad()))
-		{
-			CharMesh->SetSkeletalMesh(CookedMesh);
-			CharMesh->SetAnimInstanceClass(UTributeAnimInstance::StaticClass());
-			UE_LOG(LogCornucopia, Log,
-			       TEXT("ATributeCharacter[%d] hydrated cooked SkeletalMesh: %s (Anim=%s, hand_r=%d, hand_l=%d)"),
-			       TributeId, *CookedMannequinPath.ToString(), *GetNameSafe(CharMesh->GetAnimInstance()),
-			       CharMesh->DoesSocketExist(FName(TEXT("hand_r"))) ? 1 : 0,
-			       CharMesh->DoesSocketExist(FName(TEXT("hand_l"))) ? 1 : 0);
-		}
-	}
-
-	// 3. Editor-only fallback to UE 5.6 Engine TutorialTPP if project-owned assets have not been staged yet.
 #if WITH_EDITOR
-	if (!CharMesh->GetSkeletalMeshAsset())
+	if (!LoadedMesh)
 	{
 		static const FSoftObjectPath EngineMannequinPath(
 		    TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/TutorialTPP.TutorialTPP"));
@@ -695,8 +827,8 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 		{
 			if (USkeletalMesh* EngineMesh = Cast<USkeletalMesh>(EngineMannequinPath.TryLoad()))
 			{
-				CharMesh->SetSkeletalMesh(EngineMesh);
-				CharMesh->SetAnimInstanceClass(UTributeAnimInstance::StaticClass());
+				LoadedMesh = EngineMesh;
+				SelectedPath = EngineMannequinPath;
 				UE_LOG(
 				    LogCornucopia, Log,
 				    TEXT(
@@ -705,6 +837,41 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 		}
 	}
 #endif
+
+	const bool bNeedsMeshSwap = LoadedMesh != nullptr && (CharMesh->GetSkeletalMeshAsset() != LoadedMesh ||
+	                                                      ResolvedCharacterMeshPath != SelectedPath);
+	if (bNeedsMeshSwap)
+	{
+		CharMesh->SetSkeletalMesh(LoadedMesh);
+		ResolvedCharacterMeshPath = SelectedPath;
+		bUsingCustomBlenderMesh = bSelectedCustomBlender;
+		bAllianceMaterialsInitialized = false;
+		LastAllianceTintState = -1;
+
+		if (bSelectedGASP)
+		{
+			const FString AnimPkg = PreferredGASPAnimBlueprintClass.GetLongPackageName();
+			if (!AnimPkg.IsEmpty() && FPackageName::DoesPackageExist(AnimPkg))
+			{
+				if (UClass* GASPAnimClass = PreferredGASPAnimBlueprintClass.TryLoadClass<UAnimInstance>())
+				{
+					CharMesh->SetAnimInstanceClass(GASPAnimClass);
+				}
+			}
+		}
+		else
+		{
+			CharMesh->SetAnimInstanceClass(UTributeAnimInstance::StaticClass());
+		}
+
+		UE_LOG(LogCornucopia, Log,
+		       TEXT("ATributeCharacter[%d] (D%02d %s) hydrated SkeletalMesh: %s (CustomBlender=%d, Anim=%s, "
+		            "hand_r=%d, hand_l=%d)"),
+		       TributeId, DistrictNumber, CornucopiaRoster::BodyVariantToString(BodyVariant),
+		       *ResolvedCharacterMeshPath.ToString(), bUsingCustomBlenderMesh ? 1 : 0,
+		       *GetNameSafe(CharMesh->GetAnimInstance()), CharMesh->DoesSocketExist(FName(TEXT("hand_r"))) ? 1 : 0,
+		       CharMesh->DoesSocketExist(FName(TEXT("hand_l"))) ? 1 : 0);
+	}
 
 	const bool bHasSkeletalMesh = (CharMesh->GetSkeletalMeshAsset() != nullptr);
 	if (FallbackBodyMesh)
@@ -728,10 +895,22 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 
 	if (bHasSkeletalMesh)
 	{
-		BuildTributeUniformAccessories();
+		if (bUsingCustomBlenderMesh)
+		{
+			// Sculpted Blender meshes bring their own tailored clothing/hair silhouette; skip blocky mannequin plates
+			DestroyTributeUniformAccessories();
+		}
+		else
+		{
+			BuildTributeUniformAccessories();
+		}
+		BuildDistrictJerseyPlates();
+		InitializeCharacterAppearanceMaterials();
+		UpdateJerseyAndAccessoryTierVisibility();
 	}
 	else
 	{
+		DestroyDistrictJerseyPlates();
 		DestroyTributeUniformAccessories();
 	}
 
@@ -1003,14 +1182,9 @@ void ATributeCharacter::BuildTributeUniformAccessories()
 		UE::Geometry::FDynamicMesh3 Headgear;
 		InitMesh(Headgear);
 
-		// Deterministic hair tone per TributeId (charcoal, espresso brown, chestnut, dark auburn)
-		static const FVector4f HairPalette[4] = {
-		    FVector4f(0.055f, 0.048f, 0.044f, 1.0f),
-		    FVector4f(0.115f, 0.075f, 0.048f, 1.0f),
-		    FVector4f(0.080f, 0.068f, 0.055f, 1.0f),
-		    FVector4f(0.140f, 0.082f, 0.056f, 1.0f),
-		};
-		const FVector4f HairCol = HairPalette[DesiredVariant % 4];
+		// Deterministic per-tribute hair tone (matches multi-slot Mat_Hair & M_TributeCharacter HairColor)
+		const FLinearColor DetHair = GetDeterministicHairColor(TributeId);
+		const FVector4f HairCol(DetHair.R, DetHair.G, DetHair.B, 1.0f);
 
 		// Contoured layered hair/crown silhouette capping upper and rear cranium (eliminates bare bald mannequin)
 		AppendFallbackBox(Headgear, FVector3d(15.6, -1.2, 0.0), FVector3d(3.2, 10.6, 9.8), HairCol, 0);
@@ -1060,6 +1234,392 @@ void ATributeCharacter::BuildTributeUniformAccessories()
 	UE_LOG(LogCornucopia, Verbose,
 	       TEXT("ATributeCharacter[%d] built %d bone-attached tactical uniform accessories (Variant=%d)."), TributeId,
 	       GetUniformAccessoryCount(), DesiredVariant);
+}
+
+bool ATributeCharacter::HasDistrictJerseyPlates() const
+{
+	return DistrictJerseyBackMesh != nullptr && DistrictJerseyBackMesh->GetAttachParent() != nullptr &&
+	       DistrictJerseyFrontMesh != nullptr && DistrictJerseyFrontMesh->GetAttachParent() != nullptr;
+}
+
+void ATributeCharacter::DestroyDistrictJerseyPlates()
+{
+	if (DistrictJerseyBackMesh)
+	{
+		DistrictJerseyBackMesh->DestroyComponent();
+		DistrictJerseyBackMesh = nullptr;
+	}
+	if (DistrictJerseyFrontMesh)
+	{
+		DistrictJerseyFrontMesh->DestroyComponent();
+		DistrictJerseyFrontMesh = nullptr;
+	}
+	BuiltJerseyDistrictNumber = INDEX_NONE;
+	bBuiltJerseyForCustomMesh = false;
+}
+
+void ATributeCharacter::BuildDistrictJerseyPlates()
+{
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	if (!SkelMesh || !SkelMesh->GetSkeletalMeshAsset())
+	{
+		return;
+	}
+
+	const FName SpineBone(TEXT("spine_03"));
+	if (SkelMesh->GetBoneIndex(SpineBone) == INDEX_NONE)
+	{
+		return;
+	}
+
+	const int32 ClampedDistrict = FMath::Clamp(DistrictNumber, 1, CornucopiaRoster::NumDistricts);
+	if (BuiltJerseyDistrictNumber == ClampedDistrict && bBuiltJerseyForCustomMesh == bUsingCustomBlenderMesh &&
+	    HasDistrictJerseyPlates())
+	{
+		return;
+	}
+
+	DestroyDistrictJerseyPlates();
+	BuiltJerseyDistrictNumber = ClampedDistrict;
+	bBuiltJerseyForCustomMesh = bUsingCustomBlenderMesh;
+
+	// Ensure cooked PBR gear materials exist (shared with uniform accessories, or created standalone for custom Blender
+	// meshes)
+	if (!UniformBaseGearMaterial || !UniformAccentGearMaterial)
+	{
+		UMaterialInterface* GearMaster =
+		    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cornucopia/Character/M_TributeGear.M_TributeGear"));
+		if (!GearMaster)
+		{
+			GearMaster = LoadObject<UMaterialInterface>(
+			    nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+		}
+		if (GearMaster)
+		{
+			if (!UniformBaseGearMaterial)
+			{
+				UniformBaseGearMaterial = UMaterialInstanceDynamic::Create(GearMaster, this);
+				if (UniformBaseGearMaterial)
+				{
+					UniformBaseGearMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), FLinearColor::White);
+					UniformBaseGearMaterial->SetScalarParameterValue(FName(TEXT("Metallic")), 0.14f);
+					UniformBaseGearMaterial->SetScalarParameterValue(FName(TEXT("Roughness")), 0.62f);
+				}
+			}
+			if (!UniformAccentGearMaterial)
+			{
+				UniformAccentGearMaterial = UMaterialInstanceDynamic::Create(GearMaster, this);
+				if (UniformAccentGearMaterial)
+				{
+					const FLinearColor DefaultTrim = IsPlayerControlled() ? FLinearColor(0.32f, 0.44f, 0.56f, 1.0f)
+					                                                      : FLinearColor(0.68f, 0.54f, 0.24f, 1.0f);
+					UniformAccentGearMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), DefaultTrim);
+					UniformAccentGearMaterial->SetScalarParameterValue(FName(TEXT("Metallic")), 0.24f);
+					UniformAccentGearMaterial->SetScalarParameterValue(FName(TEXT("Roughness")), 0.48f);
+				}
+			}
+		}
+	}
+
+	auto CreateJerseyComp = [&](const TCHAR* CompName, float MaxDrawDistCm) -> UDynamicMeshComponent*
+	{
+		UDynamicMeshComponent* Comp = NewObject<UDynamicMeshComponent>(this, CompName, RF_Transient);
+		if (!Comp)
+		{
+			return nullptr;
+		}
+		Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Comp->SetGenerateOverlapEvents(false);
+		Comp->SetCanEverAffectNavigation(false);
+		Comp->SetCastShadow(false);
+		Comp->bCastDynamicShadow = false;
+		Comp->LDMaxDrawDistance = MaxDrawDistCm;
+		Comp->SetCachedMaxDrawDistance(MaxDrawDistCm);
+		Comp->PrimaryComponentTick.bCanEverTick = false;
+		Comp->PrimaryComponentTick.bStartWithTickEnabled = false;
+		Comp->RegisterComponent();
+		Comp->SetComponentTickEnabled(false);
+		Comp->AttachToComponent(SkelMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, SpineBone);
+		Comp->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+		return Comp;
+	};
+
+	auto InitJerseyMesh = [](UE::Geometry::FDynamicMesh3& TargetMesh)
+	{
+		TargetMesh.EnableAttributes();
+		TargetMesh.Attributes()->EnablePrimaryColors();
+		TargetMesh.Attributes()->EnableMaterialID();
+	};
+
+	const int32 TensDigit = ClampedDistrict / 10;
+	const int32 OnesDigit = ClampedDistrict % 10;
+
+	const FVector4f PlateObsidian(0.032f, 0.036f, 0.044f, 1.0f);
+	const FVector4f NumeralIvory(0.970f, 0.970f, 0.945f, 1.0f);
+	const FVector4f TrimBase(0.920f, 0.920f, 0.920f, 1.0f);
+
+	// 1. Prominent Back Upper-Torso District Jersey Plate (01..12) on spine_03 rear (-Y)
+	// Cleared outside vest back plate (-14.5 cm) & spine harness (-15.1 cm) with zero z-fighting.
+	const double BackPlateY = bUsingCustomBlenderMesh ? -14.30 : -15.36;
+	const double BackDigitY = BackPlateY - 0.34;
+	DistrictJerseyBackMesh = CreateJerseyComp(TEXT("DistrictJerseyBackMesh"), 6500.0f);
+	if (DistrictJerseyBackMesh)
+	{
+		UE::Geometry::FDynamicMesh3 BackMesh;
+		InitJerseyMesh(BackMesh);
+
+		// Dark high-contrast backing plate (center X=+0.5, Z=0.0; height=12.6 cm, width=18.0 cm)
+		AppendFallbackBox(BackMesh, FVector3d(0.5, BackPlateY, 0.0), FVector3d(6.3, 0.16, 9.0), PlateObsidian, 0);
+		// Thin accent top & bottom border bars (Slot 1 -> player district / ally green / enemy red)
+		AppendFallbackBox(BackMesh, FVector3d(6.55, BackPlateY - 0.08, 0.0), FVector3d(0.32, 0.14, 9.05), TrimBase, 1);
+		AppendFallbackBox(BackMesh, FVector3d(-5.55, BackPlateY - 0.08, 0.0), FVector3d(0.32, 0.14, 9.05), TrimBase, 1);
+
+		// Bold athletic numerals: viewer looking at BACK sees -Z on LEFT (Tens) and +Z on RIGHT (Ones)
+		AppendJerseyDigitMesh(BackMesh, TensDigit, 0.5, BackDigitY, -4.15, 1.38, 1.34, 0.18, +1.0, NumeralIvory, 0);
+		AppendJerseyDigitMesh(BackMesh, OnesDigit, 0.5, BackDigitY, +4.15, 1.38, 1.34, 0.18, +1.0, NumeralIvory, 0);
+
+		DistrictJerseyBackMesh->SetMesh(MoveTemp(BackMesh));
+		if (UniformBaseGearMaterial)
+		{
+			DistrictJerseyBackMesh->SetMaterial(0, UniformBaseGearMaterial);
+		}
+		if (UniformAccentGearMaterial)
+		{
+			DistrictJerseyBackMesh->SetMaterial(1, UniformAccentGearMaterial);
+		}
+	}
+
+	// 2. Crisp Smaller Front Chest District Badge (01..12) on spine_03 lower-left chest (+Y)
+	// Positioned at X=-2.2, Z=-6.2 so it sits cleanly clear of vest front (+15.6 cm), zipper (Z=0), and lapel tokens
+	// (X=+6.8).
+	const double FrontPlateY = bUsingCustomBlenderMesh ? 14.95 : 16.02;
+	const double FrontDigitY = FrontPlateY + 0.24;
+	const double FrontCenterX = -2.2;
+	const double FrontCenterZ = -6.2;
+	DistrictJerseyFrontMesh = CreateJerseyComp(TEXT("DistrictJerseyFrontMesh"), 4200.0f);
+	if (DistrictJerseyFrontMesh)
+	{
+		UE::Geometry::FDynamicMesh3 FrontMesh;
+		InitJerseyMesh(FrontMesh);
+
+		AppendFallbackBox(FrontMesh, FVector3d(FrontCenterX, FrontPlateY, FrontCenterZ), FVector3d(2.25, 0.13, 3.35),
+		                  PlateObsidian, 0);
+		AppendFallbackBox(FrontMesh, FVector3d(FrontCenterX + 2.15, FrontPlateY + 0.06, FrontCenterZ),
+		                  FVector3d(0.18, 0.11, 3.38), TrimBase, 1);
+		AppendFallbackBox(FrontMesh, FVector3d(FrontCenterX - 2.15, FrontPlateY + 0.06, FrontCenterZ),
+		                  FVector3d(0.18, 0.11, 3.38), TrimBase, 1);
+
+		// Viewer looking at FRONT sees +Z on LEFT (Tens) and -Z on RIGHT (Ones) -> LeftToRightZSign = -1.0
+		AppendJerseyDigitMesh(FrontMesh, TensDigit, FrontCenterX, FrontDigitY, FrontCenterZ + 1.48, 0.48, 0.46, 0.13,
+		                      -1.0, NumeralIvory, 0);
+		AppendJerseyDigitMesh(FrontMesh, OnesDigit, FrontCenterX, FrontDigitY, FrontCenterZ - 1.48, 0.48, 0.46, 0.13,
+		                      -1.0, NumeralIvory, 0);
+
+		DistrictJerseyFrontMesh->SetMesh(MoveTemp(FrontMesh));
+		if (UniformBaseGearMaterial)
+		{
+			DistrictJerseyFrontMesh->SetMaterial(0, UniformBaseGearMaterial);
+		}
+		if (UniformAccentGearMaterial)
+		{
+			DistrictJerseyFrontMesh->SetMaterial(1, UniformAccentGearMaterial);
+		}
+	}
+
+	UpdateJerseyAndAccessoryTierVisibility();
+}
+
+void ATributeCharacter::UpdateJerseyAndAccessoryTierVisibility()
+{
+	const bool bVisible = (CurrentAISignificanceTier != EAISignificanceTier::Tier2_AbstractedOffscreen);
+	auto ApplyVis = [bVisible](UDynamicMeshComponent* Comp)
+	{
+		if (Comp)
+		{
+			Comp->SetVisibility(bVisible, false);
+			Comp->SetHiddenInGame(!bVisible, false);
+		}
+	};
+
+	ApplyVis(DistrictJerseyBackMesh);
+	ApplyVis(DistrictJerseyFrontMesh);
+	ApplyVis(UniformVestMesh);
+	ApplyVis(UniformBeltMesh);
+	ApplyVis(UniformBracerLeftMesh);
+	ApplyVis(UniformBracerRightMesh);
+	ApplyVis(UniformHeadgearMesh);
+}
+
+void ATributeCharacter::SetAISignificanceTier(EAISignificanceTier NewTier)
+{
+	if (CurrentAISignificanceTier == NewTier)
+	{
+		return;
+	}
+	CurrentAISignificanceTier = NewTier;
+	UpdateJerseyAndAccessoryTierVisibility();
+}
+
+void ATributeCharacter::InitializeCharacterAppearanceMaterials()
+{
+	USkeletalMeshComponent* CharMesh = GetMesh();
+	if (!CharMesh || !CharMesh->GetSkeletalMeshAsset())
+	{
+		return;
+	}
+
+	bAllianceMaterialsInitialized = true;
+	AllianceTintMaterials.Reset();
+	AllianceTintParamNames.Reset();
+	LastAllianceTintState = -1;
+
+	const FLinearColor SkinCol = GetDeterministicSkinColor(TributeId);
+	const FLinearColor HairCol = GetDeterministicHairColor(TributeId);
+	const FLinearColor PantsCol(0.052f, 0.058f, 0.066f, 1.0f);
+	const FLinearColor PlayerShirtCol = GetDeterministicPlayerDistrictShirtColor(DistrictNumber);
+	const FLinearColor PlayerTrimCol(0.68f, 0.54f, 0.26f, 1.0f);
+	const bool bLocalPlayer = !bIsAISimulatedTribute && IsPlayerControlled();
+
+	const int32 NumMats = CharMesh->GetNumMaterials();
+	const TArray<FName> SlotNames = CharMesh->GetMaterialSlotNames();
+	bool bFoundAllianceTarget = false;
+
+	for (int32 Slot = 0; Slot < NumMats; ++Slot)
+	{
+		UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(CharMesh->GetMaterial(Slot));
+		if (!MID)
+		{
+			MID = CharMesh->CreateAndSetMaterialInstanceDynamic(Slot);
+		}
+		if (!MID)
+		{
+			continue;
+		}
+
+		const FString SlotStr = SlotNames.IsValidIndex(Slot) ? SlotNames[Slot].ToString() : FString();
+		const UMaterialInterface* ParentMat = MID->Parent;
+		const FString MatStr = ParentMat ? ParentMat->GetName() : FString();
+		const FString CombinedName = SlotStr + TEXT("_") + MatStr;
+
+		TArray<FMaterialParameterInfo> VecParams;
+		TArray<FGuid> VecIds;
+		MID->GetAllVectorParameterInfo(VecParams, VecIds);
+
+		auto FindParam = [&](const TCHAR* ExactName, FName& OutName) -> bool
+		{
+			for (const FMaterialParameterInfo& Info : VecParams)
+			{
+				if (Info.Name.ToString().Equals(ExactName, ESearchCase::IgnoreCase))
+				{
+					OutName = Info.Name;
+					return true;
+				}
+			}
+			return false;
+		};
+
+		// Multi-slot PBR discrimination:
+		//  - Mat_Skin / Mat_Hair / Mat_PantsBoots stay natural & deterministic (NEVER turned neon Red/Green)
+		//  - Mat_Shirt / Mat_Trim / M_TributeCharacter BodyColor drive crisp Player/Ally/Enemy readability
+		if (CombinedName.Contains(TEXT("Skin"), ESearchCase::IgnoreCase))
+		{
+			FName ParamName;
+			if (FindParam(TEXT("BaseColor"), ParamName) || FindParam(TEXT("SkinColor"), ParamName))
+			{
+				MID->SetVectorParameterValue(ParamName, SkinCol);
+			}
+			continue;
+		}
+
+		if (CombinedName.Contains(TEXT("Hair"), ESearchCase::IgnoreCase))
+		{
+			FName ParamName;
+			if (FindParam(TEXT("BaseColor"), ParamName) || FindParam(TEXT("HairColor"), ParamName))
+			{
+				MID->SetVectorParameterValue(ParamName, HairCol);
+			}
+			continue;
+		}
+
+		if (CombinedName.Contains(TEXT("Pants"), ESearchCase::IgnoreCase) ||
+		    CombinedName.Contains(TEXT("Boot"), ESearchCase::IgnoreCase))
+		{
+			FName ParamName;
+			if (FindParam(TEXT("BaseColor"), ParamName) || FindParam(TEXT("UndersuitColor"), ParamName))
+			{
+				MID->SetVectorParameterValue(ParamName, PantsCol);
+			}
+			continue;
+		}
+
+		// Apply deterministic SkinColor & HairColor on unified M_TributeCharacter (TutorialTPP single-slot fallback)
+		FName UnifiedSkinParam;
+		if (FindParam(TEXT("SkinColor"), UnifiedSkinParam))
+		{
+			MID->SetVectorParameterValue(UnifiedSkinParam, SkinCol);
+		}
+		FName UnifiedHairParam;
+		if (FindParam(TEXT("HairColor"), UnifiedHairParam))
+		{
+			MID->SetVectorParameterValue(UnifiedHairParam, HairCol);
+		}
+
+		// Identify primary Shirt / Trim / BodyColor parameter for player neutral or bot alliance tinting
+		FName ChosenParam = NAME_None;
+		if (!FindParam(TEXT("BodyColor"), ChosenParam))
+		{
+			for (const FMaterialParameterInfo& Info : VecParams)
+			{
+				const FString ParamStr = Info.Name.ToString();
+				if (ParamStr.Contains(TEXT("Color")) || ParamStr.Contains(TEXT("Tint")))
+				{
+					if (!ParamStr.Equals(TEXT("SkinColor"), ESearchCase::IgnoreCase) &&
+					    !ParamStr.Equals(TEXT("HairColor"), ESearchCase::IgnoreCase) &&
+					    !ParamStr.Equals(TEXT("UndersuitColor"), ESearchCase::IgnoreCase))
+					{
+						ChosenParam = Info.Name;
+						break;
+					}
+				}
+			}
+		}
+
+		if (!ChosenParam.IsNone())
+		{
+			const bool bIsTrimSlot = CombinedName.Contains(TEXT("Trim"), ESearchCase::IgnoreCase);
+			if (bLocalPlayer || TributeId <= 0)
+			{
+				MID->SetVectorParameterValue(ChosenParam, bIsTrimSlot ? PlayerTrimCol : PlayerShirtCol);
+			}
+			AllianceTintMaterials.Add(MID);
+			AllianceTintParamNames.Add(ChosenParam);
+			bFoundAllianceTarget = true;
+		}
+	}
+
+	if (!bFoundAllianceTarget && NumMats > 0)
+	{
+		if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(
+		        nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+		{
+			const UMaterial* ParentMat = BaseMat->GetMaterial();
+			if (ParentMat && ParentMat->bUsedWithSkeletalMesh)
+			{
+				if (UMaterialInstanceDynamic* BodyMID = UMaterialInstanceDynamic::Create(BaseMat, this))
+				{
+					CharMesh->SetMaterial(0, BodyMID);
+					AllianceTintMaterials.Add(BodyMID);
+					AllianceTintParamNames.Add(FName(TEXT("Color")));
+				}
+			}
+		}
+	}
+
+	if (!bLocalPlayer && bIsAISimulatedTribute)
+	{
+		AllianceTintRefreshCooldown = 0.0f;
+		UpdateAllianceBodyTint(0.0f);
+	}
 }
 
 bool ATributeCharacter::EditorRetargetStagedCharacterAssets(USkeletalMesh* InMesh, USkeleton* InSkeleton,
@@ -1116,6 +1676,108 @@ bool ATributeCharacter::EditorRetargetStagedCharacterAssets(USkeletalMesh* InMes
 	InSkeleton->MarkPackageDirty();
 	InPhysicsAsset->PostEditChange();
 	InPhysicsAsset->MarkPackageDirty();
+	InMesh->PostEditChange();
+	InMesh->MarkPackageDirty();
+	return true;
+#else
+	return false;
+#endif
+}
+
+bool ATributeCharacter::EditorBindImportedTributeMesh(USkeletalMesh* InMesh, USkeleton* InSkeleton,
+                                                      UPhysicsAsset* InPhysicsAsset,
+                                                      const TMap<FName, UMaterialInterface*>& SlotMaterialMap,
+                                                      UMaterialInterface* DefaultMaterial)
+{
+#if WITH_EDITOR
+	if (!InMesh || !InSkeleton || !InPhysicsAsset)
+	{
+		return false;
+	}
+
+	InMesh->Modify();
+	InMesh->SetSkeleton(InSkeleton);
+	InMesh->SetPhysicsAsset(InPhysicsAsset);
+	InMesh->SetShadowPhysicsAsset(nullptr);
+	InMesh->SetPostProcessAnimBlueprint(nullptr);
+
+	auto ResolveMaterialForSlot = [&](const FName& SlotName) -> UMaterialInterface*
+	{
+		if (UMaterialInterface* const* Exact = SlotMaterialMap.Find(SlotName))
+		{
+			return *Exact;
+		}
+
+		const FString Lower = SlotName.ToString().ToLower();
+		auto TryKey = [&](const TCHAR* KeyName) -> UMaterialInterface*
+		{
+			if (UMaterialInterface* const* Found = SlotMaterialMap.Find(FName(KeyName)))
+			{
+				return *Found;
+			}
+			return nullptr;
+		};
+
+		if (Lower.Contains(TEXT("skin")))
+		{
+			if (UMaterialInterface* M = TryKey(TEXT("Mat_Skin")))
+			{
+				return M;
+			}
+		}
+		else if (Lower.Contains(TEXT("hair")))
+		{
+			if (UMaterialInterface* M = TryKey(TEXT("Mat_Hair")))
+			{
+				return M;
+			}
+		}
+		else if (Lower.Contains(TEXT("shirt")) || Lower.Contains(TEXT("jacket")) || Lower.Contains(TEXT("torso")))
+		{
+			if (UMaterialInterface* M = TryKey(TEXT("Mat_Shirt")))
+			{
+				return M;
+			}
+		}
+		else if (Lower.Contains(TEXT("pants")) || Lower.Contains(TEXT("boot")) || Lower.Contains(TEXT("trouser")))
+		{
+			if (UMaterialInterface* M = TryKey(TEXT("Mat_PantsBoots")))
+			{
+				return M;
+			}
+		}
+		else if (Lower.Contains(TEXT("trim")) || Lower.Contains(TEXT("accent")))
+		{
+			if (UMaterialInterface* M = TryKey(TEXT("Mat_Trim")))
+			{
+				return M;
+			}
+		}
+
+		return DefaultMaterial;
+	};
+
+	TArray<FSkeletalMaterial>& MeshMaterials = InMesh->GetMaterials();
+	if (MeshMaterials.IsEmpty())
+	{
+		if (DefaultMaterial)
+		{
+			MeshMaterials.Add(FSkeletalMaterial(DefaultMaterial, true, false, FName(TEXT("Mat_Shirt"))));
+		}
+	}
+	else
+	{
+		for (FSkeletalMaterial& MatSlot : MeshMaterials)
+		{
+			const FName LookupName =
+			    !MatSlot.MaterialSlotName.IsNone() ? MatSlot.MaterialSlotName : MatSlot.ImportedMaterialSlotName;
+			if (UMaterialInterface* Assigned = ResolveMaterialForSlot(LookupName))
+			{
+				MatSlot.MaterialInterface = Assigned;
+			}
+		}
+	}
+
 	InMesh->PostEditChange();
 	InMesh->MarkPackageDirty();
 	return true;
@@ -2444,7 +3106,14 @@ void ATributeCharacter::AssignToPodium(APodiumActor* InPodium, int32 InTributeId
 	}
 
 	AssignedPodium = InPodium;
-	TributeId = InTributeId;
+	if (TributeId != InTributeId)
+	{
+		SetTributeId(InTributeId);
+	}
+	else
+	{
+		TributeId = InTributeId;
+	}
 
 	SetAwaitingArenaGeneration(false);
 
@@ -2705,9 +3374,9 @@ void ATributeCharacter::HandleOutOfHealth(AActor* InstigatorActor, AActor* Cause
 #if !UE_BUILD_SHIPPING
 	if (GEngine)
 	{
-		GEngine->AddOnScreenDebugMessage(
-		    4104, 8.0f, FColor::Red,
-		    FString::Printf(TEXT("TRIBUTE #%d ELIMINATED — %s (%.1f dmg)"), TributeId, *TagLabel, LethalDamage));
+		GEngine->AddOnScreenDebugMessage(4104, 8.0f, FColor::Red,
+		                                 FString::Printf(TEXT("TRIBUTE #%d (%s) ELIMINATED — %s (%.1f dmg)"), TributeId,
+		                                                 *GetDistrictLabel(), *TagLabel, LethalDamage));
 	}
 #endif
 
@@ -3525,14 +4194,23 @@ void ATributeCharacter::HandleQuickSlotPressed(int32 SlotIndex)
 
 void ATributeCharacter::SetTributeId(int32 InTributeId)
 {
+	SetTributeIdentity(InTributeId, CornucopiaRoster::ResolveDistrictNumber(InTributeId),
+	                   CornucopiaRoster::ResolveBodyVariant(InTributeId));
+}
+
+void ATributeCharacter::SetTributeIdentity(int32 InTributeId, int32 InDistrictNumber, ETributeBodyVariant InBodyVariant)
+{
 	TributeId = InTributeId;
+	DistrictNumber = FMath::Clamp(InDistrictNumber, 1, CornucopiaRoster::NumDistricts);
+	BodyVariant = InBodyVariant;
+
 	if (AbilitySystemComponent)
 	{
 		AbilitySystemComponent->ApplyVitalsDecayStaggerForTributeId(TributeId);
 	}
-	if (GetMesh() && GetMesh()->GetSkeletalMeshAsset())
+	if (GetMesh())
 	{
-		BuildTributeUniformAccessories();
+		TryHydrateCharacterMesh();
 	}
 	if (TributeId >= 0 && !bIsTrainingDummy)
 	{
@@ -4667,65 +5345,7 @@ void ATributeCharacter::UpdateAllianceBodyTint(float DeltaSeconds)
 
 	if (!bAllianceMaterialsInitialized)
 	{
-		USkeletalMeshComponent* CharMesh = GetMesh();
-		if (CharMesh && CharMesh->GetSkeletalMeshAsset() != nullptr)
-		{
-			bAllianceMaterialsInitialized = true;
-			AllianceTintMaterials.Reset();
-			AllianceTintParamNames.Reset();
-
-			const int32 NumMats = CharMesh->GetNumMaterials();
-			bool bFoundNativeColorParam = false;
-			for (int32 Slot = 0; Slot < NumMats; ++Slot)
-			{
-				if (UMaterialInstanceDynamic* MID = CharMesh->CreateAndSetMaterialInstanceDynamic(Slot))
-				{
-					TArray<FMaterialParameterInfo> VecParams;
-					TArray<FGuid> VecIds;
-					MID->GetAllVectorParameterInfo(VecParams, VecIds);
-					FName ChosenParam = NAME_None;
-					for (const FMaterialParameterInfo& Info : VecParams)
-					{
-						const FString ParamStr = Info.Name.ToString();
-						if (ParamStr.Contains(TEXT("Color")) || ParamStr.Contains(TEXT("Tint")))
-						{
-							ChosenParam = Info.Name;
-							break;
-						}
-					}
-					if (ChosenParam.IsNone() && !VecParams.IsEmpty())
-					{
-						ChosenParam = VecParams[0].Name;
-					}
-					if (!ChosenParam.IsNone())
-					{
-						AllianceTintMaterials.Add(MID);
-						AllianceTintParamNames.Add(ChosenParam);
-						bFoundNativeColorParam = true;
-					}
-				}
-			}
-
-			if (!bFoundNativeColorParam && NumMats > 0)
-			{
-				if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(
-				        nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
-				{
-					// Only assign fallback MID onto SkeletalMesh when its parent material supports SkeletalMesh usage
-					// (prevents mid-match RenderThread shader-fallback hitches on TutorialTPP).
-					const UMaterial* ParentMat = BaseMat->GetMaterial();
-					if (ParentMat && ParentMat->bUsedWithSkeletalMesh)
-					{
-						if (UMaterialInstanceDynamic* BodyMID = UMaterialInstanceDynamic::Create(BaseMat, this))
-						{
-							CharMesh->SetMaterial(0, BodyMID);
-							AllianceTintMaterials.Add(BodyMID);
-							AllianceTintParamNames.Add(FName(TEXT("Color")));
-						}
-					}
-				}
-			}
-		}
+		InitializeCharacterAppearanceMaterials();
 	}
 
 	if (NewState == LastAllianceTintState)
