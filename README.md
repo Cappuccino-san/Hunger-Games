@@ -1,7 +1,7 @@
 # Project Cornucopia — Hunger Games Survival Arena
 
 [![CI](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Cappuccino-san/Hunger-Games?label=Release&color=2EA043)](https://github.com/Cappuccino-san/Hunger-Games/releases/tag/v1.0.0)
+[![Release](https://img.shields.io/badge/Release-v1.0.1-blue)](https://github.com/Cappuccino-san/Hunger-Games/releases)
 ![Unreal Engine](https://img.shields.io/badge/Unreal_Engine-5.6.1-0E1128?logo=unrealengine&logoColor=white)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![clang-format](https://img.shields.io/badge/clang--format-21.1.6-262D3A?logo=llvm&logoColor=white)
@@ -45,7 +45,8 @@ All **28/28 Gate 2 checks PASS** (`13,530` sampled frames, **`0` post-load hitch
 
 * **21-Match Headless `-NullRHI` Soak (`Seeds 1001–1010` + `2001–2005` `Standard24` + `3001–3005` `QuarterQuell48` + duplicate `1001`):** `0` crashes/asserts, `0` unnavigable spawns, `0` stuck NavMesh bots, `20/20` unique `ArenaLayoutHash`, `5/5` Cornucopia archetypes, `100%` match termination `<= 1080 s` (`214.5–694.8 s`), `0.66–0.75 s` arena generation (`< 5.0 s`), `0.00–2.00 cm` max loot gap, `100%` Gamemaker trigger rate (`0` early `< 300 s` firestorms), and `0` token win-rate skew violations (`p >= 0.165` vs. `alpha = 0.01`).
 * **Bit-Identical Determinism (Seed `1001` Run A vs. Run B):** Exact match on `ArenaLayoutHash` (`32e8a0b38f40ad3b...`), `HeightfieldCRC32` (`2946f894`), `CornucopiaArchetype` (`CORN_RuinedAmphitheater`), `LootManifestHash` (`5bf07cc5f0cea718...`), `42/42` loot, `24/24` podiums, `EquippedTokens` (`ebc9ad2809d6c7ca`), and all `23` `Eliminations` (`f9e82ec753930fdc`).
-* **Headless Automation Suite (`-NullRHI`):** **`33/33` tests PASS (`0` failures)** covering `Cornucopia.M2.*` (`6`), `Cornucopia.M3.*` (`17`), `Cornucopia.M4.*` (`5`), `Cornucopia.M5.*` (`1`), and `Cornucopia.M6.*` (`4`).
+* **Headless Automation Suite (`-NullRHI`):** **`35/35` tests PASS (`0` failures)** covering `Cornucopia.M2.*`–`M6.*` plus `v1.0.1` regression coverage.
+* **`v1.0.1` Polish & Stability Fixes:** Resolved early podium landmine death elimination/restart soft-locks, added Cornucopia cover-box AI whisker/flank avoidance, and baked solid trunk/boulder collision directly into `SM_Biome_*` static meshes.
 
 ---
 
