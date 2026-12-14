@@ -1,4 +1,7 @@
 #include "Character/TributePlayerController.h"
+#include "AudioDevice.h"
+#include "Core/CornucopiaGameInstance.h"
+#include "Camera/CameraActor.h"
 #include "AI/AISignificanceSubsystem.h"
 #include "AI/TributeAIController.h"
 #include "AI/TributeTrustSubsystem.h"
@@ -126,6 +129,7 @@ void ATributePlayerController::BeginPlay()
 	const bool bMenuActive = GS && (GS->GetMatchPhase() == EMatchPhase::MainMenu ||
 	                                GS->GetMatchPhase() == EMatchPhase::MatchEnded || GS->IsPlayerEliminated());
 	SetOverlayCursorMode(bMenuActive);
+	ApplyUserSettingsFromGameInstance();
 }
 
 void ATributePlayerController::OnPossess(APawn* InPawn)
@@ -266,6 +270,9 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 	MakeAction(EquipSlot4Action, TEXT("IA_EquipSlot4_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(EquipSlot5Action, TEXT("IA_EquipSlot5_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(EquipSlot6Action, TEXT("IA_EquipSlot6_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipSlot7Action, TEXT("IA_EquipSlot7_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipSlot8Action, TEXT("IA_EquipSlot8_Runtime"), EInputActionValueType::Boolean);
+	MakeAction(EquipSlot9Action, TEXT("IA_EquipSlot9_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(FieldCraftRadialAction, TEXT("IA_FieldCraftRadial_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(DropItemAction, TEXT("IA_DropItem_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(TruceToggleAction, TEXT("IA_TruceToggle_Runtime"), EInputActionValueType::Boolean);
@@ -325,6 +332,39 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 		CombatMappingContext->MapKey(ToggleMinimapAction, EKeys::M);
 		CombatMappingContext->MapKey(ToggleMinimapAction, EKeys::Gamepad_Special_Left);
 		CombatMappingContext->MapKey(SkipCountdownAction, EKeys::Y);
+	}
+
+	if (!ExtraQuickSlotsMappingContext)
+	{
+		ExtraQuickSlotsMappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_TributeExtraSlots_Runtime"));
+		bool bHasSix = false;
+		if (CombatMappingContext)
+		{
+			for (const FEnhancedActionKeyMapping& M : CombatMappingContext->GetMappings())
+			{
+				if (M.Key == EKeys::Six)
+				{
+					bHasSix = true;
+					break;
+				}
+			}
+		}
+		if (!bHasSix && EquipSlot6Action)
+		{
+			ExtraQuickSlotsMappingContext->MapKey(EquipSlot6Action, EKeys::Six);
+		}
+		if (EquipSlot7Action)
+		{
+			ExtraQuickSlotsMappingContext->MapKey(EquipSlot7Action, EKeys::Seven);
+		}
+		if (EquipSlot8Action)
+		{
+			ExtraQuickSlotsMappingContext->MapKey(EquipSlot8Action, EKeys::Eight);
+		}
+		if (EquipSlot9Action)
+		{
+			ExtraQuickSlotsMappingContext->MapKey(EquipSlot9Action, EKeys::Nine);
+		}
 	}
 
 	if (!DefaultMappingContext)
@@ -395,6 +435,10 @@ void ATributePlayerController::RegisterMappingContext()
 			if (PauseMappingContext && !InputSubsystem->HasMappingContext(PauseMappingContext))
 			{
 				InputSubsystem->AddMappingContext(PauseMappingContext, /*Priority=*/5);
+			}
+			if (ExtraQuickSlotsMappingContext && !InputSubsystem->HasMappingContext(ExtraQuickSlotsMappingContext))
+			{
+				InputSubsystem->AddMappingContext(ExtraQuickSlotsMappingContext, /*Priority=*/2);
 			}
 		}
 	}
@@ -531,6 +575,21 @@ void ATributePlayerController::SetupInputComponent()
 			EnhancedInput->BindAction(EquipSlot6Action, ETriggerEvent::Started, this,
 			                          &ATributePlayerController::OnEquipSlot6Started);
 		}
+		if (EquipSlot7Action)
+		{
+			EnhancedInput->BindAction(EquipSlot7Action, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipSlot7Started);
+		}
+		if (EquipSlot8Action)
+		{
+			EnhancedInput->BindAction(EquipSlot8Action, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipSlot8Started);
+		}
+		if (EquipSlot9Action)
+		{
+			EnhancedInput->BindAction(EquipSlot9Action, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnEquipSlot9Started);
+		}
 		if (FieldCraftRadialAction)
 		{
 			EnhancedInput->BindAction(FieldCraftRadialAction, ETriggerEvent::Started, this,
@@ -657,6 +716,7 @@ void ATributePlayerController::OnPauseMenuStarted(const FInputActionValue& /*Val
 void ATributePlayerController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateMainMenuCornucopiaCamera(DeltaSeconds);
 
 	// Keep cursor unlocked whenever Main Menu, Pause Menu, Victory, or Elimination overlay is active.
 	if (IsLocalController() && !IsRunningCommandlet() && !FApp::IsUnattended())
@@ -1020,6 +1080,35 @@ void ATributePlayerController::OnEquipSlot6Started(const FInputActionValue& /*Va
 		{
 			Radial->SelectAndCraftIndex(5);
 		}
+		return;
+	}
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleQuickSlotPressed(5);
+	}
+}
+
+void ATributePlayerController::OnEquipSlot7Started(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleQuickSlotPressed(6);
+	}
+}
+
+void ATributePlayerController::OnEquipSlot8Started(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleQuickSlotPressed(7);
+	}
+}
+
+void ATributePlayerController::OnEquipSlot9Started(const FInputActionValue& /*Value*/)
+{
+	if (ATributeCharacter* Tribute = GetControlledTribute())
+	{
+		Tribute->HandleQuickSlotPressed(8);
 	}
 }
 
@@ -1833,4 +1922,248 @@ void ATributePlayerController::CornucopiaLogGamemaker()
 		GEngine->AddOnScreenDebugMessage(4127, 10.0f, FColor::Yellow, Summary);
 	}
 #endif
+}
+
+UInputAction* ATributePlayerController::ResolveRebindableAction(FName ActionId, UInputMappingContext*& OutContext) const
+{
+	OutContext = nullptr;
+	if (ActionId == FName(TEXT("Jump")))
+	{
+		OutContext = DefaultMappingContext;
+		return JumpAction;
+	}
+	if (ActionId == FName(TEXT("Sprint")))
+	{
+		OutContext = DefaultMappingContext;
+		return SprintAction;
+	}
+	if (ActionId == FName(TEXT("CrouchSlide")))
+	{
+		OutContext = DefaultMappingContext;
+		return CrouchSlideAction;
+	}
+	if (ActionId == FName(TEXT("WalkToggle")))
+	{
+		OutContext = DefaultMappingContext;
+		return WalkToggleAction;
+	}
+	if (ActionId == FName(TEXT("CameraStance")))
+	{
+		OutContext = DefaultMappingContext;
+		return CameraStanceAction;
+	}
+	if (ActionId == FName(TEXT("EquipInteract")))
+	{
+		OutContext = CombatMappingContext;
+		return EquipInteractAction;
+	}
+	if (ActionId == FName(TEXT("Parry")))
+	{
+		OutContext = CombatMappingContext;
+		return ParryAction;
+	}
+	if (ActionId == FName(TEXT("HeavyAttack")))
+	{
+		OutContext = CombatMappingContext;
+		return HeavyAttackAction;
+	}
+	if (ActionId == FName(TEXT("ThrowWeapon")))
+	{
+		OutContext = CombatMappingContext;
+		return ThrowWeaponAction;
+	}
+	if (ActionId == FName(TEXT("Dodge")))
+	{
+		OutContext = CombatMappingContext;
+		return DodgeAction;
+	}
+	if (ActionId == FName(TEXT("FieldCraft")))
+	{
+		OutContext = CombatMappingContext;
+		return FieldCraftRadialAction;
+	}
+	if (ActionId == FName(TEXT("DropItem")))
+	{
+		OutContext = CombatMappingContext;
+		return DropItemAction;
+	}
+	if (ActionId == FName(TEXT("TruceToggle")))
+	{
+		OutContext = CombatMappingContext;
+		return TruceToggleAction;
+	}
+	if (ActionId == FName(TEXT("ToggleMinimap")))
+	{
+		OutContext = CombatMappingContext;
+		return ToggleMinimapAction;
+	}
+	if (ActionId == FName(TEXT("SkipCountdown")))
+	{
+		OutContext = CombatMappingContext;
+		return SkipCountdownAction;
+	}
+	return nullptr;
+}
+
+void ATributePlayerController::ApplyUserSettingsFromGameInstance()
+{
+	UWorld* World = GetWorld();
+	UCornucopiaGameInstance* GI = World ? Cast<UCornucopiaGameInstance>(World->GetGameInstance()) : nullptr;
+	if (!GI)
+	{
+		return;
+	}
+
+	FCornucopiaUserSettings& Settings = GI->GetMutableUserSettings();
+	const float ClampedSens = FMath::Clamp(Settings.MouseSensitivity, 0.25f, 3.0f);
+	LookSensitivityYaw = ClampedSens;
+	LookSensitivityPitch = ClampedSens;
+	bInvertLookY = !Settings.bInvertMouseY;
+
+	if (HUDWidget)
+	{
+		HUDWidget->SetMinimapVisible(Settings.bShowMinimap);
+	}
+
+	if (FAudioDeviceHandle AudioDevice = World->GetAudioDevice())
+	{
+		AudioDevice->SetTransientPrimaryVolume(FMath::Clamp(Settings.MasterVolume, 0.0f, 1.0f));
+	}
+
+	EnsureInputAssetsInitialized();
+	for (const TPair<FName, FKey>& Pair : Settings.KeyBindings)
+	{
+		if (!Pair.Value.IsValid())
+		{
+			continue;
+		}
+		UInputMappingContext* Ctx = nullptr;
+		if (UInputAction* Action = ResolveRebindableAction(Pair.Key, Ctx))
+		{
+			if (Ctx)
+			{
+				Ctx->UnmapAllKeysFromAction(Action);
+				Ctx->MapKey(Action, Pair.Value);
+			}
+		}
+	}
+
+	if (const ULocalPlayer* LP = GetLocalPlayer())
+	{
+		if (UEnhancedInputLocalPlayerSubsystem* InputSub =
+		        ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LP))
+		{
+			InputSub->RequestRebuildControlMappings();
+		}
+	}
+}
+
+void ATributePlayerController::RebindActionKey(FName ActionId, FKey NewKey)
+{
+	if (ActionId.IsNone() || !NewKey.IsValid())
+	{
+		return;
+	}
+	if (UWorld* World = GetWorld())
+	{
+		if (UCornucopiaGameInstance* GI = Cast<UCornucopiaGameInstance>(World->GetGameInstance()))
+		{
+			GI->GetMutableUserSettings().KeyBindings.Add(ActionId, NewKey);
+			ApplyUserSettingsFromGameInstance();
+		}
+	}
+}
+
+FKey ATributePlayerController::GetBoundKeyForAction(FName ActionId) const
+{
+	if (const UWorld* World = GetWorld())
+	{
+		if (UCornucopiaGameInstance* GI = Cast<UCornucopiaGameInstance>(World->GetGameInstance()))
+		{
+			if (const FKey* Found = GI->GetMutableUserSettings().KeyBindings.Find(ActionId))
+			{
+				return *Found;
+			}
+		}
+	}
+	return EKeys::Invalid;
+}
+
+void ATributePlayerController::ResetAllKeyBindingsToDefault()
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UCornucopiaGameInstance* GI = Cast<UCornucopiaGameInstance>(World->GetGameInstance()))
+		{
+			GI->ResetDefaultKeyBindings();
+			ApplyUserSettingsFromGameInstance();
+		}
+	}
+}
+
+void ATributePlayerController::UpdateMainMenuCornucopiaCamera(float DeltaSeconds)
+{
+	UWorld* World = GetWorld();
+	if (!World || !IsLocalController() || IsRunningCommandlet() || FApp::IsUnattended())
+	{
+		return;
+	}
+
+	const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>();
+	const bool bInMainMenu = (GS && GS->GetMatchPhase() == EMatchPhase::MainMenu);
+	if (!bInMainMenu)
+	{
+		if (APawn* ControlledPawn = GetPawn())
+		{
+			ControlledPawn->SetActorHiddenInGame(false);
+		}
+		if (IsValid(MainMenuCameraActor))
+		{
+			if (APawn* ControlledPawn = GetPawn())
+			{
+				SetViewTarget(ControlledPawn);
+			}
+			MainMenuCameraActor->Destroy();
+			MainMenuCameraActor = nullptr;
+		}
+		return;
+	}
+
+	if (APawn* ControlledPawn = GetPawn())
+	{
+		ControlledPawn->SetActorHiddenInGame(true);
+	}
+
+	if (!IsValid(MainMenuCameraActor))
+	{
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		MainMenuCameraActor = World->SpawnActor<ACameraActor>(
+		    ACameraActor::StaticClass(), FVector(2400.0f, 0.0f, 620.0f), FRotator(-12.0f, 180.0f, 0.0f), SpawnParams);
+	}
+
+	if (IsValid(MainMenuCameraActor))
+	{
+		float CenterZ = 0.0f;
+		if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+		{
+			if (!ArenaGen->GetTerrainChunks().IsEmpty())
+			{
+				CenterZ = ArenaGen->SampleHeightAtWorldXY(0.0f, 0.0f);
+			}
+		}
+
+		MainMenuOrbitAngleDeg = FMath::Fmod(MainMenuOrbitAngleDeg + DeltaSeconds * 5.5f, 360.0f);
+		const float Rad = FMath::DegreesToRadians(MainMenuOrbitAngleDeg);
+		const float OrbitRadiusCm = 2550.0f;
+		const FVector CamLoc(FMath::Cos(Rad) * OrbitRadiusCm, FMath::Sin(Rad) * OrbitRadiusCm, CenterZ + 620.0f);
+		const FVector LookTarget(0.0f, 0.0f, CenterZ + 220.0f);
+		const FRotator CamRot = (LookTarget - CamLoc).Rotation();
+		MainMenuCameraActor->SetActorLocationAndRotation(CamLoc, CamRot);
+
+		if (GetViewTarget() != MainMenuCameraActor)
+		{
+			SetViewTarget(MainMenuCameraActor);
+		}
+	}
 }

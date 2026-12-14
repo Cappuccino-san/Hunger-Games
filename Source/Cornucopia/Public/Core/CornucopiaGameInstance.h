@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Core/CornucopiaTypes.h"
 #include "Engine/GameInstance.h"
+#include "InputCoreTypes.h"
 #include "CornucopiaGameInstance.generated.h"
 
 USTRUCT(BlueprintType)
@@ -24,6 +25,30 @@ struct CORNUCOPIA_API FPendingMatchLaunchRequest
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
 	FName SelectedTokenId = FName(TEXT("TOK_MockingjayPin"));
+};
+
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FCornucopiaUserSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Options")
+	float MouseSensitivity = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Options")
+	bool bInvertMouseY = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Options")
+	float MasterVolume = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Options")
+	ERenderTierPreset RenderTier = ERenderTierPreset::Tier_A_SoftwareLumen;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Options")
+	bool bShowMinimap = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Options")
+	TMap<FName, FKey> KeyBindings;
 };
 
 UENUM(BlueprintType)
@@ -110,6 +135,43 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	void ClearPendingMatchLaunchRequest();
 
+	// --- Persistent User Options & Keybindings ---
+	void EnsureDefaultKeyBindings()
+	{
+		if (UserSettings.KeyBindings.IsEmpty())
+		{
+			ResetDefaultKeyBindings();
+		}
+	}
+
+	void ResetDefaultKeyBindings()
+	{
+		UserSettings.KeyBindings.Reset();
+		UserSettings.KeyBindings.Add(FName(TEXT("Jump")), EKeys::SpaceBar);
+		UserSettings.KeyBindings.Add(FName(TEXT("Sprint")), EKeys::LeftShift);
+		UserSettings.KeyBindings.Add(FName(TEXT("CrouchSlide")), EKeys::C);
+		UserSettings.KeyBindings.Add(FName(TEXT("WalkToggle")), EKeys::LeftAlt);
+		UserSettings.KeyBindings.Add(FName(TEXT("EquipInteract")), EKeys::E);
+		UserSettings.KeyBindings.Add(FName(TEXT("Parry")), EKeys::Q);
+		UserSettings.KeyBindings.Add(FName(TEXT("HeavyAttack")), EKeys::R);
+		UserSettings.KeyBindings.Add(FName(TEXT("ThrowWeapon")), EKeys::G);
+		UserSettings.KeyBindings.Add(FName(TEXT("Dodge")), EKeys::X);
+		UserSettings.KeyBindings.Add(FName(TEXT("FieldCraft")), EKeys::F);
+		UserSettings.KeyBindings.Add(FName(TEXT("DropItem")), EKeys::Z);
+		UserSettings.KeyBindings.Add(FName(TEXT("TruceToggle")), EKeys::T);
+		UserSettings.KeyBindings.Add(FName(TEXT("ToggleMinimap")), EKeys::M);
+		UserSettings.KeyBindings.Add(FName(TEXT("SkipCountdown")), EKeys::Y);
+		UserSettings.KeyBindings.Add(FName(TEXT("CameraStance")), EKeys::V);
+	}
+
+	FCornucopiaUserSettings& GetMutableUserSettings()
+	{
+		EnsureDefaultKeyBindings();
+		return UserSettings;
+	}
+
+	const FCornucopiaUserSettings& GetUserSettings() const { return UserSettings; }
+
 	/** Returns true once PSOs have completed initial session warm-up so subsequent OpenLevel reloads skip delays. */
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|PSO")
 	bool HasCompletedInitialPSOWarmup() const { return bInitialPSOWarmupCompleted; }
@@ -177,6 +239,7 @@ private:
 
 	FPSOWarmupSnapshot WarmupSnapshot;
 	FPendingMatchLaunchRequest PendingMatchLaunch;
+	FCornucopiaUserSettings UserSettings;
 	bool bFastBatchModeActive = false;
 	bool bInitialPSOWarmupCompleted = false;
 	int32 AutoVerifyRestartStage = 0;

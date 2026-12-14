@@ -5,6 +5,7 @@
 #include "InputActionValue.h"
 #include "TributePlayerController.generated.h"
 
+class ACameraActor;
 class ATributeCharacter;
 class UCornucopiaHUDWidget;
 class UInputAction;
@@ -178,6 +179,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	bool RequestSkipPodiumCountdownToTenSeconds();
 
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Options")
+	void ApplyUserSettingsFromGameInstance();
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Options")
+	void RebindActionKey(FName ActionId, FKey NewKey);
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Options")
+	FKey GetBoundKeyForAction(FName ActionId) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Options")
+	void ResetAllKeyBindingsToDefault();
+
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -252,6 +265,15 @@ protected:
 	TObjectPtr<UInputAction> EquipSlot6Action;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
+	TObjectPtr<UInputAction> EquipSlot7Action;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
+	TObjectPtr<UInputAction> EquipSlot8Action;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
+	TObjectPtr<UInputAction> EquipSlot9Action;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
 	TObjectPtr<UInputAction> FieldCraftRadialAction;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Survival")
@@ -322,6 +344,9 @@ private:
 	void OnEquipSlot4Started(const FInputActionValue& Value);
 	void OnEquipSlot5Started(const FInputActionValue& Value);
 	void OnEquipSlot6Started(const FInputActionValue& Value);
+	void OnEquipSlot7Started(const FInputActionValue& Value);
+	void OnEquipSlot8Started(const FInputActionValue& Value);
+	void OnEquipSlot9Started(const FInputActionValue& Value);
 	void OnFieldCraftRadialStarted(const FInputActionValue& Value);
 	void OnDropItemStarted(const FInputActionValue& Value);
 	void OnTruceToggleStarted(const FInputActionValue& Value);
@@ -337,9 +362,19 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> PauseMappingContext;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> ExtraQuickSlotsMappingContext;
+
 	bool bInputAssetsBound = false;
 	bool bShowLegacyDebugText = false;
 	bool bIsPauseMenuOpen = false;
 	bool bOverlayCursorActive = false;
+	void UpdateMainMenuCornucopiaCamera(float DeltaSeconds);
+	UInputAction* ResolveRebindableAction(FName ActionId, UInputMappingContext*& OutContext) const;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ACameraActor> MainMenuCameraActor;
+
+	float MainMenuOrbitAngleDeg = 28.0f;
 	int32 NextDummyTributeId = 900;
 };

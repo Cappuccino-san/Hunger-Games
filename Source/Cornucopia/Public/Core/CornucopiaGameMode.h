@@ -160,6 +160,9 @@ private:
 	void HandleArenaReady(const FString& ArenaLayoutHash, UArenaWaypointGraph* WaypointGraph);
 
 	UFUNCTION()
+	void HandleMainMenuBackdropReady(const FString& ArenaLayoutHash, UArenaWaypointGraph* WaypointGraph);
+
+	UFUNCTION()
 	void HandleCornucopiaGenerated(const FString& ArchetypeRowName, const FString& LootManifestHash,
 	                               int32 SpawnedLootCount);
 

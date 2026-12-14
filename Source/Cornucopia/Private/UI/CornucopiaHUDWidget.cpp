@@ -1308,26 +1308,31 @@ public:
 		// =========================================================================
 		if (InvComp)
 		{
-			const float SlotW = 94.0f;
+			const int32 ActiveSlotCount = InvComp->GetActiveQuickSlotCapacity();
+			const bool bHasBackpack = InvComp->HasTacticalPack();
+			const float SlotW = (ActiveSlotCount > UInventoryComponent::NumQuickSlots) ? 82.0f : 94.0f;
 			const float SlotH = 54.0f;
 			const float SlotGap = 6.0f;
-			const float TotalToolbarW =
-			    UInventoryComponent::NumQuickSlots * SlotW + (UInventoryComponent::NumQuickSlots - 1) * SlotGap;
+			const float TotalToolbarW = ActiveSlotCount * SlotW + (ActiveSlotCount - 1) * SlotGap;
 			const float ToolbarX = Center.X - TotalToolbarW * 0.5f;
 			const float ToolbarY = ViewSize.Y - SlotH - 60.0f;
 
 			const FName EquippedWpnId = Tribute->GetEquippedWeaponId();
 
-			for (int32 s = 0; s < UInventoryComponent::NumQuickSlots; ++s)
+			for (int32 s = 0; s < ActiveSlotCount; ++s)
 			{
 				const FVector2D SlotPos(ToolbarX + static_cast<float>(s) * (SlotW + SlotGap), ToolbarY);
 				FInventoryItemSlot SlotData;
 				const bool bHasItem = InvComp->GetQuickSlotData(s, SlotData);
 				const bool bIsEquipped = bHasItem && !EquippedWpnId.IsNone() && (SlotData.ItemId == EquippedWpnId);
 
+				const bool bIsPackSlot = (s >= UInventoryComponent::NumQuickSlots);
+				const FLinearColor SlotBorderCol =
+				    bIsEquipped ? HudGold
+				                : (bIsPackSlot ? FLinearColor(0.24f, 0.58f, 0.72f, 0.92f) : HudBorderHairline);
 				DrawHudRect(OutDrawElements, LayerId, AllottedGeometry, SlotPos, FVector2D(SlotW, SlotH),
-				            bIsEquipped ? FLinearColor(0.060f, 0.055f, 0.038f, 0.94f) : HudBgPanel,
-				            bIsEquipped ? HudGold : HudBorderHairline, bIsEquipped ? 1.75f : 1.0f);
+				            bIsEquipped ? FLinearColor(0.060f, 0.055f, 0.038f, 0.94f) : HudBgPanel, SlotBorderCol,
+				            bIsEquipped ? 1.75f : 1.0f);
 
 				// Slot number keycap [1..5]
 				DrawHudText(OutDrawElements, LayerId + 2, AllottedGeometry, FString::Printf(TEXT("%d"), s + 1),
@@ -1421,15 +1426,97 @@ public:
 			DrawHudText(OutDrawElements, LayerId + 2, AllottedGeometry, WeightLeft, FontMicro,
 			            FVector2D(ToolbarX + 6.0f, EncY + 1.0f), EncCol);
 
-			const TCHAR* EncStatus = InvComp->IsOverloaded() ? TEXT("OVERLOADED -35% / NO SPRINT")
-			                                                 : (InvComp->IsEncumbered() ? TEXT("HEAVY -15% SPD")
-			                                                                            : TEXT("[F] CRAFT  [Z] DROP"));
+			const TCHAR* EncStatus =
+			    InvComp->IsOverloaded()
+			        ? TEXT("OVERLOADED -35% / NO SPRINT")
+			        : (InvComp->IsEncumbered()
+			               ? (bHasBackpack ? TEXT("PACK +4  |  HEAVY -15% SPD") : TEXT("HEAVY -15% SPD"))
+			               : (bHasBackpack ? TEXT("PACK +4 SLOTS [1-9]") : TEXT("SLOTS [1-5]")));
 			DrawHudTextRight(OutDrawElements, LayerId + 2, AllottedGeometry, EncStatus, FontMicro,
 			                 FVector2D(ToolbarX + TotalToolbarW - 6.0f, EncY + 1.0f), EncCol);
 
-			// High-contrast keybind bar on a dark backing pill at bottom margin (legible over bright terrain/snow/sky)
-			const FString KeybindLine = TEXT(
-			    "[E] PICKUP  [1-5] SLOTS  [0] UNARMED  [F] CRAFT  [T] TRUCE  [M] MAP  [Q] PARRY  [G] THROW  [X] DODGE");
+			// Context-aware bottom keybind bar (adapts to held weapon + live Options keybinds)
+			const ATributePlayerController* KbPC = Cast<ATributePlayerController>(HUD->GetOwningPlayer());
+			auto BindTag = [KbPC](const TCHAR* ActionIdStr, const TCHAR* Fallback) -> FString
+			{
+				if (KbPC)
+				{
+					const FKey K = KbPC->GetBoundKeyForAction(FName(ActionIdStr));
+					if (K.IsValid())
+					{
+						if (K == EKeys::LeftMouseButton)
+							return TEXT("LMB");
+						if (K == EKeys::RightMouseButton)
+							return TEXT("RMB");
+						if (K == EKeys::MiddleMouseButton)
+							return TEXT("MMB");
+						if (K == EKeys::SpaceBar)
+							return TEXT("SPACE");
+						if (K == EKeys::LeftShift || K == EKeys::RightShift)
+							return TEXT("SHIFT");
+						if (K == EKeys::LeftControl || K == EKeys::RightControl)
+							return TEXT("CTRL");
+						return K.GetDisplayName().ToString().ToUpper();
+					}
+				}
+				return Fallback;
+			};
+
+			const FString KParry = BindTag(TEXT("Parry"), TEXT("Q"));
+			const FString KHeavy = BindTag(TEXT("HeavyAttack"), TEXT("R"));
+			const FString KThrow = BindTag(TEXT("ThrowWeapon"), TEXT("G"));
+			const FString KDodge = BindTag(TEXT("Dodge"), TEXT("X"));
+			const FString KInteract = BindTag(TEXT("EquipInteract"), TEXT("E"));
+			const FString KCraft = BindTag(TEXT("FieldCraft"), TEXT("F"));
+			const FString KDrop = BindTag(TEXT("DropItem"), TEXT("Z"));
+			const FString KTruce = BindTag(TEXT("TruceToggle"), TEXT("T"));
+			const FString KMap = BindTag(TEXT("ToggleMinimap"), TEXT("M"));
+			const FString SlotRange = bHasBackpack ? TEXT("1-9") : TEXT("1-5");
+
+			const ECornucopiaWeaponArchetype HeldArch = Tribute->GetEquippedWeaponArchetype();
+			const bool bHoldingRanged = (HeldArch == ECornucopiaWeaponArchetype::RecurveBow ||
+			                             HeldArch == ECornucopiaWeaponArchetype::ImprovisedSling);
+			const bool bHoldingMelee = (HeldArch != ECornucopiaWeaponArchetype::Unarmed && !bHoldingRanged);
+			bool bCanThrowHeld = bHoldingMelee;
+			if (bHoldingMelee)
+			{
+				FInventoryItemSlot ActiveSlotData;
+				if (InvComp->GetQuickSlotData(InvComp->GetActiveQuickSlotIndex(), ActiveSlotData))
+				{
+					bCanThrowHeld = ActiveSlotData.ItemRow.bThrowable;
+				}
+			}
+
+			FString KeybindLine;
+			if (bHoldingRanged)
+			{
+				KeybindLine = FString::Printf(TEXT("[LMB] DRAW/FIRE  [RMB] AIM  [%s] DODGE  |  [%s] SLOTS  [0] UNARMED "
+				                                   " [%s] PICKUP  [%s] CRAFT  [%s] DROP  [%s] MAP"),
+				                              *KDodge, *SlotRange, *KInteract, *KCraft, *KDrop, *KMap);
+			}
+			else if (bHoldingMelee)
+			{
+				if (bCanThrowHeld)
+				{
+					KeybindLine = FString::Printf(
+					    TEXT("[LMB] ATTACK  [%s] HEAVY  [%s] BLOCK/PARRY  [%s] THROW  [%s] DODGE  |  [%s] SLOTS  [0] "
+					         "UNARMED  [%s] PICKUP  [%s] CRAFT  [%s] DROP  [%s] MAP"),
+					    *KHeavy, *KParry, *KThrow, *KDodge, *SlotRange, *KInteract, *KCraft, *KDrop, *KMap);
+				}
+				else
+				{
+					KeybindLine =
+					    FString::Printf(TEXT("[LMB] ATTACK  [%s] HEAVY  [%s] BLOCK/PARRY  [%s] DODGE  |  [%s] SLOTS  "
+					                         "[0] UNARMED  [%s] PICKUP  [%s] CRAFT  [%s] DROP  [%s] MAP"),
+					                    *KHeavy, *KParry, *KDodge, *SlotRange, *KInteract, *KCraft, *KDrop, *KMap);
+				}
+			}
+			else
+			{
+				KeybindLine = FString::Printf(TEXT("[LMB] STRIKE  [%s] BLOCK/PARRY  [%s] DODGE  |  [%s] SLOTS  [%s] "
+				                                   "PICKUP  [%s] CRAFT  [%s] TRUCE  [%s] MAP"),
+				                              *KParry, *KDodge, *SlotRange, *KInteract, *KCraft, *KTruce, *KMap);
+			}
 			const TSharedRef<FSlateFontMeasure> KeyMeasure =
 			    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
 			const FVector2D KeyTextSz = KeyMeasure->Measure(KeybindLine, FontMicro);
@@ -2370,35 +2457,42 @@ void UCornucopiaHUDWidget::RefreshTokenCatalog()
 void UCornucopiaHUDWidget::SyncMenuSelectionFromGameMode()
 {
 	RefreshTokenCatalog();
-	const UWorld* World = GetWorld();
-	const ACornucopiaGameMode* GM = World ? World->GetAuthGameMode<ACornucopiaGameMode>() : nullptr;
-	if (GM)
+
+	// Always default Main Menu to Standard (24 Tributes), a fresh random Arena Seed, and Token 1/8
+	SelectedMenuMode = EMatchMode::Standard24;
+	const uint32 Entropy =
+	    static_cast<uint32>(FPlatformTime::Cycles()) ^ static_cast<uint32>(FDateTime::Now().GetTicks() & 0xFFFFFFFFULL);
+	FRandomStream MenuSeedRng(static_cast<int32>(Entropy));
+	SelectedMenuSeed = MenuSeedRng.RandRange(1000, 999999);
+	SelectedTokenIndex = 0;
+
+	if (SeedInputBox.IsValid())
 	{
-		SelectedMenuMode = GM->GetMatchConfig().MatchMode;
-		SelectedMenuSeed = GM->GetMatchConfig().MatchSeed;
-		const FName CurrentToken = GM->GetSelectedPlayerToken();
-		for (int32 i = 0; i < TokenCatalog.Num(); ++i)
-		{
-			if (TokenCatalog[i].TokenId == CurrentToken)
-			{
-				SelectedTokenIndex = i;
-				break;
-			}
-		}
+		SeedInputBox->SetText(FText::FromString(FString::FromInt(SelectedMenuSeed)));
 	}
 }
 
 FString UCornucopiaHUDWidget::FormatSelectedTokenBuffReadout() const
 {
-	if (!TokenCatalog.IsValidIndex(SelectedTokenIndex))
+	FString Result = [this]() -> FString
 	{
-		return TEXT("NO TOKEN");
+		if (!TokenCatalog.IsValidIndex(SelectedTokenIndex))
+		{
+			return TEXT("NO TOKEN");
+		}
+		const FNamedTributeTokenEntry& Entry = TokenCatalog[SelectedTokenIndex];
+		const float Scalar =
+		    UTributeTokenComponent::ComputeClampedModifierScalar(Entry.Row.ModifierOp, Entry.Row.ModifierMagnitude);
+		const FString ShortEffect = FormatTokenEffectShort(Entry.Row, Scalar);
+		return FString::Printf(TEXT("%s  [%s]"), *ShortEffect, *Entry.TokenId.ToString());
+	}();
+	int32 BracketIdx = INDEX_NONE;
+	if (Result.FindChar(TEXT('['), BracketIdx))
+	{
+		Result = Result.Left(BracketIdx);
+		Result.TrimEndInline();
 	}
-	const FNamedTributeTokenEntry& Entry = TokenCatalog[SelectedTokenIndex];
-	const float Scalar =
-	    UTributeTokenComponent::ComputeClampedModifierScalar(Entry.Row.ModifierOp, Entry.Row.ModifierMagnitude);
-	const FString ShortEffect = FormatTokenEffectShort(Entry.Row, Scalar);
-	return FString::Printf(TEXT("%s  [%s]"), *ShortEffect, *Entry.TokenId.ToString());
+	return Result;
 }
 
 bool UCornucopiaHUDWidget::IsMainMenuVisible() const
@@ -2779,6 +2873,16 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMainMenuOverlay()
 		                                            return FReply::Handled();
 	                                            }),
 	                                        48.0f)] +
+	                                  SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)[MakeCornucopiaMenuButton(
+	                                      FText::FromString(TEXT("OPTIONS & KEYBINDS")), HudCyan, HudCyan,
+	                                      FOnClicked::CreateLambda(
+	                                          [this]()
+	                                          {
+		                                          ActiveOptionsTab = 0;
+		                                          ListeningRebindActionId = NAME_None;
+		                                          bOptionsMenuOpen = true;
+		                                          return FReply::Handled();
+	                                          }))] +
 	                                  SVerticalBox::Slot().AutoHeight()[MakeCornucopiaMenuButton(
 	                                      FText::FromString(TEXT("QUIT")), HudCrimson, HudCrimson,
 	                                      FOnClicked::CreateLambda(
@@ -2877,6 +2981,16 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildPauseMenuOverlay()
 				                                            GM->RestartMatch(/*bUseNewRandomSeed=*/false);
 			                                            }
 		                                            }
+		                                            return FReply::Handled();
+	                                            }))] +
+	                                    SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)[MakeCornucopiaMenuButton(
+	                                        FText::FromString(TEXT("OPTIONS & KEYBINDS")), HudCyan, HudCyan,
+	                                        FOnClicked::CreateLambda(
+	                                            [this]()
+	                                            {
+		                                            ActiveOptionsTab = 0;
+		                                            ListeningRebindActionId = NAME_None;
+		                                            bOptionsMenuOpen = true;
 		                                            return FReply::Handled();
 	                                            }))] +
 	                                    SVerticalBox::Slot().AutoHeight()[MakeCornucopiaMenuButton(
@@ -3182,6 +3296,551 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMatchEndOverlay()
 	                                      40.0f)]]]]];
 }
 
+class SCornucopiaKeyCaptureBorder : public SBorder
+{
+public:
+	DECLARE_DELEGATE_OneParam(FOnKeyCaptured, FKey);
+
+	SLATE_BEGIN_ARGS(SCornucopiaKeyCaptureBorder) {}
+	SLATE_DEFAULT_SLOT(FArguments, Content)
+	SLATE_EVENT(FOnKeyCaptured, OnKeyCaptured)
+	SLATE_ATTRIBUTE(bool, IsCapturing)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs)
+	{
+		OnKeyCapturedDelegate = InArgs._OnKeyCaptured;
+		IsCapturingAttr = InArgs._IsCapturing;
+		SBorder::Construct(SBorder::FArguments()
+		                       .BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
+		                       .BorderBackgroundColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.86f))
+		                       .HAlign(HAlign_Center)
+		                       .VAlign(VAlign_Center)[InArgs._Content.Widget]);
+	}
+
+	virtual bool SupportsKeyboardFocus() const override { return true; }
+
+	virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override
+	{
+		if (IsCapturingAttr.Get(false))
+		{
+			OnKeyCapturedDelegate.ExecuteIfBound(InKeyEvent.GetKey());
+			return FReply::Handled();
+		}
+		return SBorder::OnKeyDown(MyGeometry, InKeyEvent);
+	}
+
+	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override
+	{
+		if (IsCapturingAttr.Get(false))
+		{
+			const FKey Btn = MouseEvent.GetEffectingButton();
+			if (Btn != EKeys::LeftMouseButton)
+			{
+				OnKeyCapturedDelegate.ExecuteIfBound(Btn);
+				return FReply::Handled();
+			}
+		}
+		return SBorder::OnMouseButtonDown(MyGeometry, MouseEvent);
+	}
+
+private:
+	FOnKeyCaptured OnKeyCapturedDelegate;
+	TAttribute<bool> IsCapturingAttr;
+};
+
+TSharedRef<SWidget> UCornucopiaHUDWidget::BuildOptionsOverlay()
+{
+	const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+	const FSlateFontInfo FontTitle = FCoreStyle::GetDefaultFontStyle("Mono", 17);
+	const FSlateFontInfo FontSub = FCoreStyle::GetDefaultFontStyle("Mono", 9);
+	const FSlateFontInfo FontLabel = FCoreStyle::GetDefaultFontStyle("Mono", 10);
+	const FSlateFontInfo FontVal = FCoreStyle::GetDefaultFontStyle("Mono", 10);
+
+	auto GetGI = [this]() -> UCornucopiaGameInstance*
+	{
+		UWorld* W = GetWorld();
+		return W ? Cast<UCornucopiaGameInstance>(W->GetGameInstance()) : nullptr;
+	};
+	auto GetPC = [this]() -> ATributePlayerController* { return Cast<ATributePlayerController>(GetOwningPlayer()); };
+
+	auto MakeSmallBtn = [WhiteBrush, FontVal](TAttribute<FText> Label, FLinearColor Accent, FOnClicked OnClick,
+	                                          float MinW = 36.0f) -> TSharedRef<SWidget>
+	{
+		return SNew(SBox).MinDesiredWidth(MinW).HeightOverride(28.0f)
+		    [SNew(SBorder)
+		         .BorderImage(WhiteBrush)
+		         .BorderBackgroundColor(Accent)
+		         .Padding(FMargin(1.0f))
+		             [SNew(SButton)
+		                  .ButtonStyle(&FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBorder"))
+		                  .ClickMethod(EButtonClickMethod::DownAndUp)
+		                  .IsFocusable(false)
+		                  .OnClicked(OnClick)
+		                      [SNew(SBorder)
+		                           .Visibility(EVisibility::HitTestInvisible)
+		                           .BorderImage(WhiteBrush)
+		                           .BorderBackgroundColor(HudBgVoid)
+		                           .HAlign(HAlign_Center)
+		                           .VAlign(VAlign_Center)
+		                           .Padding(FMargin(8.0f, 2.0f))
+		                               [SNew(STextBlock).Text(Label).Font(FontVal).ColorAndOpacity(HudTextBright)]]]];
+	};
+
+	struct FBindRowDef
+	{
+		const TCHAR* Id;
+		const TCHAR* Label;
+	};
+	static const FBindRowDef LeftBinds[] = {
+	    {TEXT("Jump"), TEXT("JUMP")},
+	    {TEXT("Sprint"), TEXT("SPRINT")},
+	    {TEXT("CrouchSlide"), TEXT("CROUCH / SLIDE")},
+	    {TEXT("WalkToggle"), TEXT("WALK TOGGLE")},
+	    {TEXT("EquipInteract"), TEXT("INTERACT / PICKUP")},
+	    {TEXT("Parry"), TEXT("PARRY / BLOCK")},
+	    {TEXT("HeavyAttack"), TEXT("HEAVY ATTACK")},
+	    {TEXT("ThrowWeapon"), TEXT("THROW WEAPON")},
+	};
+	static const FBindRowDef RightBinds[] = {
+	    {TEXT("Dodge"), TEXT("DODGE")},
+	    {TEXT("FieldCraft"), TEXT("FIELD CRAFT")},
+	    {TEXT("DropItem"), TEXT("DROP ITEM")},
+	    {TEXT("TruceToggle"), TEXT("TRUCE / ALLIANCE")},
+	    {TEXT("ToggleMinimap"), TEXT("TOGGLE MINIMAP")},
+	    {TEXT("SkipCountdown"), TEXT("SKIP COUNTDOWN")},
+	    {TEXT("CameraStance"), TEXT("CAMERA STANCE")},
+	};
+
+	auto MakeBindRow = [this, FontLabel, MakeSmallBtn, GetPC](const FBindRowDef& Def) -> TSharedRef<SWidget>
+	{
+		const FName ActionId(Def.Id);
+		return SNew(SHorizontalBox) +
+		       SHorizontalBox::Slot()
+		           .FillWidth(1.0f)
+		           .VAlign(VAlign_Center)
+		           .Padding(0, 2, 8, 2)[SNew(STextBlock)
+		                                    .Text(FText::FromString(Def.Label))
+		                                    .Font(FontLabel)
+		                                    .ColorAndOpacity(HudTextDim)] +
+		       SHorizontalBox::Slot()
+		           .AutoWidth()
+		           .VAlign(VAlign_Center)
+		           .Padding(0, 2, 0, 2)[MakeSmallBtn(TAttribute<FText>::CreateLambda(
+		                                                 [this, ActionId, GetPC]()
+		                                                 {
+			                                                 if (ListeningRebindActionId == ActionId)
+			                                                 {
+				                                                 return FText::FromString(TEXT("PRESS KEY..."));
+			                                                 }
+			                                                 if (ATributePlayerController* PC = GetPC())
+			                                                 {
+				                                                 const FKey K = PC->GetBoundKeyForAction(ActionId);
+				                                                 if (K.IsValid())
+				                                                 {
+					                                                 return K.GetDisplayName();
+				                                                 }
+			                                                 }
+			                                                 return FText::FromString(TEXT("UNBOUND"));
+		                                                 }),
+		                                             HudGold,
+		                                             FOnClicked::CreateLambda(
+		                                                 [this, ActionId]()
+		                                                 {
+			                                                 ListeningRebindActionId = ActionId;
+			                                                 if (OptionsKeyCaptureWidget.IsValid())
+			                                                 {
+				                                                 FSlateApplication::Get().SetKeyboardFocus(
+				                                                     OptionsKeyCaptureWidget);
+			                                                 }
+			                                                 return FReply::Handled();
+		                                                 }),
+		                                             118.0f)];
+	};
+
+	TSharedRef<SVerticalBox> LeftCol = SNew(SVerticalBox);
+	for (const FBindRowDef& D : LeftBinds)
+	{
+		LeftCol->AddSlot().AutoHeight()[MakeBindRow(D)];
+	}
+	TSharedRef<SVerticalBox> RightCol = SNew(SVerticalBox);
+	for (const FBindRowDef& D : RightBinds)
+	{
+		RightCol->AddSlot().AutoHeight()[MakeBindRow(D)];
+	}
+
+	TSharedRef<SCornucopiaKeyCaptureBorder> CaptureRoot =
+	    SNew(SCornucopiaKeyCaptureBorder)
+	        .Visibility_Lambda([this]() { return bOptionsMenuOpen ? EVisibility::Visible : EVisibility::Collapsed; })
+	        .IsCapturing_Lambda([this]() { return bOptionsMenuOpen && !ListeningRebindActionId.IsNone(); })
+	        .OnKeyCaptured_Lambda(
+	            [this, GetPC](FKey PressedKey)
+	            {
+		            if (PressedKey != EKeys::Escape && !ListeningRebindActionId.IsNone())
+		            {
+			            if (ATributePlayerController* PC = GetPC())
+			            {
+				            PC->RebindActionKey(ListeningRebindActionId, PressedKey);
+			            }
+		            }
+		            ListeningRebindActionId = NAME_None;
+	            })[SNew(SBorder)
+	                   .BorderImage(WhiteBrush)
+	                   .BorderBackgroundColor(HudGold)
+	                   .Padding(FMargin(2.0f))
+	                       [SNew(SBorder)
+	                            .BorderImage(WhiteBrush)
+	                            .BorderBackgroundColor(HudBgPanel)
+	                            .Padding(FMargin(24.0f, 20.0f))[SNew(SBox).WidthOverride(
+	                                640.0f)[SNew(SVerticalBox)
+	                                        // Header
+	                                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+	                                              [SNew(STextBlock)
+	                                                   .Text(FText::FromString(TEXT("OPTIONS & KEYBINDINGS")))
+	                                                   .Font(FontTitle)
+	                                                   .ColorAndOpacity(HudGold)] +
+	                                        SVerticalBox::Slot()
+	                                            .AutoHeight()
+	                                            .HAlign(HAlign_Center)
+	                                            .Padding(0, 4, 0, 14)
+	                                                [SNew(STextBlock)
+	                                                     .Text_Lambda(
+	                                                         [this]()
+	                                                         {
+		                                                         return !ListeningRebindActionId.IsNone()
+		                                                                    ? FText::FromString(
+		                                                                          TEXT("PRESS ANY KEY TO BIND  //  "
+		                                                                               "[ESC] TO CANCEL"))
+		                                                                    : FText::FromString(
+		                                                                          TEXT("CHANGES APPLY IMMEDIATELY AND "
+		                                                                               "PERSIST ACROSS MATCHES"));
+	                                                         })
+	                                                     .Font(FontSub)
+	                                                     .ColorAndOpacity(HudTextDim)]
+	                                        // Tab Strip
+	                                        + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 14)
+	                                              [SNew(SHorizontalBox) +
+	                                               SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 6, 0)
+	                                                   [MakeSmallBtn(FText::FromString(TEXT("OPTIONS")), HudGold,
+	                                                                 FOnClicked::CreateLambda(
+	                                                                     [this]()
+	                                                                     {
+		                                                                     ActiveOptionsTab = 0;
+		                                                                     ListeningRebindActionId = NAME_None;
+		                                                                     return FReply::Handled();
+	                                                                     }),
+	                                                                 120.0f)] +
+	                                               SHorizontalBox::Slot().FillWidth(1.0f).Padding(6, 0, 0, 0)
+	                                                   [MakeSmallBtn(FText::FromString(TEXT("KEYBINDINGS")), HudCyan,
+	                                                                 FOnClicked::CreateLambda(
+	                                                                     [this]()
+	                                                                     {
+		                                                                     ActiveOptionsTab = 1;
+		                                                                     ListeningRebindActionId = NAME_None;
+		                                                                     return FReply::Handled();
+	                                                                     }),
+	                                                                 120.0f)]]
+	                                        // TAB 0: OPTIONS
+	                                        +
+	                                        SVerticalBox::Slot().AutoHeight()
+	                                            [SNew(SVerticalBox)
+	                                                 .Visibility_Lambda(
+	                                                     [this]()
+	                                                     {
+		                                                     return ActiveOptionsTab == 0 ? EVisibility::Visible
+		                                                                                  : EVisibility::Collapsed;
+	                                                     })
+	                                             // Mouse Sensitivity
+	                                             +
+	                                             SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+	                                                 [SNew(SHorizontalBox) +
+	                                                  SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+	                                                      [SNew(STextBlock)
+	                                                           .Text(FText::FromString(TEXT("MOUSE SENSITIVITY")))
+	                                                           .Font(FontLabel)
+	                                                           .ColorAndOpacity(HudTextBright)] +
+	                                                  SHorizontalBox::Slot().AutoWidth().Padding(4, 0)[MakeSmallBtn(
+	                                                      FText::FromString(TEXT("-")), HudBorderHairline,
+	                                                      FOnClicked::CreateLambda(
+	                                                          [GetGI, GetPC]()
+	                                                          {
+		                                                          if (UCornucopiaGameInstance* GI = GetGI())
+		                                                          {
+			                                                          GI->GetMutableUserSettings().MouseSensitivity =
+			                                                              FMath::Clamp(GI->GetMutableUserSettings()
+			                                                                                   .MouseSensitivity -
+			                                                                               0.25f,
+			                                                                           0.25f, 3.0f);
+		                                                          }
+		                                                          if (ATributePlayerController* PC = GetPC())
+		                                                          {
+			                                                          PC->ApplyUserSettingsFromGameInstance();
+		                                                          }
+		                                                          return FReply::Handled();
+	                                                          }))] +
+	                                                  SHorizontalBox::Slot()
+	                                                      .AutoWidth()
+	                                                      .VAlign(VAlign_Center)
+	                                                      .Padding(8, 0)[SNew(SBox).MinDesiredWidth(64.0f).HAlign(
+	                                                          HAlign_Center)[SNew(STextBlock)
+	                                                                             .Font(FontVal)
+	                                                                             .ColorAndOpacity(HudGold)
+	                                                                             .Text_Lambda(
+	                                                                                 [GetGI]()
+	                                                                                 {
+		                                                                                 const UCornucopiaGameInstance*
+		                                                                                     GI = GetGI();
+		                                                                                 const float S =
+		                                                                                     GI ? GI->GetUserSettings()
+		                                                                                              .MouseSensitivity
+		                                                                                        : 1.0f;
+		                                                                                 return FText::FromString(
+		                                                                                     FString::Printf(
+		                                                                                         TEXT("%.2fx"), S));
+	                                                                                 })]] +
+	                                                  SHorizontalBox::Slot().AutoWidth().Padding(4, 0)[MakeSmallBtn(
+	                                                      FText::FromString(TEXT("+")), HudBorderHairline,
+	                                                      FOnClicked::CreateLambda(
+	                                                          [GetGI, GetPC]()
+	                                                          {
+		                                                          if (UCornucopiaGameInstance* GI = GetGI())
+		                                                          {
+			                                                          GI->GetMutableUserSettings().MouseSensitivity =
+			                                                              FMath::Clamp(GI->GetMutableUserSettings()
+			                                                                                   .MouseSensitivity +
+			                                                                               0.25f,
+			                                                                           0.25f, 3.0f);
+		                                                          }
+		                                                          if (ATributePlayerController* PC = GetPC())
+		                                                          {
+			                                                          PC->ApplyUserSettingsFromGameInstance();
+		                                                          }
+		                                                          return FReply::Handled();
+	                                                          }))]]
+	                                             // Invert Mouse Y
+	                                             + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+	                                                   [SNew(SHorizontalBox) +
+	                                                    SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+	                                                        [SNew(STextBlock)
+	                                                             .Text(FText::FromString(TEXT("INVERT MOUSE Y")))
+	                                                             .Font(FontLabel)
+	                                                             .ColorAndOpacity(HudTextBright)] +
+	                                                    SHorizontalBox::Slot().AutoWidth()[MakeSmallBtn(
+	                                                        TAttribute<FText>::CreateLambda(
+	                                                            [GetGI]()
+	                                                            {
+		                                                            const UCornucopiaGameInstance* GI = GetGI();
+		                                                            return (GI && GI->GetUserSettings().bInvertMouseY)
+		                                                                       ? FText::FromString(TEXT("ON"))
+		                                                                       : FText::FromString(TEXT("OFF"));
+	                                                            }),
+	                                                        HudGold,
+	                                                        FOnClicked::CreateLambda(
+	                                                            [GetGI, GetPC]()
+	                                                            {
+		                                                            if (UCornucopiaGameInstance* GI = GetGI())
+		                                                            {
+			                                                            GI->GetMutableUserSettings().bInvertMouseY =
+			                                                                !GI->GetMutableUserSettings().bInvertMouseY;
+		                                                            }
+		                                                            if (ATributePlayerController* PC = GetPC())
+		                                                            {
+			                                                            PC->ApplyUserSettingsFromGameInstance();
+		                                                            }
+		                                                            return FReply::Handled();
+	                                                            }),
+	                                                        120.0f)]]
+	                                             // Master Volume
+	                                             +
+	                                             SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+	                                                 [SNew(SHorizontalBox) +
+	                                                  SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+	                                                      [SNew(STextBlock)
+	                                                           .Text(FText::FromString(TEXT("MASTER VOLUME")))
+	                                                           .Font(FontLabel)
+	                                                           .ColorAndOpacity(HudTextBright)] +
+	                                                  SHorizontalBox::Slot().AutoWidth().Padding(4, 0)[MakeSmallBtn(
+	                                                      FText::FromString(TEXT("-")), HudBorderHairline,
+	                                                      FOnClicked::CreateLambda(
+	                                                          [GetGI, GetPC]()
+	                                                          {
+		                                                          if (UCornucopiaGameInstance* GI = GetGI())
+		                                                          {
+			                                                          GI->GetMutableUserSettings().MasterVolume =
+			                                                              FMath::Clamp(GI->GetMutableUserSettings()
+			                                                                                   .MasterVolume -
+			                                                                               0.1f,
+			                                                                           0.0f, 1.0f);
+		                                                          }
+		                                                          if (ATributePlayerController* PC = GetPC())
+		                                                          {
+			                                                          PC->ApplyUserSettingsFromGameInstance();
+		                                                          }
+		                                                          return FReply::Handled();
+	                                                          }))] +
+	                                                  SHorizontalBox::Slot()
+	                                                      .AutoWidth()
+	                                                      .VAlign(VAlign_Center)
+	                                                      .Padding(8, 0)[SNew(SBox).MinDesiredWidth(64.0f).HAlign(
+	                                                          HAlign_Center)[SNew(STextBlock)
+	                                                                             .Font(FontVal)
+	                                                                             .ColorAndOpacity(HudGold)
+	                                                                             .Text_Lambda(
+	                                                                                 [GetGI]()
+	                                                                                 {
+		                                                                                 const UCornucopiaGameInstance*
+		                                                                                     GI = GetGI();
+		                                                                                 const float V =
+		                                                                                     GI ? GI->GetUserSettings()
+		                                                                                              .MasterVolume
+		                                                                                        : 1.0f;
+		                                                                                 return FText::FromString(
+		                                                                                     FString::Printf(
+		                                                                                         TEXT("%d%%"),
+		                                                                                         FMath::RoundToInt(
+		                                                                                             V * 100.0f)));
+	                                                                                 })]] +
+	                                                  SHorizontalBox::Slot().AutoWidth().Padding(4, 0)[MakeSmallBtn(
+	                                                      FText::FromString(TEXT("+")), HudBorderHairline,
+	                                                      FOnClicked::CreateLambda(
+	                                                          [GetGI, GetPC]()
+	                                                          {
+		                                                          if (UCornucopiaGameInstance* GI = GetGI())
+		                                                          {
+			                                                          GI->GetMutableUserSettings().MasterVolume =
+			                                                              FMath::Clamp(GI->GetMutableUserSettings()
+			                                                                                   .MasterVolume +
+			                                                                               0.1f,
+			                                                                           0.0f, 1.0f);
+		                                                          }
+		                                                          if (ATributePlayerController* PC = GetPC())
+		                                                          {
+			                                                          PC->ApplyUserSettingsFromGameInstance();
+		                                                          }
+		                                                          return FReply::Handled();
+	                                                          }))]]
+	                                             // Graphics Tier
+	                                             + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+	                                                   [SNew(SHorizontalBox) +
+	                                                    SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+	                                                        [SNew(STextBlock)
+	                                                             .Text(FText::FromString(TEXT("GRAPHICS PRESET")))
+	                                                             .Font(FontLabel)
+	                                                             .ColorAndOpacity(HudTextBright)] +
+	                                                    SHorizontalBox::Slot().AutoWidth()[MakeSmallBtn(
+	                                                        TAttribute<FText>::CreateLambda(
+	                                                            [GetGI]()
+	                                                            {
+		                                                            const UCornucopiaGameInstance* GI = GetGI();
+		                                                            return (GI && GI->GetUserSettings().RenderTier ==
+		                                                                              ERenderTierPreset::Tier_B_NonRT)
+		                                                                       ? FText::FromString(
+		                                                                             TEXT("TIER B (FAST)"))
+		                                                                       : FText::FromString(
+		                                                                             TEXT("TIER A (LUMEN)"));
+	                                                            }),
+	                                                        HudCyan,
+	                                                        FOnClicked::CreateLambda(
+	                                                            [this, GetGI]()
+	                                                            {
+		                                                            if (UCornucopiaGameInstance* GI = GetGI())
+		                                                            {
+			                                                            auto& Tier =
+			                                                                GI->GetMutableUserSettings().RenderTier;
+			                                                            Tier = (Tier ==
+			                                                                    ERenderTierPreset::Tier_A_SoftwareLumen)
+			                                                                       ? ERenderTierPreset::Tier_B_NonRT
+			                                                                       : ERenderTierPreset::
+			                                                                             Tier_A_SoftwareLumen;
+			                                                            if (UWorld* W = GetWorld())
+			                                                            {
+				                                                            if (ACornucopiaGameMode* GM =
+				                                                                    W->GetAuthGameMode<
+				                                                                        ACornucopiaGameMode>())
+				                                                            {
+					                                                            GM->ApplyRenderTierPreset(Tier);
+				                                                            }
+			                                                            }
+		                                                            }
+		                                                            return FReply::Handled();
+	                                                            }),
+	                                                        160.0f)]]
+	                                             // Tactical Minimap
+	                                             + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+	                                                   [SNew(SHorizontalBox) +
+	                                                    SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+	                                                        [SNew(STextBlock)
+	                                                             .Text(FText::FromString(TEXT("TACTICAL MINIMAP")))
+	                                                             .Font(FontLabel)
+	                                                             .ColorAndOpacity(HudTextBright)] +
+	                                                    SHorizontalBox::Slot().AutoWidth()[MakeSmallBtn(
+	                                                        TAttribute<FText>::CreateLambda(
+	                                                            [this]()
+	                                                            {
+		                                                            return bMinimapVisible
+		                                                                       ? FText::FromString(TEXT("VISIBLE"))
+		                                                                       : FText::FromString(TEXT("HIDDEN"));
+	                                                            }),
+	                                                        HudGold,
+	                                                        FOnClicked::CreateLambda(
+	                                                            [this, GetGI]()
+	                                                            {
+		                                                            bMinimapVisible = !bMinimapVisible;
+		                                                            if (UCornucopiaGameInstance* GI = GetGI())
+		                                                            {
+			                                                            GI->GetMutableUserSettings().bShowMinimap =
+			                                                                bMinimapVisible;
+		                                                            }
+		                                                            return FReply::Handled();
+	                                                            }),
+	                                                        120.0f)]]]
+	                                        // TAB 1: KEYBINDINGS
+	                                        + SVerticalBox::Slot().AutoHeight()
+	                                              [SNew(SVerticalBox)
+	                                                   .Visibility_Lambda(
+	                                                       [this]()
+	                                                       {
+		                                                       return ActiveOptionsTab == 1 ? EVisibility::Visible
+		                                                                                    : EVisibility::Collapsed;
+	                                                       }) +
+	                                               SVerticalBox::Slot()
+	                                                   .AutoHeight()[SNew(SHorizontalBox) +
+	                                                                 SHorizontalBox::Slot().FillWidth(1.0f).Padding(
+	                                                                     0, 0, 12, 0)[LeftCol] +
+	                                                                 SHorizontalBox::Slot().FillWidth(1.0f).Padding(
+	                                                                     12, 0, 0, 0)[RightCol]] +
+	                                               SVerticalBox::Slot()
+	                                                   .AutoHeight()
+	                                                   .HAlign(HAlign_Right)
+	                                                   .Padding(0, 10, 0, 0)[MakeSmallBtn(
+	                                                       FText::FromString(TEXT("RESET DEFAULTS")), HudCrimson,
+	                                                       FOnClicked::CreateLambda(
+	                                                           [this, GetPC]()
+	                                                           {
+		                                                           ListeningRebindActionId = NAME_None;
+		                                                           if (ATributePlayerController* PC = GetPC())
+		                                                           {
+			                                                           PC->ResetAllKeyBindingsToDefault();
+		                                                           }
+		                                                           return FReply::Handled();
+	                                                           }),
+	                                                       150.0f)]]
+	                                        // Footer Back Button
+	                                        + SVerticalBox::Slot().AutoHeight().Padding(0, 16, 0,
+	                                                                                    0)[MakeCornucopiaMenuButton(
+	                                              FText::FromString(TEXT("BACK")), HudGold, HudGold,
+	                                              FOnClicked::CreateLambda(
+	                                                  [this]()
+	                                                  {
+		                                                  ListeningRebindActionId = NAME_None;
+		                                                  bOptionsMenuOpen = false;
+		                                                  return FReply::Handled();
+	                                                  }))]]]]];
+
+	OptionsKeyCaptureWidget = CaptureRoot;
+	return CaptureRoot;
+}
+
 TSharedRef<SWidget> UCornucopiaHUDWidget::RebuildWidget()
 {
 	SyncMenuSelectionFromGameMode();
@@ -3207,6 +3866,7 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::RebuildWidget()
 	RootOverlay->AddSlot()[BuildPauseMenuOverlay()];
 	RootOverlay->AddSlot()[BuildPSOWarmupOverlay()];
 	RootOverlay->AddSlot()[BuildMainMenuOverlay()];
+	RootOverlay->AddSlot()[BuildOptionsOverlay()];
 	return RootOverlay;
 }
 
@@ -3423,7 +4083,7 @@ FCornucopiaBleedHUDFeedback UCornucopiaHUDWidget::EvaluateBleedingHUDFeedback(co
 		int32 BandageQuickSlot = INDEX_NONE;
 		if (InvComp)
 		{
-			for (int32 s = 0; s < UInventoryComponent::NumQuickSlots; ++s)
+			for (int32 s = 0; s < InvComp->GetActiveQuickSlotCapacity(); ++s)
 			{
 				FInventoryItemSlot SlotData;
 				if (InvComp->GetQuickSlotData(s, SlotData) && SlotData.ItemId == FName(TEXT("MED_Bandage")) &&

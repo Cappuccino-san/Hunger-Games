@@ -440,8 +440,8 @@ void ACornucopiaGameMode::StartMatchFromMenu(EMatchMode SelectedMode, int32 Sele
 
 void ACornucopiaGameMode::ReturnToMainMenu()
 {
-	RequestCleanLevelReload(/*bSkipMainMenu=*/false, MatchConfig.MatchMode, FMath::Max(1, MatchConfig.MatchSeed),
-	                        MatchConfig.PlayerTokenRowName);
+	RequestCleanLevelReload(/*bSkipMainMenu=*/false, EMatchMode::Standard24, FMath::RandRange(1000, 999999),
+	                        FName(TEXT("TOK_CoalCharm")));
 }
 
 bool ACornucopiaGameMode::TrySkipPodiumCountdownToTenSeconds(APlayerController* RequestingPlayer)
@@ -516,6 +516,18 @@ void ACornucopiaGameMode::StartPlay()
 	else if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
 	{
 		GS->SetMatchPhaseMainMenu();
+		if (!IsRunningCommandlet() && !FApp::IsUnattended())
+		{
+			if (UWorld* World = GetWorld())
+			{
+				if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+				{
+					ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleMainMenuBackdropReady);
+					ArenaGen->OnArenaReady.AddDynamic(this, &ACornucopiaGameMode::HandleMainMenuBackdropReady);
+					ArenaGen->GenerateArena(1001, EMatchMode::Standard24);
+				}
+			}
+		}
 	}
 
 	Super::StartPlay();
@@ -2203,4 +2215,53 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 	UE_LOG(LogCornucopia, Warning, TEXT("ACornucopiaGameMode::NotifyTributeEliminated Victim=%d Attacker=%d Tag=%s"),
 	       Victim->GetTributeId(), AttackerId,
 	       DamageSourceTag.IsValid() ? *DamageSourceTag.ToString() : TEXT("Damage.Unknown"));
+}
+
+void ACornucopiaGameMode::HandleMainMenuBackdropReady(const FString& /*ArenaLayoutHash*/,
+                                                      UArenaWaypointGraph* /*WaypointGraph*/)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleMainMenuBackdropReady);
+	}
+
+	const ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>();
+	if (!GS || GS->GetMatchPhase() != EMatchPhase::MainMenu)
+	{
+		return;
+	}
+
+	if (!IsValid(CornucopiaGenerator))
+	{
+		float CenterZ = 0.0f;
+		if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+		{
+			if (!ArenaGen->GetTerrainChunks().IsEmpty())
+			{
+				CenterZ = ArenaGen->SampleHeightAtWorldXY(0.0f, 0.0f);
+			}
+		}
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		CornucopiaGenerator = World->SpawnActor<ACornucopiaGenerator>(
+		    ACornucopiaGenerator::StaticClass(), FVector(0.0f, 0.0f, CenterZ), FRotator::ZeroRotator, SpawnParams);
+	}
+
+	if (IsValid(CornucopiaGenerator))
+	{
+		const int32 PrevSeed = MatchConfig.MatchSeed;
+		const EMatchMode PrevMode = MatchConfig.MatchMode;
+		MatchConfig.MatchSeed = 1001;
+		MatchConfig.MatchMode = EMatchMode::Standard24;
+		CornucopiaGenerator->GenerateForMatch(MatchConfig.MatchSeed, MatchConfig.MatchMode);
+		MatchConfig.MatchSeed = PrevSeed;
+		MatchConfig.MatchMode = PrevMode;
+		// Keep the Main Menu Cornucopia showcase clean with zero loot items on the ground
+		CleanupDynamicMatchActors();
+	}
 }

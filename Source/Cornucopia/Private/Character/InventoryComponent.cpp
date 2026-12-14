@@ -353,9 +353,10 @@ UInventoryComponent::UInventoryComponent()
 void UInventoryComponent::BeginPlay()
 {
 	Super::BeginPlay();
-	if (QuickSlots.Num() != NumQuickSlots)
+	const int32 DesiredSlots = GetActiveQuickSlotCapacity();
+	if (QuickSlots.Num() != DesiredSlots)
 	{
-		QuickSlots.Init(NAME_None, NumQuickSlots);
+		QuickSlots.Init(NAME_None, DesiredSlots);
 	}
 	RecalculateAndSyncEncumbrance();
 }
@@ -524,6 +525,11 @@ bool UInventoryComponent::AddItem(FName ItemId, int32 Quantity, int32& OutAddedQ
 	const int32 RoomByStack = FMath::Max(0, MaxStack - CurrentQty);
 	if (RoomByStack <= 0)
 	{
+		if (ATributeCharacter* Tribute = GetOwnerTribute())
+		{
+			Tribute->SetLastCombatEventSummary(FString::Printf(TEXT("MAX STACK: Already carrying %s (max %d)"),
+			                                                   *ItemRow.DisplayName, FMath::Max(1, ItemRow.MaxStack)));
+		}
 		return false;
 	}
 
@@ -658,9 +664,18 @@ bool UInventoryComponent::PickupWorldLoot(ALootPickupActor* LootActor)
 
 	if (ATributeCharacter* Tribute = GetOwnerTribute())
 	{
-		Tribute->SetLastCombatEventSummary(FString::Printf(TEXT("PICKED UP %s x%d (%.1f/%.1f kg)"),
-		                                                   *LootActor->GetDisplayName(), AddedQty, CurrentWeightKg,
-		                                                   MaxWeightKg));
+		if (LootId == FName(TEXT("GEAR_TacticalPack")))
+		{
+			Tribute->SetLastCombatEventSummary(
+			    FString::Printf(TEXT("PICKED UP EXPEDITION PACK (+8 KG / +4 HOTBAR SLOTS [1-9]) (%.1f/%.1f kg)"),
+			                    CurrentWeightKg, MaxWeightKg));
+		}
+		else
+		{
+			Tribute->SetLastCombatEventSummary(FString::Printf(TEXT("PICKED UP %s x%d (%.1f/%.1f kg)"),
+			                                                   *LootActor->GetDisplayName(), AddedQty, CurrentWeightKg,
+			                                                   MaxWeightKg));
+		}
 
 		// [M3.03] Picking up loot dropped by another living tribute grants organic loot-trade trust
 		const int32 DropperId = LootActor->GetDroppedByTributeId();
@@ -1093,9 +1108,14 @@ bool UInventoryComponent::AssignItemToQuickSlot(FName ItemId, int32 PreferredSlo
 		return false;
 	}
 
-	if (QuickSlots.Num() != NumQuickSlots)
+	const int32 DesiredSlots = GetActiveQuickSlotCapacity();
+	while (QuickSlots.Num() < DesiredSlots)
 	{
-		QuickSlots.Init(NAME_None, NumQuickSlots);
+		QuickSlots.Add(NAME_None);
+	}
+	if (QuickSlots.Num() > DesiredSlots)
+	{
+		QuickSlots.SetNum(DesiredSlots);
 	}
 
 	const FName CanonicalId = NormalizeItemAlias(ItemId);
@@ -1130,9 +1150,9 @@ bool UInventoryComponent::AssignItemToQuickSlot(FName ItemId, int32 PreferredSlo
 	const bool bIsWeapon = ResolveItemRow(CanonicalId, ResolvedId, Row) && Row.Category == FName(TEXT("Weapon"));
 
 	const int32 StartPref = bIsWeapon ? 0 : 3;
-	for (int32 Offset = 0; Offset < NumQuickSlots; ++Offset)
+	for (int32 Offset = 0; Offset < QuickSlots.Num(); ++Offset)
 	{
-		const int32 Idx = (StartPref + Offset) % NumQuickSlots;
+		const int32 Idx = (StartPref + Offset) % QuickSlots.Num();
 		if (QuickSlots[Idx].IsNone())
 		{
 			QuickSlots[Idx] = CanonicalId;
@@ -1141,7 +1161,7 @@ bool UInventoryComponent::AssignItemToQuickSlot(FName ItemId, int32 PreferredSlo
 	}
 
 	// All 5 quick-slots occupied: replace the last non-active slot if it's a weapon swap
-	for (int32 Idx = NumQuickSlots - 1; Idx >= 0; --Idx)
+	for (int32 Idx = QuickSlots.Num() - 1; Idx >= 0; --Idx)
 	{
 		if (Idx != ActiveQuickSlotIndex)
 		{
@@ -1320,6 +1340,47 @@ void UInventoryComponent::RecalculateAndSyncEncumbrance()
 
 	CurrentWeightKg = FMath::Max(0.0f, SumKg);
 	MaxWeightKg = BaseMaxEncumbranceKg + (bHasTacticalPack ? TacticalPackBonusKg : 0.0f);
+	bHasTacticalPackEquipped = bHasTacticalPack;
+	const int32 DesiredQuickSlots = GetActiveQuickSlotCapacity();
+	const int32 PrevQuickSlots = QuickSlots.Num();
+	if (PrevQuickSlots < DesiredQuickSlots)
+	{
+		while (QuickSlots.Num() < DesiredQuickSlots)
+		{
+			QuickSlots.Add(NAME_None);
+		}
+		for (const FInventoryItemSlot& Carried : Items)
+		{
+			if (Carried.Quantity > 0 && IsQuickSlotEligibleCategory(Carried.ItemRow.Category) &&
+			    QuickSlots.IndexOfByKey(Carried.ItemId) == INDEX_NONE)
+			{
+				const int32 OpenIdx = QuickSlots.IndexOfByKey(NAME_None);
+				if (OpenIdx != INDEX_NONE)
+				{
+					QuickSlots[OpenIdx] = Carried.ItemId;
+				}
+			}
+		}
+	}
+	else if (PrevQuickSlots > DesiredQuickSlots)
+	{
+		for (int32 s = DesiredQuickSlots; s < PrevQuickSlots; ++s)
+		{
+			if (!QuickSlots[s].IsNone())
+			{
+				const int32 OpenBaseIdx = QuickSlots.IndexOfByKey(NAME_None);
+				if (OpenBaseIdx != INDEX_NONE && OpenBaseIdx < DesiredQuickSlots)
+				{
+					QuickSlots[OpenBaseIdx] = QuickSlots[s];
+				}
+			}
+		}
+		QuickSlots.SetNum(DesiredQuickSlots);
+		if (ActiveQuickSlotIndex >= DesiredQuickSlots)
+		{
+			ActiveQuickSlotIndex = INDEX_NONE;
+		}
+	}
 
 	if (const ATributeCharacter* Tribute = GetOwnerTribute())
 	{

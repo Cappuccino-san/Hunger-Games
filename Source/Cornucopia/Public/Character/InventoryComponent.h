@@ -83,6 +83,8 @@ public:
 	static constexpr float PickupOverflowAllowanceKg = 2.5f;
 	static constexpr float DefaultInteractRadiusCm = 260.0f;
 	static constexpr int32 NumQuickSlots = 5;
+	static constexpr int32 BackpackBonusQuickSlots = 4;
+	static constexpr int32 MaxQuickSlots = NumQuickSlots + BackpackBonusQuickSlots;
 
 	UInventoryComponent();
 
@@ -174,6 +176,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Inventory")
 	int32 GetActiveQuickSlotIndex() const { return ActiveQuickSlotIndex; }
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Inventory")
+	bool HasTacticalPack() const { return bHasTacticalPackEquipped; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Inventory")
+	int32 GetActiveQuickSlotCapacity() const { return bHasTacticalPackEquipped ? MaxQuickSlots : NumQuickSlots; }
+
 	// --- Queries & Weight / Encumbrance ---
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Inventory")
 	int32 GetItemCount(FName ItemId) const;
@@ -240,6 +248,10 @@ private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Inventory",
 	          meta = (AllowPrivateAccess = "true"))
 	float MaxWeightKg = BaseMaxEncumbranceKg;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Inventory",
+	          meta = (AllowPrivateAccess = "true"))
+	bool bHasTacticalPackEquipped = false;
 
 	bool bAftermathLootDropped = false;
 	int32 LastAftermathDroppedCount = 0;

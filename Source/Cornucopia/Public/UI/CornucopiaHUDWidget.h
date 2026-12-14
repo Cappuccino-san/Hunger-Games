@@ -92,6 +92,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	bool IsPauseMenuOpen() const { return bPauseMenuOpen; }
 
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|UI")
+	void SetOptionsMenuOpen(bool bInOpen)
+	{
+		bOptionsMenuOpen = bInOpen;
+		if (!bInOpen)
+		{
+			ListeningRebindActionId = NAME_None;
+		}
+	}
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	bool IsOptionsMenuOpen() const { return bOptionsMenuOpen; }
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	bool IsMainMenuVisible() const;
 
@@ -128,6 +141,7 @@ private:
 	TSharedRef<SWidget> BuildPSOWarmupOverlay();
 	TSharedRef<SWidget> BuildPauseMenuOverlay();
 	TSharedRef<SWidget> BuildMatchEndOverlay();
+	TSharedRef<SWidget> BuildOptionsOverlay();
 
 	void RefreshTokenCatalog();
 	void SyncMenuSelectionFromGameMode();
@@ -146,4 +160,8 @@ private:
 	int32 SelectedTokenIndex = 0;
 	bool bMinimapVisible = true;
 	bool bPauseMenuOpen = false;
+	bool bOptionsMenuOpen = false;
+	int32 ActiveOptionsTab = 0;
+	FName ListeningRebindActionId = NAME_None;
+	TSharedPtr<SWidget> OptionsKeyCaptureWidget;
 };
