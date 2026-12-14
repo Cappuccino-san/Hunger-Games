@@ -236,56 +236,76 @@ struct FCharmFallbackAttachment
 	FVector FallbackBodyOffset = FVector::ZeroVector;
 };
 
-FCharmFallbackAttachment ResolveFallbackAttachmentForSocket(FName SocketName)
+FCharmFallbackAttachment ResolveFallbackAttachmentForToken(FName TokenId, FName SocketName)
 {
+	// Exact TutorialTPP measured bone frames:
+	//   spine_03   : +X = UP, +Y = FORWARD (vest front face sits at Y = +15.6 cm), +Z = RIGHT (-Z = LEFT)
+	//   pelvis     : +X = UP, +Y = FORWARD, +Z = RIGHT (belt side sits at Z = +/-18.4 cm)
+	//   lowerarm_l : +X = ELBOW->WRIST (+31.26 cm), +Y = FORWARD, +Z = UP (wrist radius ~4.2 cm)
+	//   lowerarm_r : -X = ELBOW->WRIST (-31.26 cm), -Y = BACK, -Z = DOWN (wrist radius ~4.2 cm)
 	FCharmFallbackAttachment Info;
-	if (SocketName == FName(TEXT("socket_collar_left")))
+
+	if (TokenId == FName(TEXT("TOK_SilverLocket")))
 	{
-		Info.CandidateBones = {FName(TEXT("clavicle_l")), FName(TEXT("spine_03")), FName(TEXT("spine_02"))};
-		Info.BoneRelativeOffset = FVector(6.0f, 8.0f, 2.0f);
-		Info.FallbackBodyOffset = FVector(12.8f, -8.5f, 134.0f);
+		// Silver Locket hangs on a V-shaped neck chain resting cleanly centered outside upper chest sternum
+		Info.CandidateBones = {FName(TEXT("spine_03")), FName(TEXT("spine_02"))};
+		Info.BoneRelativeOffset = FVector(3.8f, 16.45f, 0.0f);
+		Info.FallbackBodyOffset = FVector(14.5f, 0.0f, 134.0f);
 	}
-	else if (SocketName == FName(TEXT("socket_collar_right")))
+	else if (TokenId == FName(TEXT("TOK_MockingjayPin")) || SocketName == FName(TEXT("socket_collar_left")))
 	{
-		Info.CandidateBones = {FName(TEXT("clavicle_r")), FName(TEXT("spine_03")), FName(TEXT("spine_02"))};
-		Info.BoneRelativeOffset = FVector(6.0f, -8.0f, 2.0f);
-		Info.FallbackBodyOffset = FVector(12.8f, 8.5f, 134.0f);
+		// Left lapel brooch pinned cleanly outside the tactical vest chest panel (Y = +16.45 > +15.6 cm)
+		Info.CandidateBones = {FName(TEXT("spine_03")), FName(TEXT("spine_02"))};
+		Info.BoneRelativeOffset = FVector(6.8f, 16.45f, -7.2f);
+		Info.FallbackBodyOffset = FVector(14.5f, -7.5f, 136.0f);
 	}
-	else if (SocketName == FName(TEXT("socket_wrist_left")))
+	else if (TokenId == FName(TEXT("TOK_PineNeedleBrooch")) || SocketName == FName(TEXT("socket_collar_right")))
 	{
+		// Right lapel brooch pinned cleanly outside the tactical vest chest panel
+		Info.CandidateBones = {FName(TEXT("spine_03")), FName(TEXT("spine_02"))};
+		Info.BoneRelativeOffset = FVector(6.8f, 16.45f, 7.2f);
+		Info.FallbackBodyOffset = FVector(14.5f, 7.5f, 136.0f);
+	}
+	else if (TokenId == FName(TEXT("TOK_CoalCharm")) || SocketName == FName(TEXT("socket_wrist_left")))
+	{
+		// Braided leather cord + faceted anthracite coal pendant wrapped cleanly around the left wrist
 		Info.CandidateBones = {FName(TEXT("lowerarm_l")), FName(TEXT("hand_l"))};
-		Info.BoneRelativeOffset = FVector(18.0f, 0.0f, 2.5f);
+		Info.BoneRelativeOffset = FVector(26.5f, 0.0f, 0.0f);
 		Info.FallbackBodyOffset = FVector(2.5f, -25.5f, 92.0f);
 	}
-	else if (SocketName == FName(TEXT("socket_wrist_right")))
+	else if (TokenId == FName(TEXT("TOK_WovenCord")) || SocketName == FName(TEXT("socket_wrist_right")))
 	{
+		// Braided reed/compass bracelet wrapped cleanly around the right wrist (-X goes toward hand_r on TutorialTPP!)
 		Info.CandidateBones = {FName(TEXT("lowerarm_r")), FName(TEXT("hand_r"))};
-		Info.BoneRelativeOffset = FVector(18.0f, 0.0f, 2.5f);
+		Info.BoneRelativeOffset = FVector(-26.5f, 0.0f, 0.0f);
 		Info.FallbackBodyOffset = FVector(2.5f, 25.5f, 92.0f);
 	}
-	else if (SocketName == FName(TEXT("socket_belt_left")))
+	else if (TokenId == FName(TEXT("TOK_IronRing")) || SocketName == FName(TEXT("socket_hand_left")))
 	{
-		Info.CandidateBones = {FName(TEXT("pelvis")), FName(TEXT("spine_01"))};
-		Info.BoneRelativeOffset = FVector(4.0f, -15.0f, 2.0f);
-		Info.FallbackBodyOffset = FVector(9.5f, -18.5f, 88.0f);
-	}
-	else if (SocketName == FName(TEXT("socket_belt_right")))
-	{
-		Info.CandidateBones = {FName(TEXT("pelvis")), FName(TEXT("spine_01"))};
-		Info.BoneRelativeOffset = FVector(4.0f, 15.0f, 2.0f);
-		Info.FallbackBodyOffset = FVector(9.5f, 18.5f, 88.0f);
-	}
-	else if (SocketName == FName(TEXT("socket_hand_left")))
-	{
-		Info.CandidateBones = {FName(TEXT("hand_l")), FName(TEXT("lowerarm_l"))};
-		Info.BoneRelativeOffset = FVector(6.0f, 0.0f, 1.5f);
+		// Forged iron signet cuff/band seated cleanly at the left wrist-hand junction (zero finger-pose clipping)
+		Info.CandidateBones = {FName(TEXT("lowerarm_l")), FName(TEXT("hand_l"))};
+		Info.BoneRelativeOffset = FVector(28.6f, 0.0f, 0.0f);
 		Info.FallbackBodyOffset = FVector(4.5f, -25.5f, 85.0f);
+	}
+	else if (TokenId == FName(TEXT("TOK_RiverStone")) || SocketName == FName(TEXT("socket_belt_left")))
+	{
+		// Polished teal river stone pendant hanging outside the front-left utility belt
+		Info.CandidateBones = {FName(TEXT("pelvis")), FName(TEXT("spine_01"))};
+		Info.BoneRelativeOffset = FVector(3.4f, 6.2f, -19.6f);
+		Info.FallbackBodyOffset = FVector(9.5f, -19.5f, 88.0f);
+	}
+	else if (TokenId == FName(TEXT("TOK_DriedHerbSachet")) || SocketName == FName(TEXT("socket_belt_right")))
+	{
+		// Cinched apothecary herb sachet pouch hanging outside the front-right utility belt
+		Info.CandidateBones = {FName(TEXT("pelvis")), FName(TEXT("spine_01"))};
+		Info.BoneRelativeOffset = FVector(3.4f, 6.2f, 19.6f);
+		Info.FallbackBodyOffset = FVector(9.5f, 19.5f, 88.0f);
 	}
 	else
 	{
 		Info.CandidateBones = {FName(TEXT("spine_03")), FName(TEXT("spine_02"))};
-		Info.BoneRelativeOffset = FVector(10.0f, 0.0f, 4.0f);
-		Info.FallbackBodyOffset = FVector(13.0f, 0.0f, 130.0f);
+		Info.BoneRelativeOffset = FVector(6.8f, 16.45f, -7.2f);
+		Info.FallbackBodyOffset = FVector(14.5f, 0.0f, 134.0f);
 	}
 	return Info;
 }
@@ -452,6 +472,144 @@ void AppendCharmPrismDisc(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Ce
 		AppendCharmTri(Mesh, BackRing[i], FrontRing[i], FrontRing[Next], RadialHint, Color, MaterialID);
 		AppendCharmTri(Mesh, BackRing[i], FrontRing[Next], BackRing[Next], RadialHint, Color, MaterialID);
 	}
+}
+
+/** Appends a forward-facing (+Y normal) disc/medallion in spine_03/pelvis local space (+X=UP, +Y=FORWARD, +Z=RIGHT). */
+void AppendCharmDiscY(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Center, double RadiusX, double RadiusZ,
+                      double HalfThickY, int32 Sides, const FVector4f& Color, int32 MaterialID)
+{
+	const int32 FrontCenter = Mesh.AppendVertex(Center + FVector3d(0.0, HalfThickY, 0.0));
+	const int32 BackCenter = Mesh.AppendVertex(Center + FVector3d(0.0, -HalfThickY, 0.0));
+
+	TArray<int32> FrontRing, BackRing;
+	FrontRing.Reserve(Sides);
+	BackRing.Reserve(Sides);
+	for (int32 i = 0; i < Sides; ++i)
+	{
+		const double Ang = (static_cast<double>(i) / static_cast<double>(Sides)) * UE_DOUBLE_TWO_PI;
+		const double X = FMath::Cos(Ang) * RadiusX;
+		const double Z = FMath::Sin(Ang) * RadiusZ;
+		FrontRing.Add(Mesh.AppendVertex(Center + FVector3d(X, HalfThickY, Z)));
+		BackRing.Add(Mesh.AppendVertex(Center + FVector3d(X, -HalfThickY, Z)));
+	}
+	for (int32 i = 0; i < Sides; ++i)
+	{
+		const int32 Next = (i + 1) % Sides;
+		AppendCharmTri(Mesh, FrontCenter, FrontRing[i], FrontRing[Next], FVector3d(0.0, 1.0, 0.0), Color, MaterialID);
+		AppendCharmTri(Mesh, BackCenter, BackRing[Next], BackRing[i], FVector3d(0.0, -1.0, 0.0), Color, MaterialID);
+		const double MidAng = ((static_cast<double>(i) + 0.5) / static_cast<double>(Sides)) * UE_DOUBLE_TWO_PI;
+		const FVector3d RadialHint(FMath::Cos(MidAng), 0.0, FMath::Sin(MidAng));
+		AppendCharmTri(Mesh, BackRing[i], FrontRing[i], FrontRing[Next], RadialHint, Color, MaterialID);
+		AppendCharmTri(Mesh, BackRing[i], FrontRing[Next], BackRing[Next], RadialHint, Color, MaterialID);
+	}
+}
+
+/** Appends a forward-facing (+Y normal) hollow ring/annulus (for Mockingjay circle border, locket bezel, etc.). */
+void AppendCharmRingY(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Center, double InnerR, double OuterR,
+                      double HalfThickY, int32 Sides, const FVector4f& Color, int32 MaterialID)
+{
+	TArray<int32> InF, InB, OutF, OutB;
+	InF.Reserve(Sides);
+	InB.Reserve(Sides);
+	OutF.Reserve(Sides);
+	OutB.Reserve(Sides);
+	for (int32 i = 0; i < Sides; ++i)
+	{
+		const double Ang = (static_cast<double>(i) / static_cast<double>(Sides)) * UE_DOUBLE_TWO_PI;
+		const double C = FMath::Cos(Ang);
+		const double S = FMath::Sin(Ang);
+		InF.Add(Mesh.AppendVertex(Center + FVector3d(C * InnerR, HalfThickY, S * InnerR)));
+		InB.Add(Mesh.AppendVertex(Center + FVector3d(C * InnerR, -HalfThickY, S * InnerR)));
+		OutF.Add(Mesh.AppendVertex(Center + FVector3d(C * OuterR, HalfThickY, S * OuterR)));
+		OutB.Add(Mesh.AppendVertex(Center + FVector3d(C * OuterR, -HalfThickY, S * OuterR)));
+	}
+	for (int32 i = 0; i < Sides; ++i)
+	{
+		const int32 Next = (i + 1) % Sides;
+		const double MidAng = ((static_cast<double>(i) + 0.5) / static_cast<double>(Sides)) * UE_DOUBLE_TWO_PI;
+		const FVector3d OutHint(FMath::Cos(MidAng), 0.0, FMath::Sin(MidAng));
+		// Front face (+Y)
+		AppendCharmTri(Mesh, InF[i], OutF[i], OutF[Next], FVector3d(0.0, 1.0, 0.0), Color, MaterialID);
+		AppendCharmTri(Mesh, InF[i], OutF[Next], InF[Next], FVector3d(0.0, 1.0, 0.0), Color, MaterialID);
+		// Back face (-Y)
+		AppendCharmTri(Mesh, InB[i], OutB[Next], OutB[i], FVector3d(0.0, -1.0, 0.0), Color, MaterialID);
+		AppendCharmTri(Mesh, InB[i], InB[Next], OutB[Next], FVector3d(0.0, -1.0, 0.0), Color, MaterialID);
+		// Outer rim
+		AppendCharmTri(Mesh, OutB[i], OutF[i], OutF[Next], OutHint, Color, MaterialID);
+		AppendCharmTri(Mesh, OutB[i], OutF[Next], OutB[Next], OutHint, Color, MaterialID);
+		// Inner rim
+		AppendCharmTri(Mesh, InB[i], InF[Next], InF[i], -OutHint, Color, MaterialID);
+		AppendCharmTri(Mesh, InB[i], InB[Next], InF[Next], -OutHint, Color, MaterialID);
+	}
+}
+
+/** Appends a cylindrical wrist cuff / bracelet wrapping cleanly around the bone's X axis. */
+void AppendWristCuffX(UE::Geometry::FDynamicMesh3& Mesh, double HalfWidthX, double InnerR, double OuterR, int32 Sides,
+                      const FVector4f& Color, int32 MaterialID)
+{
+	TArray<int32> InA, InB, OutA, OutB;
+	InA.Reserve(Sides);
+	InB.Reserve(Sides);
+	OutA.Reserve(Sides);
+	OutB.Reserve(Sides);
+	for (int32 i = 0; i < Sides; ++i)
+	{
+		const double Ang = (static_cast<double>(i) / static_cast<double>(Sides)) * UE_DOUBLE_TWO_PI;
+		const double C = FMath::Cos(Ang);
+		const double S = FMath::Sin(Ang);
+		InA.Add(Mesh.AppendVertex(FVector3d(-HalfWidthX, C * InnerR, S * InnerR)));
+		InB.Add(Mesh.AppendVertex(FVector3d(HalfWidthX, C * InnerR, S * InnerR)));
+		OutA.Add(Mesh.AppendVertex(FVector3d(-HalfWidthX, C * OuterR, S * OuterR)));
+		OutB.Add(Mesh.AppendVertex(FVector3d(HalfWidthX, C * OuterR, S * OuterR)));
+	}
+	for (int32 i = 0; i < Sides; ++i)
+	{
+		const int32 Next = (i + 1) % Sides;
+		const double MidAng = ((static_cast<double>(i) + 0.5) / static_cast<double>(Sides)) * UE_DOUBLE_TWO_PI;
+		const FVector3d OutHint(0.0, FMath::Cos(MidAng), FMath::Sin(MidAng));
+		AppendCharmTri(Mesh, OutA[i], OutB[i], OutB[Next], OutHint, Color, MaterialID);
+		AppendCharmTri(Mesh, OutA[i], OutB[Next], OutA[Next], OutHint, Color, MaterialID);
+		AppendCharmTri(Mesh, InA[i], InB[Next], InB[i], -OutHint, Color, MaterialID);
+		AppendCharmTri(Mesh, InA[i], InA[Next], InB[Next], -OutHint, Color, MaterialID);
+		AppendCharmTri(Mesh, InB[i], OutB[i], OutB[Next], FVector3d(1.0, 0.0, 0.0), Color, MaterialID);
+		AppendCharmTri(Mesh, InB[i], OutB[Next], InB[Next], FVector3d(1.0, 0.0, 0.0), Color, MaterialID);
+		AppendCharmTri(Mesh, InA[i], OutA[Next], OutA[i], FVector3d(-1.0, 0.0, 0.0), Color, MaterialID);
+		AppendCharmTri(Mesh, InA[i], InA[Next], OutA[Next], FVector3d(-1.0, 0.0, 0.0), Color, MaterialID);
+	}
+}
+
+/** Appends a slender 3D beam segment between two arbitrary points (for chains, arrows, wings, pine needles). */
+void AppendCharmSegment(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& Start, const FVector3d& End,
+                        double HalfThick, const FVector4f& Color, int32 MaterialID)
+{
+	const FVector3d Axis = End - Start;
+	const double Len = Axis.Length();
+	if (Len <= 1e-4)
+	{
+		return;
+	}
+	const FVector3d Dir = Axis / Len;
+	const FVector3d RefUp = (FMath::Abs(Dir.Y) < 0.9) ? FVector3d(0.0, 1.0, 0.0) : FVector3d(1.0, 0.0, 0.0);
+	const FVector3d SideA = Dir.Cross(RefUp).GetSafeNormal() * HalfThick;
+	const FVector3d SideB = Dir.Cross(SideA).GetSafeNormal() * HalfThick;
+
+	const int32 V[8] = {
+	    Mesh.AppendVertex(Start - SideA - SideB), Mesh.AppendVertex(Start + SideA - SideB),
+	    Mesh.AppendVertex(Start + SideA + SideB), Mesh.AppendVertex(Start - SideA + SideB),
+	    Mesh.AppendVertex(End - SideA - SideB),   Mesh.AppendVertex(End + SideA - SideB),
+	    Mesh.AppendVertex(End + SideA + SideB),   Mesh.AppendVertex(End - SideA + SideB),
+	};
+	auto Quad = [&](int32 A, int32 B, int32 C, int32 D, const FVector3d& Hint)
+	{
+		AppendCharmTri(Mesh, A, B, C, Hint, Color, MaterialID);
+		AppendCharmTri(Mesh, A, C, D, Hint, Color, MaterialID);
+	};
+	Quad(V[0], V[1], V[5], V[4], -SideB);
+	Quad(V[2], V[3], V[7], V[6], SideB);
+	Quad(V[1], V[2], V[6], V[5], SideA);
+	Quad(V[3], V[0], V[4], V[7], -SideA);
+	Quad(V[3], V[2], V[1], V[0], -Dir);
+	Quad(V[4], V[5], V[6], V[7], Dir);
 }
 } // namespace
 
@@ -873,6 +1031,24 @@ bool UTributeTokenComponent::IsCharmVisualAttached() const
 	return ProceduralCharmMesh && ProceduralCharmMesh->GetAttachParent() != nullptr;
 }
 
+USceneComponent* UTributeTokenComponent::GetCharmComponent() const
+{
+	if (OverrideCharmStaticMesh)
+	{
+		return OverrideCharmStaticMesh.Get();
+	}
+	return ProceduralCharmMesh.Get();
+}
+
+FVector UTributeTokenComponent::GetCharmRelativeOffset() const
+{
+	if (const USceneComponent* Comp = GetCharmComponent())
+	{
+		return Comp->GetRelativeLocation();
+	}
+	return FVector::ZeroVector;
+}
+
 FString UTributeTokenComponent::FormatTokenSummary() const
 {
 	const UTributeAbilitySystemComponent* ASC = ResolveOwnerASC();
@@ -944,6 +1120,9 @@ void UTributeTokenComponent::CreateOrUpdateCharmVisual()
 	ProceduralCharmMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ProceduralCharmMesh->SetGenerateOverlapEvents(false);
 	ProceduralCharmMesh->SetCastShadow(false);
+	ProceduralCharmMesh->bCastDynamicShadow = false;
+	ProceduralCharmMesh->LDMaxDrawDistance = 5500.0f;
+	ProceduralCharmMesh->SetCachedMaxDrawDistance(5500.0f);
 	ProceduralCharmMesh->PrimaryComponentTick.bCanEverTick = false;
 	ProceduralCharmMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
 	ProceduralCharmMesh->RegisterComponent();
@@ -962,7 +1141,7 @@ void UTributeTokenComponent::AttachCharmComponent(USceneComponent* CharmComp)
 	}
 
 	const FName DesiredSocket = EquippedTokenRow.CharmSocketName;
-	const FCharmFallbackAttachment FallbackInfo = ResolveFallbackAttachmentForSocket(DesiredSocket);
+	const FCharmFallbackAttachment FallbackInfo = ResolveFallbackAttachmentForToken(EquippedTokenId, DesiredSocket);
 
 	ATributeCharacter* TributeChar = Cast<ATributeCharacter>(OwnerActor);
 	USkeletalMeshComponent* SkelMesh = TributeChar ? TributeChar->GetMesh() : nullptr;
@@ -1021,6 +1200,7 @@ void UTributeTokenComponent::DestroyCharmVisuals()
 	}
 	CharmPrimaryMaterial = nullptr;
 	CharmAccentMaterial = nullptr;
+	LastCharmTriangleCount = 0;
 }
 
 void UTributeTokenComponent::BuildProceduralCharmMesh(UDynamicMeshComponent* TargetMesh, FName TokenId)
@@ -1042,72 +1222,195 @@ void UTributeTokenComponent::BuildProceduralCharmMesh(UDynamicMeshComponent* Tar
 	Mesh.Attributes()->EnablePrimaryColors();
 	Mesh.Attributes()->EnableMaterialID();
 
+	bool bPrimaryMetallic = true;
+	bool bAccentMetallic = true;
+
 	if (TokenId == FName(TEXT("TOK_MockingjayPin")))
 	{
-		// Circular burnished gold medallion + swept wing bar
-		AppendCharmPrismDisc(Mesh, FVector3d::ZeroVector, 3.2, 3.2, 0.55, 12, PrimaryV4, CharmMat_Primary);
-		AppendCharmBox(Mesh, FVector3d(0.45, 0.0, 0.4), FVector3d(0.30, 2.4, 0.75), AccentV4, CharmMat_Accent);
-		AppendCharmBox(Mesh, FVector3d(0.50, 0.4, 1.4), FVector3d(0.25, 1.3, 0.65), AccentV4, CharmMat_Accent);
-	}
-	else if (TokenId == FName(TEXT("TOK_CoalCharm")))
-	{
-		// Faceted District 12 anthracite crystal with warm ember band
-		AppendCharmPrismDisc(Mesh, FVector3d::ZeroVector, 2.4, 3.4, 1.3, 6, PrimaryV4, CharmMat_Primary);
-		AppendCharmBox(Mesh, FVector3d(0.2, 0.0, 0.0), FVector3d(1.45, 2.55, 0.45), AccentV4, CharmMat_Accent);
+		// Iconic Mockingjay Pin on left lapel (+X=UP, +Y=OUTWARD FORWARD, +Z=RIGHT):
+		// Hollow burnished-gold outer ring + diagonal arrow + swept-wing Mockingjay bird silhouette
+		AppendCharmRingY(Mesh, FVector3d(0.0, 0.0, 0.0), 2.55, 3.25, 0.34, 16, PrimaryV4, CharmMat_Primary);
+		// Crossed slender golden arrow behind the bird
+		AppendCharmSegment(Mesh, FVector3d(-2.3, 0.10, -2.2), FVector3d(2.5, 0.10, 2.3), 0.22, AccentV4,
+		                   CharmMat_Accent);
+		// Arrowhead + tail fletching
+		AppendCharmSegment(Mesh, FVector3d(2.5, 0.14, 2.3), FVector3d(1.7, 0.14, 2.4), 0.18, AccentV4, CharmMat_Accent);
+		AppendCharmSegment(Mesh, FVector3d(2.5, 0.14, 2.3), FVector3d(2.3, 0.14, 1.5), 0.18, AccentV4, CharmMat_Accent);
+		// Sculpted Mockingjay body + head/beak + dual upward-swept articulated wings + fanned tail
+		AppendCharmSegment(Mesh, FVector3d(-0.9, 0.32, -0.8), FVector3d(0.7, 0.36, 0.5), 0.52, AccentV4,
+		                   CharmMat_Accent);
+		AppendCharmSegment(Mesh, FVector3d(0.7, 0.38, 0.5), FVector3d(1.3, 0.38, 1.2), 0.36, AccentV4, CharmMat_Accent);
+		AppendCharmSegment(Mesh, FVector3d(1.3, 0.36, 1.2), FVector3d(1.6, 0.36, 1.85), 0.16, PrimaryV4,
+		                   CharmMat_Primary);
+		// Swept upper left wing (3 feather tiers)
+		AppendCharmSegment(Mesh, FVector3d(0.1, 0.42, 0.1), FVector3d(2.35, 0.48, -1.75), 0.40, AccentV4,
+		                   CharmMat_Accent);
+		AppendCharmSegment(Mesh, FVector3d(-0.1, 0.40, -0.1), FVector3d(1.65, 0.44, -2.35), 0.32, PrimaryV4,
+		                   CharmMat_Primary);
+		AppendCharmSegment(Mesh, FVector3d(-0.3, 0.38, -0.2), FVector3d(0.85, 0.40, -2.45), 0.26, AccentV4,
+		                   CharmMat_Accent);
+		// Swept upper right wing
+		AppendCharmSegment(Mesh, FVector3d(0.3, 0.36, 0.3), FVector3d(2.45, 0.40, -0.35), 0.32, PrimaryV4,
+		                   CharmMat_Primary);
+		// Fanned tail feathers
+		AppendCharmSegment(Mesh, FVector3d(-0.9, 0.30, -0.8), FVector3d(-2.25, 0.26, -1.65), 0.28, PrimaryV4,
+		                   CharmMat_Primary);
+		AppendCharmSegment(Mesh, FVector3d(-0.9, 0.30, -0.8), FVector3d(-2.35, 0.26, -0.95), 0.24, AccentV4,
+		                   CharmMat_Accent);
 	}
 	else if (TokenId == FName(TEXT("TOK_SilverLocket")))
 	{
-		// Oval brushed-silver locket with inner crest
-		AppendCharmPrismDisc(Mesh, FVector3d::ZeroVector, 2.4, 3.2, 0.75, 12, PrimaryV4, CharmMat_Primary);
-		AppendCharmPrismDisc(Mesh, FVector3d(0.45, 0.0, 0.0), 1.4, 2.0, 0.40, 10, AccentV4, CharmMat_Accent);
-	}
-	else if (TokenId == FName(TEXT("TOK_WovenCord")))
-	{
-		// Braided wrist cuff band
-		AppendCharmBox(Mesh, FVector3d::ZeroVector, FVector3d(2.6, 2.6, 1.1), PrimaryV4, CharmMat_Primary);
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 0.0), FVector3d(2.8, 2.8, 0.35), AccentV4, CharmMat_Accent);
-	}
-	else if (TokenId == FName(TEXT("TOK_RiverStone")))
-	{
-		// Smooth oval river pebble on cord
-		AppendCharmPrismDisc(Mesh, FVector3d::ZeroVector, 2.8, 2.1, 1.25, 10, PrimaryV4, CharmMat_Primary);
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 2.3), FVector3d(0.6, 0.8, 0.6), AccentV4, CharmMat_Accent);
+		// Brushed Silver Locket suspended on a V-shaped neck chain draped cleanly from collar down to sternum
+		// Fine silver V-chain up to collar edges
+		AppendCharmSegment(Mesh, FVector3d(2.4, 0.0, 0.0), FVector3d(8.6, -0.85, -4.8), 0.20, AccentV4,
+		                   CharmMat_Accent);
+		AppendCharmSegment(Mesh, FVector3d(2.4, 0.0, 0.0), FVector3d(8.6, -0.85, 4.8), 0.20, AccentV4, CharmMat_Accent);
+		// Bail loop & hinged locket body (forward-facing +Y oval pendant + raised silver filigree bezel)
+		AppendCharmRingY(Mesh, FVector3d(2.4, 0.10, 0.0), 0.35, 0.65, 0.22, 10, AccentV4, CharmMat_Accent);
+		AppendCharmDiscY(Mesh, FVector3d(0.0, 0.0, 0.0), 2.35, 1.85, 0.52, 16, PrimaryV4, CharmMat_Primary);
+		AppendCharmRingY(Mesh, FVector3d(0.0, 0.42, 0.0), 1.25, 1.75, 0.22, 14, AccentV4, CharmMat_Accent);
+		// Side clasp & central filigree diamond crest
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 1.95), FVector3d(0.55, 0.35, 0.32), AccentV4, CharmMat_Accent);
+		AppendCharmSegment(Mesh, FVector3d(-0.95, 0.56, 0.0), FVector3d(0.95, 0.56, 0.0), 0.22, AccentV4,
+		                   CharmMat_Accent);
+		AppendCharmSegment(Mesh, FVector3d(0.0, 0.56, -0.75), FVector3d(0.0, 0.56, 0.75), 0.22, AccentV4,
+		                   CharmMat_Accent);
 	}
 	else if (TokenId == FName(TEXT("TOK_PineNeedleBrooch")))
 	{
-		// Evergreen needle cluster + bronze clasp
-		AppendCharmBox(Mesh, FVector3d::ZeroVector, FVector3d(0.6, 2.6, 1.1), PrimaryV4, CharmMat_Primary);
-		AppendCharmBox(Mesh, FVector3d(0.25, 0.0, 0.0), FVector3d(0.55, 0.9, 2.6), PrimaryV4, CharmMat_Primary);
-		AppendCharmPrismDisc(Mesh, FVector3d(0.45, 0.0, 0.0), 1.1, 1.1, 0.45, 8, AccentV4, CharmMat_Accent);
+		// Right-lapel Pine Needle Brooch: sculpted bronze pin clasp + 7 radiating evergreen pine needles + tiny cone
+		bPrimaryMetallic = false;
+		AppendCharmSegment(Mesh, FVector3d(0.0, 0.0, -2.8), FVector3d(0.0, 0.0, 2.8), 0.26, AccentV4, CharmMat_Accent);
+		// Radiating fan of 7 slender evergreen pine needles
+		const double FanAnglesDeg[7] = {-52.0, -34.0, -16.0, 0.0, 16.0, 34.0, 52.0};
+		for (int32 i = 0; i < 7; ++i)
+		{
+			const double Rad = FMath::DegreesToRadians(FanAnglesDeg[i]);
+			const double Len = (i % 2 == 0) ? 3.4 : 2.9;
+			const FVector3d Tip(FMath::Cos(Rad) * Len, 0.26, FMath::Sin(Rad) * Len);
+			AppendCharmSegment(Mesh, FVector3d(-0.6, 0.14, 0.0), Tip, 0.20, PrimaryV4, CharmMat_Primary);
+		}
+		// Sculpted bronze pinecone clasp stud at base
+		AppendCharmDiscY(Mesh, FVector3d(-0.7, 0.38, 0.0), 1.05, 0.85, 0.45, 10, AccentV4, CharmMat_Accent);
+	}
+	else if (TokenId == FName(TEXT("TOK_CoalCharm")))
+	{
+		// Left wrist: Braided dark-leather wrist cuff + faceted District 12 anthracite coal pendant + ember bronze
+		// bezel
+		bPrimaryMetallic = false;
+		const FVector4f LeatherStrap(0.14f, 0.10f, 0.07f, 1.0f);
+		AppendWristCuffX(Mesh, 1.25, 4.45, 5.15, 14, LeatherStrap, CharmMat_Primary);
+		AppendWristCuffX(Mesh, 0.35, 4.95, 5.35, 14, AccentV4, CharmMat_Accent);
+		// Faceted hexagonal coal crystal seated cleanly outside dorsal wrist (+Z)
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 5.85), FVector3d(1.65, 1.45, 0.85), PrimaryV4, CharmMat_Primary);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 6.45), FVector3d(1.10, 0.95, 0.55), PrimaryV4, CharmMat_Primary);
+		// Warm bronze seam clasp wrapping the coal crystal
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 5.95), FVector3d(0.38, 1.65, 0.95), AccentV4, CharmMat_Accent);
+	}
+	else if (TokenId == FName(TEXT("TOK_WovenCord")))
+	{
+		// Right wrist: Braided reed/leather compass bracelet wrapping cleanly around lowerarm_r + brass compass dial
+		bPrimaryMetallic = false;
+		AppendWristCuffX(Mesh, 1.55, 4.45, 5.18, 14, PrimaryV4, CharmMat_Primary);
+		// Raised braided accent ridges
+		AppendWristCuffX(Mesh, 0.30, 5.00, 5.38, 14, AccentV4, CharmMat_Accent);
+		// Compact brass compass bezel + dial needle resting on outer wrist (-Z on lowerarm_r)
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, -5.65), FVector3d(1.55, 1.55, 0.55), AccentV4, CharmMat_Accent);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, -6.10), FVector3d(1.05, 1.05, 0.25), PrimaryV4, CharmMat_Primary);
+		AppendCharmSegment(Mesh, FVector3d(-0.9, 0.0, -6.32), FVector3d(0.9, 0.0, -6.32), 0.16, AccentV4,
+		                   CharmMat_Accent);
 	}
 	else if (TokenId == FName(TEXT("TOK_IronRing")))
 	{
-		// Forged iron ring band
-		AppendCharmPrismDisc(Mesh, FVector3d::ZeroVector, 1.6, 1.6, 0.75, 10, PrimaryV4, CharmMat_Primary);
-		AppendCharmBox(Mesh, FVector3d(0.4, 0.0, 1.3), FVector3d(0.65, 0.85, 0.55), AccentV4, CharmMat_Accent);
+		// Left wrist-hand cuff: Heavy Forged Iron Signet Band with beveled octagonal signet crest
+		AppendWristCuffX(Mesh, 1.05, 4.35, 5.15, 12, PrimaryV4, CharmMat_Primary);
+		AppendWristCuffX(Mesh, 0.35, 4.95, 5.38, 12, AccentV4, CharmMat_Accent);
+		// Raised forged octagonal signet plate on dorsal face (+Z)
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 5.75), FVector3d(1.45, 1.65, 0.65), AccentV4, CharmMat_Accent);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 6.28), FVector3d(0.85, 0.95, 0.28), PrimaryV4, CharmMat_Primary);
+	}
+	else if (TokenId == FName(TEXT("TOK_RiverStone")))
+	{
+		// Left belt: Leather belt loop + corded sling cradling a smooth polished teal river pebble
+		bPrimaryMetallic = false;
+		bAccentMetallic = false;
+		// Belt attachment strap (+X=UP, -Z=OUTWARD LEFT)
+		AppendCharmBox(Mesh, FVector3d(2.6, 0.0, 0.35), FVector3d(1.35, 0.85, 0.65), AccentV4, CharmMat_Accent);
+		AppendCharmSegment(Mesh, FVector3d(1.6, -0.5, 0.0), FVector3d(-0.6, -1.6, -0.3), 0.22, AccentV4,
+		                   CharmMat_Accent);
+		AppendCharmSegment(Mesh, FVector3d(1.6, 0.5, 0.0), FVector3d(-0.6, 1.6, -0.3), 0.22, AccentV4, CharmMat_Accent);
+		// Multi-layered smooth polished river pebble
+		AppendCharmPrismDisc(Mesh, FVector3d(-1.4, 0.0, -0.4), 2.35, 1.85, 1.15, 12, PrimaryV4, CharmMat_Primary);
+		AppendCharmBox(Mesh, FVector3d(-1.4, 0.0, -0.4), FVector3d(1.2, 2.55, 0.45), AccentV4, CharmMat_Accent);
 	}
 	else
 	{
-		// Dried herb pouch + twine tie
-		AppendCharmPrismDisc(Mesh, FVector3d(0.0, 0.0, -0.6), 2.5, 2.8, 1.6, 8, PrimaryV4, CharmMat_Primary);
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 2.2), FVector3d(1.2, 1.3, 0.65), AccentV4, CharmMat_Accent);
+		// TOK_DriedHerbSachet on right belt: Gathered apothecary cloth pouch + golden twine tie + green herb sprigs
+		bPrimaryMetallic = false;
+		bAccentMetallic = false;
+		// Belt loop & cinched twine collar
+		AppendCharmBox(Mesh, FVector3d(2.8, 0.0, -0.35), FVector3d(1.25, 0.80, 0.65), AccentV4, CharmMat_Accent);
+		AppendCharmBox(Mesh, FVector3d(1.3, 0.0, 0.25), FVector3d(0.55, 1.35, 1.25), AccentV4, CharmMat_Accent);
+		// Plump gathered pouch belly
+		AppendCharmPrismDisc(Mesh, FVector3d(-1.1, 0.0, 0.35), 2.35, 2.15, 1.85, 10, PrimaryV4, CharmMat_Primary);
+		// Protruding dried sage/herb sprigs peeking out of top neck
+		const FVector4f HerbLeaf(0.24f, 0.48f, 0.20f, 1.0f);
+		AppendCharmSegment(Mesh, FVector3d(1.5, -0.3, 0.25), FVector3d(3.4, -1.0, 0.55), 0.22, HerbLeaf,
+		                   CharmMat_Primary);
+		AppendCharmSegment(Mesh, FVector3d(1.5, 0.2, 0.25), FVector3d(3.6, 0.85, 0.60), 0.22, HerbLeaf,
+		                   CharmMat_Primary);
+		AppendCharmSegment(Mesh, FVector3d(1.5, 0.0, 0.25), FVector3d(3.2, 0.10, 1.05), 0.20, HerbLeaf,
+		                   CharmMat_Primary);
 	}
 
+	LastCharmTriangleCount = Mesh.TriangleCount();
 	TargetMesh->SetMesh(MoveTemp(Mesh));
 
-	if (UMaterialInterface* BaseMat =
-	        LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+	UMaterialInterface* GearMat =
+	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cornucopia/Character/M_TributeGear.M_TributeGear"));
+	const bool bUsingGearPBR = (GearMat != nullptr);
+	if (!GearMat)
 	{
-		CharmPrimaryMaterial = UMaterialInstanceDynamic::Create(BaseMat, this);
-		CharmAccentMaterial = UMaterialInstanceDynamic::Create(BaseMat, this);
+		GearMat =
+		    LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	}
+
+	if (GearMat)
+	{
+		CharmPrimaryMaterial = UMaterialInstanceDynamic::Create(GearMat, this);
+		CharmAccentMaterial = UMaterialInstanceDynamic::Create(GearMat, this);
 		if (CharmPrimaryMaterial)
 		{
-			CharmPrimaryMaterial->SetVectorParameterValue(FName(TEXT("Color")), PrimaryColor);
+			if (bUsingGearPBR)
+			{
+				CharmPrimaryMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), FLinearColor::White);
+				CharmPrimaryMaterial->SetScalarParameterValue(FName(TEXT("Metallic")),
+				                                              bPrimaryMetallic ? 0.85f : 0.06f);
+				CharmPrimaryMaterial->SetScalarParameterValue(FName(TEXT("Roughness")),
+				                                              bPrimaryMetallic ? 0.24f : 0.72f);
+				CharmPrimaryMaterial->SetScalarParameterValue(FName(TEXT("RimIntensity")),
+				                                              bPrimaryMetallic ? 0.16f : 0.08f);
+			}
+			else
+			{
+				CharmPrimaryMaterial->SetVectorParameterValue(FName(TEXT("Color")), PrimaryColor);
+			}
 			TargetMesh->SetMaterial(CharmMat_Primary, CharmPrimaryMaterial);
 		}
 		if (CharmAccentMaterial)
 		{
-			CharmAccentMaterial->SetVectorParameterValue(FName(TEXT("Color")), AccentColor);
+			if (bUsingGearPBR)
+			{
+				CharmAccentMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), FLinearColor::White);
+				CharmAccentMaterial->SetScalarParameterValue(FName(TEXT("Metallic")), bAccentMetallic ? 0.88f : 0.08f);
+				CharmAccentMaterial->SetScalarParameterValue(FName(TEXT("Roughness")), bAccentMetallic ? 0.22f : 0.68f);
+				CharmAccentMaterial->SetScalarParameterValue(FName(TEXT("RimIntensity")),
+				                                             bAccentMetallic ? 0.18f : 0.08f);
+			}
+			else
+			{
+				CharmAccentMaterial->SetVectorParameterValue(FName(TEXT("Color")), AccentColor);
+			}
 			TargetMesh->SetMaterial(CharmMat_Accent, CharmAccentMaterial);
 		}
 	}

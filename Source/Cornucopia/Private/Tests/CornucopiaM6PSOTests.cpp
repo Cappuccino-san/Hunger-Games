@@ -7,6 +7,7 @@
 #include "Arena/ArenaTerrainChunk.h"
 #include "Arena/PodiumActor.h"
 #include "Arena/WireSnareTrapActor.h"
+#include "Audio/CornucopiaAudioSubsystem.h"
 #include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
 #include "Character/TributePlayerController.h"
@@ -368,6 +369,11 @@ bool FCornucopiaM6EarlyPodiumDeathAndRestartTest::RunTest(const FString& Paramet
 			TestTrue(TEXT("Elimination cause identifies Podium Landmine"),
 			         GS->GetPlayerEliminationCause().Contains(TEXT("LANDMINE")));
 			TestEqual(TEXT("AliveTributeCount decremented to 23"), GS->GetAliveTributeCount(), 23);
+			if (const UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+			{
+				TestTrue(TEXT("Podium landmine death triggers Elimination Cannon Boom (TotalCannonBoomsPlayed >= 1)"),
+				         AudioSub->GetAudioStats().TotalCannonBoomsPlayed >= 1);
+			}
 
 			// 2. RestartMatch(false) [REPLAY SAME SEED] from paused + dead state must clear pause, queue clean
 			// OpenLevel launch payload on UCornucopiaGameInstance preserving Mode/Seed/Token with bSkipMainMenu=true.
@@ -667,18 +673,90 @@ bool FCornucopiaM6SkipCountdownWireSnareAndBleedTest::RunTest(const FString& /*P
 		Player->SetTributeId(0);
 		PC->Possess(Player);
 
-		// ---- 1. [Y] Skip Podium Countdown Down to 10.0 s ----
+		// ---- 1. [Y] Skip Podium Countdown Down to 10.0 s + HUD Visibility Predicate + Countdown/Start Audio ----
+		UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>();
+		TestNotNull(TEXT("UCornucopiaAudioSubsystem present"), AudioSub);
+		if (AudioSub)
+		{
+			AudioSub->ResetAudioBudgetState();
+		}
+
+		TestTrue(TEXT("[Y] skip HUD hint visible when PodiumCountdown > 10.0 s, alive, unpaused"),
+		         UCornucopiaHUDWidget::ShouldShowPodiumSkipHint(GS, Player, /*bIsPaused=*/false));
+		TestFalse(TEXT("[Y] skip HUD hint hidden when paused"),
+		          UCornucopiaHUDWidget::ShouldShowPodiumSkipHint(GS, Player, /*bIsPaused=*/true));
+
 		TestTrue(TEXT("[Y] skip succeeds while PodiumCountdownRemaining > 10.0 s"),
 		         PC->RequestSkipPodiumCountdownToTenSeconds());
 		TestTrue(TEXT("Countdown jumped cleanly to 10.0 s"),
 		         FMath::IsNearlyEqual(GS->GetCountdownRemainingSeconds(), 10.0f, 0.05f));
+		TestFalse(TEXT("[Y] skip HUD hint hidden once countdown <= 10.0 s"),
+		          UCornucopiaHUDWidget::ShouldShowPodiumSkipHint(GS, Player, /*bIsPaused=*/false));
 		TestFalse(TEXT("[Y] skip is safe no-op when <= 10.0 s"), PC->RequestSkipPodiumCountdownToTenSeconds());
 
-		// Release countdown -> ActiveMatch; [Y] skip must be safe no-op during ActiveMatch
-		GS->AdvanceMatchClock(10.5f);
+		// Tick through final 10 s -> triggers 3-2-1 countdown ticks and T=0.0 s start cannon on release
+		for (int32 Step = 0; Step < 22; ++Step)
+		{
+			GM->Tick(0.5f);
+		}
 		TestEqual(TEXT("GameState transitioned to ActiveMatch"), static_cast<uint8>(GS->GetMatchPhase()),
 		          static_cast<uint8>(EMatchPhase::ActiveMatch));
+		TestFalse(TEXT("[Y] skip HUD hint hidden during ActiveMatch"),
+		          UCornucopiaHUDWidget::ShouldShowPodiumSkipHint(GS, Player, /*bIsPaused=*/false));
 		TestFalse(TEXT("[Y] skip is safe no-op during ActiveMatch"), PC->RequestSkipPodiumCountdownToTenSeconds());
+
+		if (AudioSub)
+		{
+			TestTrue(TEXT("Final 3-2-1 countdown ticks fired (TotalCountdownTicksPlayed >= 3)"),
+			         AudioSub->GetAudioStats().TotalCountdownTicksPlayed >= 3);
+			TestTrue(TEXT("Match Start Cannon fired at T=0.0 s podium release (TotalMatchStartCannonsPlayed >= 1)"),
+			         AudioSub->GetAudioStats().TotalMatchStartCannonsPlayed >= 1);
+		}
+
+		// ---- 1b. Shipping-Safe Ranged Ballistic Preview (RecurveBow & ImprovisedSling ADS + Draw) ----
+		{
+			FCornucopiaBallisticPreview Preview;
+			Player->UnequipWeapon();
+			TestFalse(TEXT("Unarmed ballistic preview returns false"), Player->ComputeLiveBallisticPreview(Preview));
+
+			// Recurve Bow: RMB ADS + LMB draw
+			TestTrue(TEXT("Equipped WPN_RecurveBow with starter arrows"),
+			         Player->EquipWeaponById(FName(TEXT("WPN_RecurveBow")), /*bGrantStarterAmmo=*/true));
+			TestFalse(TEXT("RecurveBow without ADS or draw returns false"),
+			          Player->ComputeLiveBallisticPreview(Preview));
+
+			Player->HandleAimStarted();
+			TestTrue(TEXT("RecurveBow RMB ADS populates shipping-safe ballistic preview"),
+			         Player->ComputeLiveBallisticPreview(Preview));
+			TestTrue(TEXT("RecurveBow ADS preview has >= 6 trajectory points"), Preview.TrajectoryPoints.Num() >= 6);
+			TestTrue(TEXT("RecurveBow ADS preview has valid launch speed"), Preview.LaunchVelocity.Size() > 2500.0f);
+
+			TestTrue(TEXT("RecurveBow RequestBowDraw activates State.BowDrawing"), Player->RequestBowDraw());
+			Player->Tick(0.45f);
+			TestTrue(TEXT("RecurveBow active draw populates shipping-safe ballistic preview"),
+			         Player->ComputeLiveBallisticPreview(Preview));
+			TestTrue(TEXT("RecurveBow active draw preview marks bIsDrawing == true"), Preview.bIsDrawing);
+			TestTrue(TEXT("RecurveBow active draw preview has >= 6 trajectory points"),
+			         Preview.TrajectoryPoints.Num() >= 6);
+			Player->ReleaseBowDraw();
+			Player->HandleAimCompleted();
+
+			// Improvised Sling: RMB ADS + LMB spin-up
+			TestTrue(TEXT("Equipped WPN_ImprovisedSling with starter stones"),
+			         Player->EquipWeaponById(FName(TEXT("WPN_ImprovisedSling")), /*bGrantStarterAmmo=*/true));
+			Player->HandleAimStarted();
+			TestTrue(TEXT("ImprovisedSling RMB ADS populates shipping-safe ballistic preview"),
+			         Player->ComputeLiveBallisticPreview(Preview));
+			TestTrue(TEXT("ImprovisedSling ADS preview has >= 6 trajectory points"),
+			         Preview.TrajectoryPoints.Num() >= 6);
+			TestTrue(TEXT("ImprovisedSling RequestBowDraw activates spin-up"), Player->RequestBowDraw());
+			Player->Tick(0.35f);
+			TestTrue(TEXT("ImprovisedSling active spin-up populates ballistic preview"),
+			         Player->ComputeLiveBallisticPreview(Preview));
+			TestTrue(TEXT("ImprovisedSling spin-up preview marks bIsDrawing == true"), Preview.bIsDrawing);
+			Player->ReleaseBowDraw();
+			Player->HandleAimCompleted();
+		}
 
 		// ---- 2. Wire Snare Trap Deployment, Owner/Ally Immunity, & Enemy Triggering ----
 		UInventoryComponent* Inv = Player->GetInventoryComponent();

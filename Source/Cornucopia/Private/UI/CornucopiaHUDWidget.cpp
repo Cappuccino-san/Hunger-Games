@@ -724,24 +724,43 @@ public:
 			if (bCountdown)
 			{
 				const float CountdownRemSec = GS->GetCountdownRemainingSeconds();
-				const FVector2D BannerSize(460.0f, 24.0f);
-				const FVector2D BannerPos(Center.X - BannerSize.X * 0.5f, CompassPos.Y + CompassH + 22.0f);
-				DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, BannerPos, BannerSize, HudBgVoid, HudGold,
-				            1.0f);
-				DrawHudTextCentered(
-				    OutDrawElements, LayerId + 3, AllottedGeometry,
-				    FString::Printf(TEXT("PODIUM LANDMINE ARMED  //  STAY ON PEDESTAL — RELEASE IN %.1fs"),
-				                    CountdownRemSec),
-				    FontMicro, BannerPos + BannerSize * 0.5f, HudGold);
+				const FSlateFontInfo BannerFont = FCoreStyle::GetDefaultFontStyle("Bold", 10);
+				const FString BannerText = FString::Printf(
+				    TEXT("PODIUM LANDMINE ARMED  //  STAY ON PEDESTAL — RELEASE IN %.1fs"), CountdownRemSec);
+				const TSharedRef<FSlateFontMeasure> BannerMeasure =
+				    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+				const FVector2D BannerTxtSz = BannerMeasure->Measure(BannerText, BannerFont);
+				const FVector2D BannerSize(FMath::Max(496.0f, static_cast<float>(BannerTxtSz.X) + 32.0f), 28.0f);
+				const FVector2D BannerPos(Center.X - BannerSize.X * 0.5f, CompassPos.Y + CompassH + 26.0f);
+				DrawHudRect(OutDrawElements, LayerId + 5, AllottedGeometry, BannerPos, BannerSize,
+				            FLinearColor(0.012f, 0.014f, 0.020f, 0.95f), HudGold, 1.5f);
+				DrawHudTextCentered(OutDrawElements, LayerId + 7, AllottedGeometry, BannerText, BannerFont,
+				                    BannerPos + BannerSize * 0.5f, HudGold);
 
-				if (CountdownRemSec > ACornucopiaGameState::SkipCountdownTargetSeconds && !Tribute->IsDead())
+				const bool bIsPausedNow = HUD->IsPauseMenuOpen() || (World && UGameplayStatics::IsGamePaused(World));
+				if (UCornucopiaHUDWidget::ShouldShowPodiumSkipHint(GS, Tribute, bIsPausedNow))
 				{
-					const FVector2D HintSize(176.0f, 20.0f);
-					const FVector2D HintPos(Center.X - HintSize.X * 0.5f, BannerPos.Y + BannerSize.Y + 6.0f);
-					DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, HintPos, HintSize, HudBgVoid, HudGold,
-					            1.1f);
-					DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry, TEXT("[Y] SKIP TO 10s"),
-					                    FontMicro, HintPos + HintSize * 0.5f, HudTextBright);
+					const FSlateFontInfo SkipFont = FCoreStyle::GetDefaultFontStyle("Bold", 11);
+					const FString SkipLabel = TEXT("[Y] SKIP COUNTDOWN TO 10s");
+					const FVector2D SkipTxtSz = BannerMeasure->Measure(SkipLabel, SkipFont);
+					const FVector2D HintSize(FMath::Max(286.0f, static_cast<float>(SkipTxtSz.X) + 40.0f), 30.0f);
+					const FVector2D HintPos(Center.X - HintSize.X * 0.5f, BannerPos.Y + BannerSize.Y + 8.0f);
+					const float SkipPulse =
+					    World ? (0.78f + 0.22f * FMath::Sin(static_cast<float>(World->GetTimeSeconds()) * 4.5f)) : 1.0f;
+					FLinearColor SkipBorder = HudGold;
+					SkipBorder.A = SkipPulse;
+
+					DrawHudRect(OutDrawElements, LayerId + 6, AllottedGeometry, HintPos, HintSize,
+					            FLinearColor(0.010f, 0.012f, 0.018f, 0.96f), SkipBorder, 2.0f);
+					// Crisp left gold accent bar for instant visual anchor
+					const FSlateBrush* SkipBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+					FSlateDrawElement::MakeBox(
+					    OutDrawElements, LayerId + 7,
+					    AllottedGeometry.ToPaintGeometry(FVector2D(4.0f, HintSize.Y - 4.0f),
+					                                     FSlateLayoutTransform(HintPos + FVector2D(2.0f, 2.0f))),
+					    SkipBrush, ESlateDrawEffect::None, HudGold);
+					DrawHudTextCentered(OutDrawElements, LayerId + 8, AllottedGeometry, SkipLabel, SkipFont,
+					                    HintPos + HintSize * 0.5f + FVector2D(2.0f, 0.0f), HudTextBright);
 				}
 			}
 			else
@@ -1423,60 +1442,237 @@ public:
 		}
 
 		// =========================================================================
-		// 6. CENTER AIMING RETICLE (Dynamic during State.BowDrawing / Ranged Equip)
+		// 6. CENTER AIMING RETICLE & SHIPPING-SAFE BALLISTIC ARC (RecurveBow / Sling)
 		// =========================================================================
 		if (!HUD->IsCraftRadialOpen() && !Tribute->IsDead())
 		{
 			const bool bRanged = Tribute->IsRangedWeaponEquipped();
 			const bool bDrawing = Tribute->IsBowDrawing();
-			const bool bBowADS = (Tribute->GetCameraMode() == ETributeCameraMode::BowADS);
+			const bool bAimingNow = Tribute->IsAiming() || (Tribute->GetCameraMode() == ETributeCameraMode::BowADS);
 
-			if (bRanged || bDrawing || bBowADS)
+			if (bRanged || bDrawing || bAimingNow)
 			{
-				const float DrawAlpha = Tribute->GetBowDrawAlpha();
-				const bool bFullDraw = bDrawing && (DrawAlpha >= 0.98f);
-				const float Gap = bDrawing ? FMath::Lerp(22.0f, 5.0f, DrawAlpha) : (bBowADS ? 12.0f : 18.0f);
-				const float TickLen = bDrawing ? 9.0f : 7.0f;
-				const FLinearColor ReticleCol =
-				    bFullDraw ? HudGold : (bDrawing ? HudTextBright : FLinearColor(0.86f, 0.89f, 0.93f, 0.80f));
-
-				// 4 precision crosshair arms
-				const TArray<FVector2D> TopArm = {Center + FVector2D(0.0f, -(Gap + TickLen)),
-				                                  Center + FVector2D(0.0f, -Gap)};
-				const TArray<FVector2D> BotArm = {Center + FVector2D(0.0f, Gap),
-				                                  Center + FVector2D(0.0f, Gap + TickLen)};
-				const TArray<FVector2D> LeftArm = {Center + FVector2D(-(Gap + TickLen), 0.0f),
-				                                   Center + FVector2D(-Gap, 0.0f)};
-				const TArray<FVector2D> RightArm = {Center + FVector2D(Gap, 0.0f),
-				                                    Center + FVector2D(Gap + TickLen, 0.0f)};
-
-				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 4, AllottedGeometry.ToPaintGeometry(), TopArm,
-				                             ESlateDrawEffect::None, ReticleCol, false, 1.5f);
-				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 4, AllottedGeometry.ToPaintGeometry(), BotArm,
-				                             ESlateDrawEffect::None, ReticleCol, false, 1.5f);
-				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 4, AllottedGeometry.ToPaintGeometry(), LeftArm,
-				                             ESlateDrawEffect::None, ReticleCol, false, 1.5f);
-				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 4, AllottedGeometry.ToPaintGeometry(), RightArm,
-				                             ESlateDrawEffect::None, ReticleCol, false, 1.5f);
-
-				// Center dot
 				const FSlateBrush* Brush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+				const ECornucopiaWeaponArchetype WpnArch = Tribute->GetEquippedWeaponArchetype();
+				const bool bIsSling = (WpnArch == ECornucopiaWeaponArchetype::ImprovisedSling);
+				const float DrawAlpha = Tribute->GetBowDrawAlpha();
+				const float VisualCharge =
+				    bDrawing ? FMath::Clamp(FMath::Max(DrawAlpha, Tribute->GetBowDrawVisualProgress()), 0.0f, 1.0f)
+				             : 0.0f;
+				const bool bFullDraw = bDrawing && (DrawAlpha >= 0.98f);
+				const bool bEnhancedADS = bDrawing || bAimingNow;
+
+				const FLinearColor ShadowCol(0.0f, 0.0f, 0.0f, 0.84f);
+				const FLinearColor ReticleCol =
+				    bFullDraw ? HudGold
+				              : (bDrawing ? FLinearColor(0.68f, 0.92f, 1.0f, 0.98f)
+				                          : (bEnhancedADS ? HudTextBright : FLinearColor(0.90f, 0.93f, 0.96f, 0.88f)));
+
+				// 6a. Shipping-safe projected Slate ballistic arc & impact marker during RMB ADS / draw
+				FCornucopiaBallisticPreview BallisticPreview;
+				if (bRanged && Tribute->ComputeLiveBallisticPreview(BallisticPreview) &&
+				    BallisticPreview.TrajectoryPoints.Num() >= 2)
+				{
+					const APlayerController* PC = HUD->GetOwningPlayer();
+					if (PC)
+					{
+						int32 ViewportW = 0;
+						int32 ViewportH = 0;
+						PC->GetViewportSize(ViewportW, ViewportH);
+						const FVector2D ScreenToLocal = (ViewportW > 0 && ViewportH > 0)
+						                                    ? FVector2D(ViewSize.X / static_cast<float>(ViewportW),
+						                                                ViewSize.Y / static_cast<float>(ViewportH))
+						                                    : FVector2D(1.0f, 1.0f);
+
+						auto ProjectToLocal = [&](const FVector& WorldPt, FVector2D& OutLocal) -> bool
+						{
+							FVector2D RawScreen = FVector2D::ZeroVector;
+							if (!PC->ProjectWorldLocationToScreen(WorldPt, RawScreen, true))
+							{
+								return false;
+							}
+							OutLocal = FVector2D(RawScreen.X * ScreenToLocal.X, RawScreen.Y * ScreenToLocal.Y);
+							return OutLocal.X >= -60.0f && OutLocal.X <= ViewSize.X + 60.0f && OutLocal.Y >= -60.0f &&
+							       OutLocal.Y <= ViewSize.Y + 60.0f;
+						};
+
+						const FLinearColor BaseArcCol = bFullDraw
+						                                    ? HudGold
+						                                    : (bDrawing ? FLinearColor(0.56f, 0.90f, 1.0f, 1.0f)
+						                                                : FLinearColor(0.96f, 0.90f, 0.72f, 0.82f));
+
+						const int32 NumPts = BallisticPreview.TrajectoryPoints.Num();
+						for (int32 i = 1; i + 1 < NumPts; ++i)
+						{
+							FVector2D P0;
+							FVector2D P1;
+							if (!ProjectToLocal(BallisticPreview.TrajectoryPoints[i], P0) ||
+							    !ProjectToLocal(BallisticPreview.TrajectoryPoints[i + 1], P1))
+							{
+								continue;
+							}
+
+							const float SegFrac = static_cast<float>(i) / static_cast<float>(FMath::Max(1, NumPts - 1));
+							const float SegAlpha = FMath::Lerp(0.88f, 0.48f, SegFrac) * (bDrawing ? 1.0f : 0.78f);
+
+							// Subtle dashed/segmented arc for clean visibility without cluttering target sightline
+							const FVector2D DashEnd = FMath::Lerp(P0, P1, 0.62f);
+							const TArray<FVector2D> DashSeg = {P0, DashEnd};
+							FLinearColor DashShadow = ShadowCol;
+							DashShadow.A *= SegAlpha;
+							FLinearColor DashCol = BaseArcCol;
+							DashCol.A *= SegAlpha;
+
+							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 2,
+							                             AllottedGeometry.ToPaintGeometry(), DashSeg,
+							                             ESlateDrawEffect::None, DashShadow, true, 3.0f);
+							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3,
+							                             AllottedGeometry.ToPaintGeometry(), DashSeg,
+							                             ESlateDrawEffect::None, DashCol, true, 1.6f);
+						}
+
+						// Small crisp impact-point ring + center pip at predicted impact point
+						FVector2D ImpactScreen;
+						if (ProjectToLocal(BallisticPreview.PredictedImpactPoint, ImpactScreen))
+						{
+							const float RingR = bFullDraw ? 7.0f : (bDrawing ? 8.0f : 9.0f);
+							constexpr int32 RingSegs = 16;
+							TArray<FVector2D> RingPts;
+							RingPts.Reserve(RingSegs + 1);
+							for (int32 s = 0; s <= RingSegs; ++s)
+							{
+								const float Ang = (static_cast<float>(s) / static_cast<float>(RingSegs)) * UE_TWO_PI;
+								RingPts.Add(ImpactScreen + FVector2D(FMath::Cos(Ang) * RingR, FMath::Sin(Ang) * RingR));
+							}
+							FLinearColor RingCol = BaseArcCol;
+							RingCol.A = bDrawing ? 0.96f : 0.82f;
+							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3,
+							                             AllottedGeometry.ToPaintGeometry(), RingPts,
+							                             ESlateDrawEffect::None, ShadowCol, true, 3.2f);
+							FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 4,
+							                             AllottedGeometry.ToPaintGeometry(), RingPts,
+							                             ESlateDrawEffect::None, RingCol, true, 1.6f);
+
+							// Impact center pip
+							FSlateDrawElement::MakeBox(
+							    OutDrawElements, LayerId + 4,
+							    AllottedGeometry.ToPaintGeometry(
+							        FVector2D(4.0f, 4.0f), FSlateLayoutTransform(ImpactScreen - FVector2D(2.0f, 2.0f))),
+							    Brush, ESlateDrawEffect::None, ShadowCol);
+							FSlateDrawElement::MakeBox(
+							    OutDrawElements, LayerId + 5,
+							    AllottedGeometry.ToPaintGeometry(
+							        FVector2D(2.4f, 2.4f), FSlateLayoutTransform(ImpactScreen - FVector2D(1.2f, 1.2f))),
+							    Brush, ESlateDrawEffect::None, RingCol);
+						}
+					}
+				}
+
+				// 6b. Dynamic converging crosshair arms + ADS brackets + drop-compensation pip
+				const float Gap = bDrawing ? FMath::Lerp(24.0f, 6.0f, VisualCharge) : (bEnhancedADS ? 13.0f : 20.0f);
+				const float TickLen = bDrawing ? 10.0f : (bEnhancedADS ? 8.5f : 7.0f);
+
+				auto DrawOutlinedLine = [&](const TArray<FVector2D>& Pts, float Thickness, const FLinearColor& Col)
+				{
+					FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 4, AllottedGeometry.ToPaintGeometry(), Pts,
+					                             ESlateDrawEffect::None, ShadowCol, true, Thickness + 1.8f);
+					FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 5, AllottedGeometry.ToPaintGeometry(), Pts,
+					                             ESlateDrawEffect::None, Col, true, Thickness);
+				};
+
+				DrawOutlinedLine({Center + FVector2D(0.0f, -(Gap + TickLen)), Center + FVector2D(0.0f, -Gap)}, 1.8f,
+				                 ReticleCol);
+				DrawOutlinedLine({Center + FVector2D(0.0f, Gap), Center + FVector2D(0.0f, Gap + TickLen)}, 1.8f,
+				                 ReticleCol);
+				DrawOutlinedLine({Center + FVector2D(-(Gap + TickLen), 0.0f), Center + FVector2D(-Gap, 0.0f)}, 1.8f,
+				                 ReticleCol);
+				DrawOutlinedLine({Center + FVector2D(Gap, 0.0f), Center + FVector2D(Gap + TickLen, 0.0f)}, 1.8f,
+				                 ReticleCol);
+
+				// Enhanced ADS converging side brackets + drop-compensation pip
+				if (bEnhancedADS)
+				{
+					const float BracketX = Gap + TickLen + 7.5f;
+					const float BracketHalfH = FMath::Lerp(11.0f, 7.0f, VisualCharge);
+					const float BracketHook = 4.0f;
+					DrawOutlinedLine({Center + FVector2D(-BracketX + BracketHook, -BracketHalfH),
+					                  Center + FVector2D(-BracketX, -BracketHalfH),
+					                  Center + FVector2D(-BracketX, BracketHalfH),
+					                  Center + FVector2D(-BracketX + BracketHook, BracketHalfH)},
+					                 1.5f, ReticleCol);
+					DrawOutlinedLine({Center + FVector2D(BracketX - BracketHook, -BracketHalfH),
+					                  Center + FVector2D(BracketX, -BracketHalfH),
+					                  Center + FVector2D(BracketX, BracketHalfH),
+					                  Center + FVector2D(BracketX - BracketHook, BracketHalfH)},
+					                 1.5f, ReticleCol);
+
+					// Subtle drop-compensation pip below center
+					const FVector2D DropPipCenter = Center + FVector2D(0.0f, Gap + TickLen + 7.0f);
+					DrawOutlinedLine({DropPipCenter + FVector2D(-3.5f, 0.0f), DropPipCenter + FVector2D(3.5f, 0.0f)},
+					                 1.4f, bFullDraw ? HudGold : FLinearColor(0.88f, 0.92f, 0.96f, 0.82f));
+				}
+
+				// Crisp high-contrast center dot
 				FSlateDrawElement::MakeBox(
 				    OutDrawElements, LayerId + 5,
-				    AllottedGeometry.ToPaintGeometry(FVector2D(2.5f, 2.5f),
-				                                     FSlateLayoutTransform(Center - FVector2D(1.25f, 1.25f))),
+				    AllottedGeometry.ToPaintGeometry(FVector2D(5.0f, 5.0f),
+				                                     FSlateLayoutTransform(Center - FVector2D(2.5f, 2.5f))),
+				    Brush, ESlateDrawEffect::None, ShadowCol);
+				FSlateDrawElement::MakeBox(
+				    OutDrawElements, LayerId + 6,
+				    AllottedGeometry.ToPaintGeometry(FVector2D(3.0f, 3.0f),
+				                                     FSlateLayoutTransform(Center - FVector2D(1.5f, 1.5f))),
 				    Brush, ESlateDrawEffect::None, bFullDraw ? HudGold : HudTextBright);
 
-				// Subtle adjacent ammo readout
-				const FName ReqAmmo =
-				    ATributeCharacter::GetRequiredAmmoIdForArchetype(Tribute->GetEquippedWeaponArchetype());
+				// Subtle charge progress bar directly beneath reticle during active draw/spin-up
+				if (bDrawing)
+				{
+					const FVector2D ChargeBarSz(48.0f, 4.5f);
+					const FVector2D ChargeBarPos(Center.X - ChargeBarSz.X * 0.5f, Center.Y + Gap + TickLen + 15.0f);
+					DrawHudRect(OutDrawElements, LayerId + 4, AllottedGeometry, ChargeBarPos, ChargeBarSz, HudBgVoid,
+					            bFullDraw ? HudGold : HudBorderHairline, 1.0f);
+					FSlateDrawElement::MakeBox(
+					    OutDrawElements, LayerId + 5,
+					    AllottedGeometry.ToPaintGeometry(
+					        FVector2D(FMath::Max(1.0f, (ChargeBarSz.X - 2.0f) * VisualCharge), ChargeBarSz.Y - 2.0f),
+					        FSlateLayoutTransform(ChargeBarPos + FVector2D(1.0f, 1.0f))),
+					    Brush, ESlateDrawEffect::None, ReticleCol);
+				}
+
+				// Live ammo count (ARROWS: N / STONES: N) + charge/draw state right next to the reticle
+				const FName ReqAmmo = ATributeCharacter::GetRequiredAmmoIdForArchetype(WpnArch);
 				if (!ReqAmmo.IsNone())
 				{
 					const int32 AmmoCount = Tribute->GetAmmoCount(ReqAmmo);
-					DrawHudText(OutDrawElements, LayerId + 4, AllottedGeometry,
-					            FString::Printf(TEXT("%02d"), AmmoCount), FontMicro,
-					            Center + FVector2D(Gap + TickLen + 8.0f, -6.0f),
-					            (AmmoCount > 0) ? ReticleCol : HudCrimson);
+					const FString AmmoLabel = bIsSling ? FString::Printf(TEXT("STONES: %d"), AmmoCount)
+					                                   : FString::Printf(TEXT("ARROWS: %d"), AmmoCount);
+					const FString StateLabel =
+					    (AmmoCount <= 0)
+					        ? TEXT("NO AMMO")
+					        : (bFullDraw ? (bIsSling ? TEXT("MAX SPIN") : TEXT("FULL DRAW"))
+					                     : (bDrawing ? FString::Printf(TEXT("%s %d%%"),
+					                                                   bIsSling ? TEXT("SPIN") : TEXT("DRAW"),
+					                                                   FMath::RoundToInt(VisualCharge * 100.0f))
+					                                 : (bEnhancedADS ? TEXT("ADS READY") : TEXT("RMB AIM"))));
+
+					const TSharedRef<FSlateFontMeasure> RetMeasure =
+					    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+					const FVector2D AmmoSz = RetMeasure->Measure(AmmoLabel, FontMicro);
+					const FVector2D StateSz = RetMeasure->Measure(StateLabel, FontMicro);
+					const float InfoW = FMath::Max(AmmoSz.X, StateSz.X) + 12.0f;
+					const float InfoH = 28.0f;
+					const float InfoX = Center.X + Gap + TickLen + (bEnhancedADS ? 16.0f : 10.0f);
+					const FVector2D InfoPos(InfoX, Center.Y - InfoH * 0.5f);
+
+					const FLinearColor AmmoCol = (AmmoCount > 0) ? HudTextBright : HudCrimson;
+					const FLinearColor StateCol = (AmmoCount <= 0) ? HudCrimson : ReticleCol;
+					DrawHudRect(OutDrawElements, LayerId + 4, AllottedGeometry, InfoPos, FVector2D(InfoW, InfoH),
+					            FLinearColor(0.01f, 0.012f, 0.018f, 0.84f),
+					            (AmmoCount <= 0) ? HudCrimson : (bFullDraw ? HudGold : HudBorderHairline), 1.0f);
+					DrawHudText(OutDrawElements, LayerId + 6, AllottedGeometry, AmmoLabel, FontMicro,
+					            InfoPos + FVector2D(6.0f, 3.0f), AmmoCol);
+					DrawHudText(OutDrawElements, LayerId + 6, AllottedGeometry, StateLabel, FontMicro,
+					            InfoPos + FVector2D(6.0f, 15.0f), StateCol);
 				}
 			}
 			else
@@ -3051,6 +3247,24 @@ void UCornucopiaHUDWidget::ReleaseSlateResources(bool bReleaseChildren)
 	Super::ReleaseSlateResources(bReleaseChildren);
 	HUDCanvas.Reset();
 	SeedInputBox.Reset();
+}
+
+bool UCornucopiaHUDWidget::ShouldShowPodiumSkipHint(const ACornucopiaGameState* GameState,
+                                                    const ATributeCharacter* Tribute, bool bIsPaused)
+{
+	if (!GameState || !Tribute || bIsPaused)
+	{
+		return false;
+	}
+	if (GameState->GetMatchPhase() != EMatchPhase::PodiumCountdown)
+	{
+		return false;
+	}
+	if (Tribute->IsDead() || GameState->IsPlayerEliminated())
+	{
+		return false;
+	}
+	return GameState->GetCountdownRemainingSeconds() > ACornucopiaGameState::SkipCountdownTargetSeconds;
 }
 
 FCornucopiaBleedHUDFeedback UCornucopiaHUDWidget::EvaluateBleedingHUDFeedback(const ATributeCharacter* Tribute,

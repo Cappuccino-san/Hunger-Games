@@ -194,6 +194,98 @@ void AppendOrientedBeamXZ(UE::Geometry::FDynamicMesh3& Mesh, const FVector3d& St
 	Quad(V[3], V[2], V[1], V[0], -Dir);
 	Quad(V[4], V[5], V[6], V[7], Dir);
 }
+
+/**
+ * Appends a tapered cylindrical/octagonal sleeve or collar ring aligned along LocalAxis (0=X, 1=Y, 2=Z)
+ * with guaranteed outward-facing normals for uniform bracers, tactical collar, and waist belt.
+ */
+void AppendTaperedTubeX(UE::Geometry::FDynamicMesh3& Mesh, double XStart, double XEnd, double RadiusYStart,
+                        double RadiusZStart, double RadiusYEnd, double RadiusZEnd, int32 Sides, double YOffset,
+                        double ZOffset, const FVector4f& Color, int32 MaterialID, bool bCapEnds = true)
+{
+	TArray<int32> RingA;
+	TArray<int32> RingB;
+	RingA.Reserve(Sides);
+	RingB.Reserve(Sides);
+
+	for (int32 i = 0; i < Sides; ++i)
+	{
+		const double Ang = (static_cast<double>(i) / static_cast<double>(Sides)) * UE_DOUBLE_TWO_PI;
+		const double C = FMath::Cos(Ang);
+		const double S = FMath::Sin(Ang);
+		RingA.Add(Mesh.AppendVertex(FVector3d(XStart, YOffset + C * RadiusYStart, ZOffset + S * RadiusZStart)));
+		RingB.Add(Mesh.AppendVertex(FVector3d(XEnd, YOffset + C * RadiusYEnd, ZOffset + S * RadiusZEnd)));
+	}
+
+	for (int32 i = 0; i < Sides; ++i)
+	{
+		const int32 Next = (i + 1) % Sides;
+		const double MidAng = ((static_cast<double>(i) + 0.5) / static_cast<double>(Sides)) * UE_DOUBLE_TWO_PI;
+		const FVector3d RadialHint(0.0, FMath::Cos(MidAng), FMath::Sin(MidAng));
+		AppendFallbackTri(Mesh, RingA[i], RingB[i], RingB[Next], RadialHint, Color, MaterialID);
+		AppendFallbackTri(Mesh, RingA[i], RingB[Next], RingA[Next], RadialHint, Color, MaterialID);
+	}
+
+	if (bCapEnds)
+	{
+		const int32 CenterA = Mesh.AppendVertex(FVector3d(XStart, YOffset, ZOffset));
+		const int32 CenterB = Mesh.AppendVertex(FVector3d(XEnd, YOffset, ZOffset));
+		const double DirSign = (XEnd >= XStart) ? 1.0 : -1.0;
+		for (int32 i = 0; i < Sides; ++i)
+		{
+			const int32 Next = (i + 1) % Sides;
+			AppendFallbackTri(Mesh, CenterA, RingA[Next], RingA[i], FVector3d(-DirSign, 0.0, 0.0), Color, MaterialID);
+			AppendFallbackTri(Mesh, CenterB, RingB[i], RingB[Next], FVector3d(DirSign, 0.0, 0.0), Color, MaterialID);
+		}
+	}
+}
+
+/** Appends a hollow ring/band around the X axis (collar, belt, bracer cuff) with outer + inner walls and rim caps. */
+void AppendHollowBandX(UE::Geometry::FDynamicMesh3& Mesh, double XStart, double XEnd, double InnerRY, double InnerRZ,
+                       double OuterRY, double OuterRZ, int32 Sides, double YOffset, double ZOffset,
+                       const FVector4f& Color, int32 MaterialID, double OpenFrontArcYThreshold = 1e9)
+{
+	TArray<int32> InA, InB, OutA, OutB;
+	InA.Reserve(Sides);
+	InB.Reserve(Sides);
+	OutA.Reserve(Sides);
+	OutB.Reserve(Sides);
+
+	for (int32 i = 0; i < Sides; ++i)
+	{
+		const double Ang = (static_cast<double>(i) / static_cast<double>(Sides)) * UE_DOUBLE_TWO_PI;
+		const double C = FMath::Cos(Ang);
+		const double S = FMath::Sin(Ang);
+		InA.Add(Mesh.AppendVertex(FVector3d(XStart, YOffset + C * InnerRY, ZOffset + S * InnerRZ)));
+		InB.Add(Mesh.AppendVertex(FVector3d(XEnd, YOffset + C * InnerRY, ZOffset + S * InnerRZ)));
+		OutA.Add(Mesh.AppendVertex(FVector3d(XStart, YOffset + C * OuterRY, ZOffset + S * OuterRZ)));
+		OutB.Add(Mesh.AppendVertex(FVector3d(XEnd, YOffset + C * OuterRY, ZOffset + S * OuterRZ)));
+	}
+
+	const double DirSign = (XEnd >= XStart) ? 1.0 : -1.0;
+	for (int32 i = 0; i < Sides; ++i)
+	{
+		const int32 Next = (i + 1) % Sides;
+		const double MidAng = ((static_cast<double>(i) + 0.5) / static_cast<double>(Sides)) * UE_DOUBLE_TWO_PI;
+		const double MidY = YOffset + FMath::Cos(MidAng) * OuterRY;
+		if (MidY > OpenFrontArcYThreshold)
+		{
+			continue;
+		}
+		const FVector3d OutHint(0.0, FMath::Cos(MidAng), FMath::Sin(MidAng));
+		// Outer face
+		AppendFallbackTri(Mesh, OutA[i], OutB[i], OutB[Next], OutHint, Color, MaterialID);
+		AppendFallbackTri(Mesh, OutA[i], OutB[Next], OutA[Next], OutHint, Color, MaterialID);
+		// Inner face
+		AppendFallbackTri(Mesh, InA[i], InB[Next], InB[i], -OutHint, Color, MaterialID);
+		AppendFallbackTri(Mesh, InA[i], InA[Next], InB[Next], -OutHint, Color, MaterialID);
+		// Top & bottom rims
+		AppendFallbackTri(Mesh, InB[i], OutB[i], OutB[Next], FVector3d(DirSign, 0.0, 0.0), Color, MaterialID);
+		AppendFallbackTri(Mesh, InB[i], OutB[Next], InB[Next], FVector3d(DirSign, 0.0, 0.0), Color, MaterialID);
+		AppendFallbackTri(Mesh, InA[i], OutA[Next], OutA[i], FVector3d(-DirSign, 0.0, 0.0), Color, MaterialID);
+		AppendFallbackTri(Mesh, InA[i], InA[Next], OutA[Next], FVector3d(-DirSign, 0.0, 0.0), Color, MaterialID);
+	}
+}
 } // namespace
 
 ATributeCharacter::ATributeCharacter(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
@@ -496,6 +588,7 @@ void ATributeCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 	ClearCombatHitStop();
 	DestroyEquippedWeaponVisual();
+	DestroyTributeUniformAccessories();
 
 	if (AbilitySystemComponent && PodiumLockedTagDelegateHandle.IsValid())
 	{
@@ -624,11 +717,22 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 			       TributeId);
 			BuildFallbackSilhouetteMesh();
 			FallbackBodyMesh->SetVisibility(true);
+			FallbackBodyMesh->SetHiddenInGame(false);
 		}
 		else
 		{
 			FallbackBodyMesh->SetVisibility(false);
+			FallbackBodyMesh->SetHiddenInGame(true);
 		}
+	}
+
+	if (bHasSkeletalMesh)
+	{
+		BuildTributeUniformAccessories();
+	}
+	else
+	{
+		DestroyTributeUniformAccessories();
 	}
 
 	if (TokenComponent && TokenComponent->HasEquippedToken())
@@ -639,6 +743,323 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 	{
 		CreateOrUpdateEquippedWeaponVisual();
 	}
+}
+
+int32 ATributeCharacter::GetUniformAccessoryCount() const
+{
+	int32 Count = 0;
+	if (UniformVestMesh && UniformVestMesh->GetAttachParent() != nullptr)
+	{
+		++Count;
+	}
+	if (UniformBeltMesh && UniformBeltMesh->GetAttachParent() != nullptr)
+	{
+		++Count;
+	}
+	if (UniformBracerLeftMesh && UniformBracerLeftMesh->GetAttachParent() != nullptr)
+	{
+		++Count;
+	}
+	if (UniformBracerRightMesh && UniformBracerRightMesh->GetAttachParent() != nullptr)
+	{
+		++Count;
+	}
+	if (UniformHeadgearMesh && UniformHeadgearMesh->GetAttachParent() != nullptr)
+	{
+		++Count;
+	}
+	return Count;
+}
+
+void ATributeCharacter::DestroyTributeUniformAccessories()
+{
+	auto DestroyPart = [](TObjectPtr<UDynamicMeshComponent>& Comp)
+	{
+		if (Comp)
+		{
+			Comp->DestroyComponent();
+			Comp = nullptr;
+		}
+	};
+	DestroyPart(UniformVestMesh);
+	DestroyPart(UniformBeltMesh);
+	DestroyPart(UniformBracerLeftMesh);
+	DestroyPart(UniformBracerRightMesh);
+	DestroyPart(UniformHeadgearMesh);
+	UniformBaseGearMaterial = nullptr;
+	UniformAccentGearMaterial = nullptr;
+	BuiltUniformVariantId = INDEX_NONE;
+}
+
+void ATributeCharacter::BuildTributeUniformAccessories()
+{
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	if (!SkelMesh || !SkelMesh->GetSkeletalMeshAsset())
+	{
+		return;
+	}
+
+	const int32 DesiredVariant = (TributeId >= 0) ? (TributeId % 4) : 0;
+	if (BuiltUniformVariantId == DesiredVariant && GetUniformAccessoryCount() == 5)
+	{
+		return;
+	}
+
+	DestroyTributeUniformAccessories();
+	BuiltUniformVariantId = DesiredVariant;
+
+	// Resolve cooked vertex-color PBR gear material (/Game/Cornucopia/Character/M_TributeGear) with safe fallback
+	UMaterialInterface* GearMaster =
+	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cornucopia/Character/M_TributeGear.M_TributeGear"));
+	if (!GearMaster)
+	{
+		GearMaster =
+		    LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	}
+
+	if (GearMaster)
+	{
+		UniformBaseGearMaterial = UMaterialInstanceDynamic::Create(GearMaster, this);
+		UniformAccentGearMaterial = UMaterialInstanceDynamic::Create(GearMaster, this);
+		if (UniformBaseGearMaterial)
+		{
+			UniformBaseGearMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), FLinearColor::White);
+			UniformBaseGearMaterial->SetScalarParameterValue(FName(TEXT("Metallic")), 0.16f);
+			UniformBaseGearMaterial->SetScalarParameterValue(FName(TEXT("Roughness")), 0.62f);
+		}
+		if (UniformAccentGearMaterial)
+		{
+			// Default slate-gold district piping for player; AI bots tint Green/Red/Grey via UpdateAllianceBodyTint
+			const FLinearColor DefaultTrim = IsPlayerControlled() ? FLinearColor(0.32f, 0.44f, 0.56f, 1.0f)
+			                                                      : FLinearColor(0.68f, 0.54f, 0.24f, 1.0f);
+			UniformAccentGearMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), DefaultTrim);
+			UniformAccentGearMaterial->SetScalarParameterValue(FName(TEXT("Metallic")), 0.24f);
+			UniformAccentGearMaterial->SetScalarParameterValue(FName(TEXT("Roughness")), 0.48f);
+		}
+	}
+
+	auto CreateAccessoryPart = [&](const TCHAR* CompName, FName BoneName, float MaxDrawDistCm) -> UDynamicMeshComponent*
+	{
+		if (SkelMesh->GetBoneIndex(BoneName) == INDEX_NONE)
+		{
+			return nullptr;
+		}
+		UDynamicMeshComponent* Part = NewObject<UDynamicMeshComponent>(this, CompName, RF_Transient);
+		if (!Part)
+		{
+			return nullptr;
+		}
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetGenerateOverlapEvents(false);
+		Part->SetCanEverAffectNavigation(false);
+		Part->SetCastShadow(false);
+		Part->bCastDynamicShadow = false;
+		Part->LDMaxDrawDistance = MaxDrawDistCm;
+		Part->SetCachedMaxDrawDistance(MaxDrawDistCm);
+		Part->PrimaryComponentTick.bCanEverTick = false;
+		Part->PrimaryComponentTick.bStartWithTickEnabled = false;
+		Part->RegisterComponent();
+		Part->SetComponentTickEnabled(false);
+		Part->AttachToComponent(SkelMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, BoneName);
+		Part->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+		return Part;
+	};
+
+	auto InitMesh = [](UE::Geometry::FDynamicMesh3& TargetMesh)
+	{
+		TargetMesh.EnableAttributes();
+		TargetMesh.Attributes()->EnablePrimaryColors();
+		TargetMesh.Attributes()->EnableMaterialID();
+	};
+
+	// Distinct tactical vertex colors (all shaded cleanly via single-draw-call M_TributeGear!)
+	const FVector4f KevlarDark(0.068f, 0.075f, 0.088f, 1.0f);
+	const FVector4f VestPanel(0.115f, 0.130f, 0.150f, 1.0f);
+	const FVector4f LeatherDark(0.165f, 0.125f, 0.088f, 1.0f);
+	const FVector4f Gunmetal(0.320f, 0.345f, 0.380f, 1.0f);
+	const FVector4f BrassHardware(0.740f, 0.580f, 0.240f, 1.0f);
+	const FVector4f AccentBase(0.92f, 0.92f, 0.92f, 1.0f); // Multiplied by UniformAccentGearMaterial TintColor
+
+	// 1. Tactical Arena Vest + Stand-up Collar / Neck-Guard + Shoulder Straps + Chest Piping (spine_03)
+	// TutorialTPP spine_03 local axes: +X = UP, +Y = FORWARD (front chest at Y ~ +14..15.6 cm), +Z = RIGHT
+	UniformVestMesh = CreateAccessoryPart(TEXT("TributeUniformVestMesh"), FName(TEXT("spine_03")), 9500.0f);
+	if (UniformVestMesh)
+	{
+		UE::Geometry::FDynamicMesh3 Vest;
+		InitMesh(Vest);
+
+		// Sculpted front ballistic chest plate + lower rib flap (outer front sits cleanly at Y = +15.6 cm)
+		AppendFallbackBox(Vest, FVector3d(-1.0, 14.3, 0.0), FVector3d(9.6, 1.3, 12.6), VestPanel, 0);
+		AppendFallbackBox(Vest, FVector3d(6.2, 14.1, 0.0), FVector3d(3.4, 1.45, 10.6), KevlarDark, 0);
+		// Central tactical zipper/placket seam
+		AppendFallbackBox(Vest, FVector3d(0.5, 15.65, 0.0), FVector3d(10.0, 0.35, 1.0), KevlarDark, 0);
+		// District/alliance chest piping bar & collar accent (Slot 1 -> tinted by alliance!)
+		AppendFallbackBox(Vest, FVector3d(7.8, 15.55, 0.0), FVector3d(0.85, 0.35, 11.4), AccentBase, 1);
+
+		// Back ballistic plate + spine harness strip
+		AppendFallbackBox(Vest, FVector3d(-0.5, -13.2, 0.0), FVector3d(10.2, 1.3, 12.8), VestPanel, 0);
+		AppendFallbackBox(Vest, FVector3d(0.0, -14.55, 0.0), FVector3d(8.6, 0.55, 4.6), KevlarDark, 0);
+		AppendFallbackBox(Vest, FVector3d(7.8, -14.5, 0.0), FVector3d(0.95, 0.35, 11.4), AccentBase, 1);
+
+		// Side ribcage straps connecting front and back plates
+		AppendFallbackBox(Vest, FVector3d(-3.5, 0.6, -15.6), FVector3d(6.5, 12.8, 1.1), KevlarDark, 0);
+		AppendFallbackBox(Vest, FVector3d(-3.5, 0.6, 15.6), FVector3d(6.5, 12.8, 1.1), KevlarDark, 0);
+
+		// Reinforced tactical shoulder straps / epaulettes bridging front to back over clavicles
+		AppendFallbackBox(Vest, FVector3d(11.6, 0.4, -12.2), FVector3d(2.0, 13.6, 3.6), KevlarDark, 0);
+		AppendFallbackBox(Vest, FVector3d(11.6, 0.4, 12.2), FVector3d(2.0, 13.6, 3.6), KevlarDark, 0);
+		AppendFallbackBox(Vest, FVector3d(13.65, 0.4, -12.6), FVector3d(0.45, 7.6, 2.2), AccentBase, 1);
+		AppendFallbackBox(Vest, FVector3d(13.65, 0.4, 12.6), FVector3d(0.45, 7.6, 2.2), AccentBase, 1);
+
+		// High stand-up tactical jacket collar & neck-guard closing bare mannequin neck gap cleanly
+		AppendHollowBandX(Vest, 10.6, 16.4, 8.2, 8.6, 10.2, 10.6, 12, 0.4, 0.0, KevlarDark, 0,
+		                  /*OpenFrontArcYThreshold=*/8.2);
+		AppendHollowBandX(Vest, 15.6, 16.6, 8.4, 8.8, 10.45, 10.85, 12, 0.4, 0.0, AccentBase, 1,
+		                  /*OpenFrontArcYThreshold=*/8.2);
+
+		UniformVestMesh->SetMesh(MoveTemp(Vest));
+		if (UniformBaseGearMaterial)
+		{
+			UniformVestMesh->SetMaterial(0, UniformBaseGearMaterial);
+		}
+		if (UniformAccentGearMaterial)
+		{
+			UniformVestMesh->SetMaterial(1, UniformAccentGearMaterial);
+		}
+	}
+
+	// 2. Utility Belt, Metallic Buckle, Hip Pouches & Rear Survival Pack (pelvis)
+	// TutorialTPP pelvis local axes: +X = UP, +Y = FORWARD, +Z = RIGHT
+	UniformBeltMesh = CreateAccessoryPart(TEXT("TributeUniformBeltMesh"), FName(TEXT("pelvis")), 9000.0f);
+	if (UniformBeltMesh)
+	{
+		UE::Geometry::FDynamicMesh3 Belt;
+		InitMesh(Belt);
+
+		// Contoured waist utility belt ring
+		AppendHollowBandX(Belt, 2.5, 7.6, 12.2, 16.8, 13.8, 18.4, 12, 0.2, 0.0, LeatherDark, 0);
+		// Brushed metallic front belt buckle
+		AppendFallbackBox(Belt, FVector3d(5.0, 14.35, 0.0), FVector3d(2.8, 0.9, 3.6), BrassHardware, 0);
+		AppendFallbackBox(Belt, FVector3d(5.0, 14.75, 0.0), FVector3d(1.6, 0.45, 2.2), Gunmetal, 0);
+		// Left & right hip utility pouches (positioned slightly rearward at Y = -2.8 so front-hip belt tokens sit
+		// clear)
+		AppendFallbackBox(Belt, FVector3d(3.4, -2.8, -19.2), FVector3d(4.4, 4.5, 2.2), KevlarDark, 0);
+		AppendFallbackBox(Belt, FVector3d(6.8, -2.8, -19.5), FVector3d(1.2, 4.3, 2.0), LeatherDark, 0);
+		AppendFallbackBox(Belt, FVector3d(3.4, -2.8, 19.2), FVector3d(4.4, 4.5, 2.2), KevlarDark, 0);
+		AppendFallbackBox(Belt, FVector3d(6.8, -2.8, 19.5), FVector3d(1.2, 4.3, 2.0), LeatherDark, 0);
+		// Rear compact survival pouch / canteen pack
+		AppendFallbackBox(Belt, FVector3d(4.6, -15.2, 0.0), FVector3d(4.8, 2.8, 7.4), KevlarDark, 0);
+		AppendFallbackBox(Belt, FVector3d(7.8, -15.6, 0.0), FVector3d(1.3, 2.6, 6.8), LeatherDark, 0);
+		AppendFallbackBox(Belt, FVector3d(4.8, -17.9, -3.2), FVector3d(1.6, 0.45, 0.9), BrassHardware, 0);
+		AppendFallbackBox(Belt, FVector3d(4.8, -17.9, 3.2), FVector3d(1.6, 0.45, 0.9), BrassHardware, 0);
+
+		UniformBeltMesh->SetMesh(MoveTemp(Belt));
+		if (UniformBaseGearMaterial)
+		{
+			UniformBeltMesh->SetMaterial(0, UniformBaseGearMaterial);
+		}
+	}
+
+	// 3. Left Forearm Bracer (lowerarm_l: +X runs elbow 0 -> wrist +31.26 cm; leaves wrist 25..30 cm clear for tokens)
+	UniformBracerLeftMesh = CreateAccessoryPart(TEXT("TributeUniformBracerL"), FName(TEXT("lowerarm_l")), 5500.0f);
+	if (UniformBracerLeftMesh)
+	{
+		UE::Geometry::FDynamicMesh3 BracerL;
+		InitMesh(BracerL);
+		AppendTaperedTubeX(BracerL, 9.5, 22.8, 5.7, 5.7, 4.8, 4.8, 10, 0.0, 0.0, KevlarDark, 0, /*bCapEnds=*/false);
+		AppendHollowBandX(BracerL, 11.2, 13.0, 5.4, 5.4, 6.05, 6.05, 10, 0.0, 0.0, LeatherDark, 0);
+		AppendHollowBandX(BracerL, 19.4, 21.2, 4.8, 4.8, 5.45, 5.45, 10, 0.0, 0.0, LeatherDark, 0);
+		AppendFallbackBox(BracerL, FVector3d(16.0, 0.0, 5.45), FVector3d(5.2, 1.8, 0.75), Gunmetal, 0);
+
+		UniformBracerLeftMesh->SetMesh(MoveTemp(BracerL));
+		if (UniformBaseGearMaterial)
+		{
+			UniformBracerLeftMesh->SetMaterial(0, UniformBaseGearMaterial);
+		}
+	}
+
+	// 4. Right Forearm Bracer (lowerarm_r: -X runs elbow 0 -> wrist -31.26 cm on TutorialTPP!)
+	UniformBracerRightMesh = CreateAccessoryPart(TEXT("TributeUniformBracerR"), FName(TEXT("lowerarm_r")), 5500.0f);
+	if (UniformBracerRightMesh)
+	{
+		UE::Geometry::FDynamicMesh3 BracerR;
+		InitMesh(BracerR);
+		AppendTaperedTubeX(BracerR, -9.5, -22.8, 5.7, 5.7, 4.8, 4.8, 10, 0.0, 0.0, KevlarDark, 0, /*bCapEnds=*/false);
+		AppendHollowBandX(BracerR, -13.0, -11.2, 5.4, 5.4, 6.05, 6.05, 10, 0.0, 0.0, LeatherDark, 0);
+		AppendHollowBandX(BracerR, -21.2, -19.4, 4.8, 4.8, 5.45, 5.45, 10, 0.0, 0.0, LeatherDark, 0);
+		AppendFallbackBox(BracerR, FVector3d(-16.0, 0.0, -5.45), FVector3d(5.2, 1.8, 0.75), Gunmetal, 0);
+
+		UniformBracerRightMesh->SetMesh(MoveTemp(BracerR));
+		if (UniformBaseGearMaterial)
+		{
+			UniformBracerRightMesh->SetMaterial(0, UniformBaseGearMaterial);
+		}
+	}
+
+	// 5. Sculpted Head / Hair / Arena Visor & Comm-Band Accent (head: +X = UP, +Y = FORWARD, +Z = RIGHT)
+	UniformHeadgearMesh = CreateAccessoryPart(TEXT("TributeUniformHeadgear"), FName(TEXT("head")), 9000.0f);
+	if (UniformHeadgearMesh)
+	{
+		UE::Geometry::FDynamicMesh3 Headgear;
+		InitMesh(Headgear);
+
+		// Deterministic hair tone per TributeId (charcoal, espresso brown, chestnut, dark auburn)
+		static const FVector4f HairPalette[4] = {
+		    FVector4f(0.055f, 0.048f, 0.044f, 1.0f),
+		    FVector4f(0.115f, 0.075f, 0.048f, 1.0f),
+		    FVector4f(0.080f, 0.068f, 0.055f, 1.0f),
+		    FVector4f(0.140f, 0.082f, 0.056f, 1.0f),
+		};
+		const FVector4f HairCol = HairPalette[DesiredVariant % 4];
+
+		// Contoured layered hair/crown silhouette capping upper and rear cranium (eliminates bare bald mannequin)
+		AppendFallbackBox(Headgear, FVector3d(15.6, -1.2, 0.0), FVector3d(3.2, 10.6, 9.8), HairCol, 0);
+		AppendFallbackBox(Headgear, FVector3d(18.0, -1.6, 0.0), FVector3d(1.6, 8.6, 8.0), HairCol, 0);
+		AppendFallbackBox(Headgear, FVector3d(10.0, -9.2, 0.0), FVector3d(6.8, 3.0, 9.4), HairCol, 0);
+		AppendFallbackBox(Headgear, FVector3d(11.6, -2.6, -9.8), FVector3d(4.8, 6.8, 1.4), HairCol, 0);
+		AppendFallbackBox(Headgear, FVector3d(11.6, -2.6, 9.8), FVector3d(4.8, 6.8, 1.4), HairCol, 0);
+
+		if (DesiredVariant == 0)
+		{
+			// Variant 0 (Player / District Classic): Swept fringe + tactical arena brow band & ear transceiver
+			AppendFallbackBox(Headgear, FVector3d(14.8, 8.6, -1.5), FVector3d(2.0, 2.6, 7.6), HairCol, 0);
+			AppendHollowBandX(Headgear, 12.2, 14.0, 9.8, 9.4, 11.2, 10.8, 12, -0.4, 0.0, KevlarDark, 0);
+			AppendFallbackBox(Headgear, FVector3d(8.6, 0.5, -10.8), FVector3d(2.2, 2.6, 1.3), Gunmetal, 0);
+			AppendFallbackBox(Headgear, FVector3d(8.6, 3.2, -10.4), FVector3d(0.6, 2.8, 0.5), BrassHardware, 0);
+		}
+		else if (DesiredVariant == 1)
+		{
+			// Variant 1: Tactical low-profile arena cap brim + twin ear comms
+			AppendFallbackBox(Headgear, FVector3d(13.2, 11.4, 0.0), FVector3d(0.85, 4.4, 8.8), KevlarDark, 0);
+			AppendHollowBandX(Headgear, 12.6, 14.6, 9.8, 9.4, 11.3, 10.9, 12, -0.4, 0.0, KevlarDark, 0);
+			AppendFallbackBox(Headgear, FVector3d(8.8, 0.2, -10.7), FVector3d(2.0, 2.2, 1.1), Gunmetal, 0);
+			AppendFallbackBox(Headgear, FVector3d(8.8, 0.2, 10.7), FVector3d(2.0, 2.2, 1.1), Gunmetal, 0);
+		}
+		else if (DesiredVariant == 2)
+		{
+			// Variant 2: Swept ponytail / tactical knot at nape + brushed metallic headband
+			AppendFallbackBox(Headgear, FVector3d(7.5, -13.0, 0.0), FVector3d(4.4, 2.8, 3.0), HairCol, 0);
+			AppendFallbackBox(Headgear, FVector3d(3.2, -14.2, 0.0), FVector3d(3.6, 1.8, 2.1), HairCol, 0);
+			AppendHollowBandX(Headgear, 13.0, 14.4, 9.8, 9.4, 11.0, 10.6, 12, -0.4, 0.0, BrassHardware, 0);
+		}
+		else
+		{
+			// Variant 3: Tactical ranger cowl-hood rim + brow visor strip
+			AppendFallbackBox(Headgear, FVector3d(15.2, -2.5, 0.0), FVector3d(3.8, 11.8, 11.2), KevlarDark, 0);
+			AppendFallbackBox(Headgear, FVector3d(9.5, -10.8, 0.0), FVector3d(7.6, 2.6, 10.8), KevlarDark, 0);
+			AppendFallbackBox(Headgear, FVector3d(12.2, 9.8, 0.0), FVector3d(1.2, 2.2, 8.8), Gunmetal, 0);
+		}
+
+		UniformHeadgearMesh->SetMesh(MoveTemp(Headgear));
+		if (UniformBaseGearMaterial)
+		{
+			UniformHeadgearMesh->SetMaterial(0, UniformBaseGearMaterial);
+		}
+	}
+
+	UE_LOG(LogCornucopia, Verbose,
+	       TEXT("ATributeCharacter[%d] built %d bone-attached tactical uniform accessories (Variant=%d)."), TributeId,
+	       GetUniformAccessoryCount(), DesiredVariant);
 }
 
 bool ATributeCharacter::EditorRetargetStagedCharacterAssets(USkeletalMesh* InMesh, USkeleton* InSkeleton,
@@ -3109,6 +3530,10 @@ void ATributeCharacter::SetTributeId(int32 InTributeId)
 	{
 		AbilitySystemComponent->ApplyVitalsDecayStaggerForTributeId(TributeId);
 	}
+	if (GetMesh() && GetMesh()->GetSkeletalMeshAsset())
+	{
+		BuildTributeUniformAccessories();
+	}
 	if (TributeId >= 0 && !bIsTrainingDummy)
 	{
 		if (UWorld* World = GetWorld())
@@ -3965,6 +4390,106 @@ float ATributeCharacter::GetBowDrawAlpha() const
 	return ActiveBowAbility.IsValid() ? ActiveBowAbility->GetCurrentDrawAlpha() : 0.0f;
 }
 
+float ATributeCharacter::GetBowDrawVisualProgress() const
+{
+	return ActiveBowAbility.IsValid() ? ActiveBowAbility->GetDrawVisualProgress() : 0.0f;
+}
+
+bool ATributeCharacter::ComputeLiveBallisticPreview(FCornucopiaBallisticPreview& OutPreview) const
+{
+	OutPreview = FCornucopiaBallisticPreview{};
+	if (bIsDead || !IsRangedWeaponEquipped())
+	{
+		return false;
+	}
+
+	const bool bDrawing = IsBowDrawing() && ActiveBowAbility.IsValid();
+	const bool bAimingNow = bIsAiming || (CameraMode == ETributeCameraMode::BowADS);
+	if (!bDrawing && !bAimingNow)
+	{
+		return false;
+	}
+
+	// During live LMB draw use real-time DrawAlpha; during passive RMB ADS preview full-draw trajectory so players
+	// can line up elevation/drop cleanly before committing stamina.
+	const float EffectiveDrawAlpha = bDrawing ? ActiveBowAbility->GetCurrentDrawAlpha() : 1.0f;
+	const float VisualAlpha = bDrawing ? ActiveBowAbility->GetDrawVisualProgress() : 0.0f;
+
+	FVector LaunchOrigin = FVector::ZeroVector;
+	const FVector LaunchVelocity = UGA_RangedBow::ComputeLaunchOriginAndVelocityForTribute(
+	    this, EquippedWeaponArchetype, EffectiveDrawAlpha, LaunchOrigin);
+
+	const float TimeStepSec = (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? 0.055f : 0.05f;
+	const TArray<FVector> RawPoints =
+	    ACornucopiaProjectile::ComputeTrajectoryPreviewPoints(LaunchOrigin, LaunchVelocity, 1.0f, TimeStepSec, 26);
+
+	if (RawPoints.Num() < 2)
+	{
+		return false;
+	}
+
+	OutPreview.bActive = true;
+	OutPreview.bIsDrawing = bDrawing;
+	OutPreview.bIsFullDraw = bDrawing && (EffectiveDrawAlpha >= 0.98f);
+	OutPreview.DrawAlpha = EffectiveDrawAlpha;
+	OutPreview.VisualChargeAlpha = VisualAlpha;
+	OutPreview.LaunchOrigin = LaunchOrigin;
+	OutPreview.LaunchVelocity = LaunchVelocity;
+	OutPreview.TrajectoryPoints.Reserve(RawPoints.Num());
+	OutPreview.TrajectoryPoints.Add(RawPoints[0]);
+	OutPreview.PredictedImpactPoint = RawPoints.Last();
+
+	const UWorld* World = GetWorld();
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(CornucopiaBallisticPreview), /*bTraceComplex=*/false, this);
+	FCollisionObjectQueryParams ObjParams;
+	ObjParams.AddObjectTypesToQuery(ECC_Pawn);
+	ObjParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+	ObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
+	ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+
+	for (int32 i = 0; i + 1 < RawPoints.Num(); ++i)
+	{
+		const FVector& SegStart = RawPoints[i];
+		const FVector& SegEnd = RawPoints[i + 1];
+
+		if (World)
+		{
+			TArray<FHitResult> SegHits;
+			if (World->LineTraceMultiByObjectType(SegHits, SegStart, SegEnd, ObjParams, QueryParams))
+			{
+				SegHits.Sort([](const FHitResult& A, const FHitResult& B) { return A.Distance < B.Distance; });
+				for (const FHitResult& Hit : SegHits)
+				{
+					const AActor* HitActor = Hit.GetActor();
+					if (!HitActor || HitActor == this || Cast<ALootPickupActor>(HitActor) != nullptr ||
+					    Cast<ACornucopiaProjectile>(HitActor) != nullptr)
+					{
+						continue;
+					}
+					const UPrimitiveComponent* HitComp = Hit.GetComponent();
+					if (HitComp && HitComp->GetCollisionObjectType() != ECC_Pawn &&
+					    HitComp->GetCollisionObjectType() != ECC_PhysicsBody &&
+					    HitComp->GetCollisionResponseToChannel(ECC_WorldDynamic) == ECR_Ignore &&
+					    HitComp->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Ignore)
+					{
+						continue;
+					}
+
+					OutPreview.TrajectoryPoints.Add(Hit.ImpactPoint);
+					OutPreview.PredictedImpactPoint = Hit.ImpactPoint;
+					OutPreview.bHasImpactHit = true;
+					return true;
+				}
+			}
+		}
+
+		OutPreview.TrajectoryPoints.Add(SegEnd);
+	}
+
+	OutPreview.PredictedImpactPoint = OutPreview.TrajectoryPoints.Last();
+	return true;
+}
+
 float ATributeCharacter::GetBowReleaseAlpha() const
 {
 	if (BowReleaseFollowThroughRemaining <= 0.0f)
@@ -4225,6 +4750,10 @@ void ATributeCharacter::UpdateAllianceBodyTint(float DeltaSeconds)
 		{
 			AllianceTintMaterials[i]->SetVectorParameterValue(AllianceTintParamNames[i], TintColor);
 		}
+	}
+	if (UniformAccentGearMaterial)
+	{
+		UniformAccentGearMaterial->SetVectorParameterValue(FName(TEXT("TintColor")), TintColor);
 	}
 	if (FallbackMaterials.IsValidIndex(0) && FallbackMaterials[0])
 	{

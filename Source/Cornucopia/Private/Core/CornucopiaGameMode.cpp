@@ -115,6 +115,7 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 	bSoakMatchRunning = false;
 	bSoakTelemetryExported = false;
 	LastEliminatedTributeId = INDEX_NONE;
+	LastCountdownTickSecond = INDEX_NONE;
 
 	if (bAutoSoakAllBots && !bAutoSpectateBloodbath)
 	{
@@ -252,6 +253,11 @@ void ACornucopiaGameMode::BeginPlay()
 {
 	Super::BeginPlay();
 	ConsumePendingGameInstanceLaunchRequest();
+	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+	{
+		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
+		GS->OnPodiumCountdownReleased.AddDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
+	}
 }
 
 void ACornucopiaGameMode::CleanupDynamicMatchActors()
@@ -704,6 +710,7 @@ void ACornucopiaGameMode::BeginPSOWarmupGateOrStartCountdown()
 
 void ACornucopiaGameMode::StartPodiumCountdownAfterPSOWarmup()
 {
+	LastCountdownTickSecond = INDEX_NONE;
 	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
 	{
 		// In headless -AutoSoakAllBots, -AutoSpectateBloodbath, or -CollectPSOCache runs, release podiums at T=0.0 s.
@@ -1220,6 +1227,25 @@ void ACornucopiaGameMode::Tick(float DeltaSeconds)
 	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
 	{
 		GS->AdvanceMatchClock(DeltaSeconds);
+		if (GS->GetMatchPhase() == EMatchPhase::PodiumCountdown)
+		{
+			const float RemSec = GS->GetCountdownRemainingSeconds();
+			if (RemSec > 0.05f && RemSec <= 3.05f)
+			{
+				const int32 CeilSec = FMath::Clamp(FMath::CeilToInt(RemSec), 1, 3);
+				if (CeilSec != LastCountdownTickSecond)
+				{
+					LastCountdownTickSecond = CeilSec;
+					if (UWorld* World = GetWorld())
+					{
+						if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+						{
+							AudioSub->PlayCountdownTick(CeilSec);
+						}
+					}
+				}
+			}
+		}
 	}
 
 	EvaluateMatchTermination(DeltaSeconds);
@@ -1448,6 +1474,7 @@ void ACornucopiaGameMode::TickAutoVerifyRestartFlow(float DeltaSeconds)
 
 void ACornucopiaGameMode::HandleCountdownReleased()
 {
+	LastCountdownTickSecond = INDEX_NONE;
 	for (TObjectPtr<APodiumActor>& Podium : SpawnedPodiums)
 	{
 		if (IsValid(Podium))
@@ -1456,7 +1483,16 @@ void ACornucopiaGameMode::HandleCountdownReleased()
 		}
 	}
 
-	UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameMode released %d podium locks at T=0.0 s."), SpawnedPodiums.Num());
+	if (UWorld* World = GetWorld())
+	{
+		if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+		{
+			AudioSub->PlayMatchStartCannon();
+		}
+	}
+
+	UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameMode released %d podium locks at T=0.0 s (start cannon fired)."),
+	       SpawnedPodiums.Num());
 }
 
 void ACornucopiaGameMode::ClearPodiums()

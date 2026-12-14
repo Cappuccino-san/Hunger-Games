@@ -62,8 +62,17 @@ public:
 	void ReleaseShot();
 
 	float GetCurrentDrawAlpha() const { return CurrentDrawAlpha; }
+	float GetDrawVisualProgress() const
+	{
+		return FMath::Clamp(DrawElapsedSeconds / FMath::Max(0.05f, EffectiveFullDrawSeconds), 0.0f, 1.0f);
+	}
 	float GetDrawElapsedSeconds() const { return DrawElapsedSeconds; }
 	const TArray<FVector>& GetTrajectoryPreviewPoints() const { return CachedTrajectoryPreview; }
+
+	/** Shipping-safe static launch solver shared by live projectile firing and HUD ballistic trajectory preview. */
+	static FVector ComputeLaunchOriginAndVelocityForTribute(const ATributeCharacter* Tribute,
+	                                                        ECornucopiaWeaponArchetype Archetype, float DrawAlpha,
+	                                                        FVector& OutLaunchOrigin);
 
 private:
 	void FireBallisticProjectile(ATributeCharacter* Tribute);

@@ -201,6 +201,7 @@ private:
 	int32 PSOTourStageIndex = 0;
 	int32 CachedSpawnedLootCount = 0;
 	int32 LastEliminatedTributeId = INDEX_NONE;
+	int32 LastCountdownTickSecond = INDEX_NONE;
 	bool bAutoSoakAllBots = false;
 	bool bAutoSpectateBloodbath = false;
 	bool bCollectPSOCacheTour = false;

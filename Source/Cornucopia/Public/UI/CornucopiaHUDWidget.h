@@ -6,6 +6,7 @@
 #include "GAS/TributeTokenComponent.h"
 #include "CornucopiaHUDWidget.generated.h"
 
+class ACornucopiaGameState;
 class ATributeCharacter;
 class SCornucopiaHUDCanvas;
 class SEditableTextBox;
@@ -103,6 +104,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	static FCornucopiaBleedHUDFeedback EvaluateBleedingHUDFeedback(const ATributeCharacter* Tribute,
 	                                                               float WorldTimeSeconds);
+
+	/** Returns true when the interactive [Y] SKIP COUNTDOWN TO 10s HUD pill should be rendered. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	static bool ShouldShowPodiumSkipHint(const ACornucopiaGameState* GameState, const ATributeCharacter* Tribute,
+	                                     bool bIsPaused);
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;

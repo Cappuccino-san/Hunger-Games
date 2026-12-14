@@ -58,6 +58,42 @@ enum class ETributeGait : uint8
 };
 
 USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FCornucopiaBallisticPreview
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics")
+	bool bActive = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics")
+	bool bIsDrawing = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics")
+	bool bIsFullDraw = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics")
+	bool bHasImpactHit = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics")
+	float DrawAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics")
+	float VisualChargeAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics")
+	FVector LaunchOrigin = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics")
+	FVector LaunchVelocity = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics")
+	FVector PredictedImpactPoint = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics")
+	TArray<FVector> TrajectoryPoints;
+};
+
+USTRUCT(BlueprintType)
 struct CORNUCOPIA_API FTributeMantleTarget
 {
 	GENERATED_BODY()
@@ -213,6 +249,14 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
 	UDynamicMeshComponent* GetFallbackBodyMesh() const { return FallbackBodyMesh; }
+
+	/** Returns count of attached tactical uniform accessories (vest, belt, bracers, headgear). */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
+	int32 GetUniformAccessoryCount() const;
+
+	/** Returns true when bone-attached tribute uniform accessories are mounted on the skeletal mesh. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
+	bool HasTributeUniformAccessories() const { return GetUniformAccessoryCount() >= 5; }
 
 	/** Editor-only utility invoked by Scripts/ue_editor/stage_character_assets.py to rebind duplicated character
 	 * assets. */
@@ -391,6 +435,14 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
 	float GetBowDrawAlpha() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	float GetBowDrawVisualProgress() const;
+
+	/** Computes live shipping-safe ballistic arc + impact point whenever RecurveBow/ImprovisedSling is aimed or drawn.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool ComputeLiveBallisticPreview(FCornucopiaBallisticPreview& OutPreview) const;
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
 	float GetBowReleaseAlpha() const;
@@ -619,6 +671,8 @@ protected:
 private:
 	void ConfigureComponentsForControlMode(bool bIsAIControlled);
 	void TryHydrateCharacterMesh();
+	void BuildTributeUniformAccessories();
+	void DestroyTributeUniformAccessories();
 	void BuildFallbackSilhouetteMesh();
 	void UpdateFallbackVisualPose(float DeltaSeconds);
 	void UpdateCameraTargets(float DeltaSeconds);
@@ -688,6 +742,30 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> FallbackMaterials;
+
+	// Lightweight bone-attached tactical arena uniform accessories (0 tick, NoCollision, no dynamic shadows)
+	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> UniformVestMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> UniformBeltMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> UniformBracerLeftMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> UniformBracerRightMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> UniformHeadgearMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> UniformBaseGearMaterial;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> UniformAccentGearMaterial;
+
+	int32 BuiltUniformVariantId = INDEX_NONE;
 
 	UPROPERTY(Transient)
 	TWeakObjectPtr<APodiumActor> AssignedPodium;

@@ -130,6 +130,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
 	bool IsCharmVisualAttached() const;
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
+	int32 GetCharmTriangleCount() const { return LastCharmTriangleCount; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
+	FVector GetCharmRelativeOffset() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Tokens")
+	USceneComponent* GetCharmComponent() const;
+
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Debug")
 	FString FormatTokenSummary() const;
 
@@ -183,6 +192,8 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Tokens", meta = (AllowPrivateAccess = "true"))
 	FName ResolvedCharmAttachSocket = NAME_None;
+
+	int32 LastCharmTriangleCount = 0;
 
 	FActiveGameplayEffectHandle ActiveTokenEffectHandle;
 };

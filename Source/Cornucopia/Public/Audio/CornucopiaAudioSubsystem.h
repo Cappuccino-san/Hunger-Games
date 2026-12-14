@@ -71,10 +71,19 @@ struct CORNUCOPIA_API FCornucopiaAudioStats
 	int32 TotalCannonBoomsPlayed = 0;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Audio")
+	int32 TotalMatchStartCannonsPlayed = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Audio")
+	int32 TotalCountdownTicksPlayed = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Audio")
 	int32 TotalSponsorChimesPlayed = 0;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Audio")
 	int32 TotalWeaponImpactsPlayed = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Audio")
+	int32 TotalBowReleasesPlayed = 0;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Audio")
 	int32 TotalFootstepsPlayed = 0;
@@ -111,7 +120,22 @@ public:
 	static constexpr float HeavyImpactNoiseRadiusCm = 3400.0f;   // 34 m
 	static constexpr float SponsorChimeNoiseRadiusCm = 14000.0f; // 140 m
 
-	// Canonical Content/Cornucopia/Audio Asset Paths
+	// Canonical Content/Cornucopia/Audio Asset Paths — Cooked PCM USoundWaves (Shipping-guaranteed primary)
+	static constexpr const TCHAR* MatchStartCannonSoundWavePath =
+	    TEXT("/Game/Cornucopia/Audio/SW_MatchStartCannon.SW_MatchStartCannon");
+	static constexpr const TCHAR* CannonBoomSoundWavePath = TEXT("/Game/Cornucopia/Audio/SW_CannonBoom.SW_CannonBoom");
+	static constexpr const TCHAR* CountdownTickSoundWavePath =
+	    TEXT("/Game/Cornucopia/Audio/SW_CountdownTick.SW_CountdownTick");
+	static constexpr const TCHAR* SponsorChimeSoundWavePath =
+	    TEXT("/Game/Cornucopia/Audio/SW_SponsorChime.SW_SponsorChime");
+	static constexpr const TCHAR* WeaponImpactSoundWavePath =
+	    TEXT("/Game/Cornucopia/Audio/SW_WeaponImpact.SW_WeaponImpact");
+	static constexpr const TCHAR* BowReleaseSoundWavePath = TEXT("/Game/Cornucopia/Audio/SW_BowRelease.SW_BowRelease");
+	static constexpr const TCHAR* FootstepSoundWavePath = TEXT("/Game/Cornucopia/Audio/SW_Footstep.SW_Footstep");
+	static constexpr const TCHAR* BiomeAmbienceSoundWavePath =
+	    TEXT("/Game/Cornucopia/Audio/SW_BiomeAmbience.SW_BiomeAmbience");
+
+	// Canonical Content/Cornucopia/Audio Asset Paths — MetaSounds (fallback & suite assets)
 	static constexpr const TCHAR* FootstepsMetaSoundPath =
 	    TEXT("/Game/Cornucopia/Audio/MS_Footsteps_Surface.MS_Footsteps_Surface");
 	static constexpr const TCHAR* WeaponImpactMetaSoundPath =
@@ -158,12 +182,25 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Audio")
 	float EmitSurfaceFootstep(ATributeCharacter* Emitter, ETributeGait Gait, float Loudness = 1.0f);
 
-	/** Plays MS_WeaponImpact in SC_CombatFoley (Max 10) and emits combat impact AI hearing stimulus. */
+	/** Plays SW_WeaponImpact / MS_WeaponImpact in SC_CombatFoley (Max 10) and emits combat impact AI hearing stimulus.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Audio")
 	bool PlayWeaponImpact(const FVector& Location, AActor* InstigatorActor, ECornucopiaWeaponArchetype Archetype,
 	                      bool bHeavyOrLethal = false);
 
-	/** Plays un-stealable MS_CannonBoom in SC_GlobalPriority (Max 4, 100% audible under 48-bot combat). */
+	/** Plays SW_BowRelease foley in VoiceBowCraft bucket when loosing an arrow or sling stone. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Audio")
+	bool PlayBowRelease(const FVector& Location, AActor* ShooterActor, ECornucopiaWeaponArchetype Archetype);
+
+	/** Plays un-stealable SW_MatchStartCannon (Arena Release Gong + Cannon) in SC_GlobalPriority at T = 0.0 s. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Audio")
+	bool PlayMatchStartCannon();
+
+	/** Plays crisp un-stealable SW_CountdownTick pulse during final 3-2-1 podium release seconds. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Audio")
+	bool PlayCountdownTick(int32 SecondsRemaining);
+
+	/** Plays un-stealable SW_CannonBoom / MS_CannonBoom in SC_GlobalPriority (Max 4, 100% audible in Shipping). */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Audio")
 	bool PlayCannonBoom(const FVector& DeathLocation, int32 VictimTributeId);
 
@@ -205,6 +242,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Audio")
 	USoundBase* GetMetaSoundAsset(FName CueKey) const;
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Audio")
+	USoundBase* GetSoundWaveAsset(FName CueKey) const;
+
 private:
 	struct FActiveVoiceEntry
 	{
@@ -229,6 +269,30 @@ private:
 	bool DispatchSoundInternal(ECornucopiaAudioBucket Bucket, USoundBase* SoundAsset, const FVector& Location,
 	                           bool bIs2D, float VolumeMultiplier, float PitchMultiplier, float EstimatedDurationSec,
 	                           bool bUnstealable, FName SurfaceParamName = NAME_None, int32 SurfaceParamValue = 0);
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> SW_MatchStartCannon;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> SW_CannonBoom;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> SW_CountdownTick;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> SW_SponsorChime;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> SW_WeaponImpact;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> SW_BowRelease;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> SW_Footstep;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> SW_BiomeAmbience;
 
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> MS_FootstepsSurface;

@@ -24,12 +24,8 @@ template <typename TAsset> TAsset* TryLoadAudioAssetSafe(const TCHAR* ObjectPath
 		return nullptr;
 	}
 	const FSoftObjectPath SoftPath(ObjectPath);
-	const FString PkgName = SoftPath.GetLongPackageName();
-	if (!PkgName.IsEmpty() && FPackageName::DoesPackageExist(PkgName))
-	{
-		return Cast<TAsset>(SoftPath.TryLoad());
-	}
-	return nullptr;
+	// TryLoad() directly without gating on DoesPackageExist() so cooked IoStore (.utoc/.ucas) packages always hydrate.
+	return Cast<TAsset>(SoftPath.TryLoad());
 }
 } // namespace
 
@@ -88,6 +84,15 @@ void UCornucopiaAudioSubsystem::LoadAudioAssetsIfNeeded()
 	}
 	bAssetsLoaded = true;
 
+	SW_MatchStartCannon = TryLoadAudioAssetSafe<USoundBase>(MatchStartCannonSoundWavePath);
+	SW_CannonBoom = TryLoadAudioAssetSafe<USoundBase>(CannonBoomSoundWavePath);
+	SW_CountdownTick = TryLoadAudioAssetSafe<USoundBase>(CountdownTickSoundWavePath);
+	SW_SponsorChime = TryLoadAudioAssetSafe<USoundBase>(SponsorChimeSoundWavePath);
+	SW_WeaponImpact = TryLoadAudioAssetSafe<USoundBase>(WeaponImpactSoundWavePath);
+	SW_BowRelease = TryLoadAudioAssetSafe<USoundBase>(BowReleaseSoundWavePath);
+	SW_Footstep = TryLoadAudioAssetSafe<USoundBase>(FootstepSoundWavePath);
+	SW_BiomeAmbience = TryLoadAudioAssetSafe<USoundBase>(BiomeAmbienceSoundWavePath);
+
 	MS_FootstepsSurface = TryLoadAudioAssetSafe<USoundBase>(FootstepsMetaSoundPath);
 	MS_WeaponImpact = TryLoadAudioAssetSafe<USoundBase>(WeaponImpactMetaSoundPath);
 	MS_CannonBoom = TryLoadAudioAssetSafe<USoundBase>(CannonBoomMetaSoundPath);
@@ -99,6 +104,15 @@ void UCornucopiaAudioSubsystem::LoadAudioAssetsIfNeeded()
 	SC_AmbientHazards = TryLoadAudioAssetSafe<USoundConcurrency>(SC_AmbientHazardsPath);
 	SC_GlobalPriority = TryLoadAudioAssetSafe<USoundConcurrency>(SC_GlobalPriorityPath);
 	SA_Spatial = TryLoadAudioAssetSafe<USoundAttenuation>(SA_SpatialPath);
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("UCornucopiaAudioSubsystem hydrated cooked audio | SW_StartCannon=%d SW_CannonBoom=%d "
+	            "SW_CountdownTick=%d SW_SponsorChime=%d SW_WeaponImpact=%d SW_BowRelease=%d SW_Footstep=%d "
+	            "SW_Ambience=%d | MS_CannonBoom=%d SC_GlobalPriority=%d"),
+	       SW_MatchStartCannon != nullptr ? 1 : 0, SW_CannonBoom != nullptr ? 1 : 0,
+	       SW_CountdownTick != nullptr ? 1 : 0, SW_SponsorChime != nullptr ? 1 : 0, SW_WeaponImpact != nullptr ? 1 : 0,
+	       SW_BowRelease != nullptr ? 1 : 0, SW_Footstep != nullptr ? 1 : 0, SW_BiomeAmbience != nullptr ? 1 : 0,
+	       MS_CannonBoom != nullptr ? 1 : 0, SC_GlobalPriority != nullptr ? 1 : 0);
 }
 
 bool UCornucopiaAudioSubsystem::ShouldMuteActorAudio(const AActor* Emitter)
@@ -192,7 +206,8 @@ float UCornucopiaAudioSubsystem::EmitSurfaceFootstep(ATributeCharacter* Emitter,
 	const float PitchMult = 0.92f + 0.04f * static_cast<float>(NextVoiceId % 5);
 
 	LoadAudioAssetsIfNeeded();
-	if (DispatchSoundInternal(ECornucopiaAudioBucket::Footsteps, MS_FootstepsSurface, StepLoc, /*bIs2D=*/false,
+	USoundBase* FootstepAsset = SW_Footstep ? SW_Footstep.Get() : MS_FootstepsSurface.Get();
+	if (DispatchSoundInternal(ECornucopiaAudioBucket::Footsteps, FootstepAsset, StepLoc, /*bIs2D=*/false,
 	                          VolumeMult * FMath::Clamp(Loudness, 0.2f, 1.5f), PitchMult,
 	                          /*EstimatedDurationSec=*/0.45f,
 	                          /*bUnstealable=*/false, FName(TEXT("SurfaceIndex")), static_cast<int32>(Surface)))
@@ -220,12 +235,13 @@ bool UCornucopiaAudioSubsystem::PlayWeaponImpact(const FVector& Location, AActor
 	}
 
 	LoadAudioAssetsIfNeeded();
+	USoundBase* ImpactAsset = SW_WeaponImpact ? SW_WeaponImpact.Get() : MS_WeaponImpact.Get();
 	const float VolumeMult = bHeavyOrLethal ? 1.0f : 0.80f;
 	const float PitchMult =
 	    (Archetype == ECornucopiaWeaponArchetype::RecurveBow) ? 1.12f : (bHeavyOrLethal ? 0.88f : 1.0f);
 	const bool bPlayed =
-	    DispatchSoundInternal(ECornucopiaAudioBucket::CombatFoley, MS_WeaponImpact, Location, /*bIs2D=*/false,
-	                          VolumeMult, PitchMult, /*EstimatedDurationSec=*/0.65f, /*bUnstealable=*/false,
+	    DispatchSoundInternal(ECornucopiaAudioBucket::CombatFoley, ImpactAsset, Location, /*bIs2D=*/false, VolumeMult,
+	                          PitchMult, /*EstimatedDurationSec=*/0.65f, /*bUnstealable=*/false,
 	                          FName(TEXT("WeaponArchetype")), static_cast<int32>(Archetype));
 	if (bPlayed)
 	{
@@ -234,21 +250,85 @@ bool UCornucopiaAudioSubsystem::PlayWeaponImpact(const FVector& Location, AActor
 	return bPlayed;
 }
 
+bool UCornucopiaAudioSubsystem::PlayBowRelease(const FVector& Location, AActor* ShooterActor,
+                                               ECornucopiaWeaponArchetype Archetype)
+{
+	if (ShouldMuteActorAudio(ShooterActor))
+	{
+		++Stats.TotalTier2MutedRequests;
+		return false;
+	}
+
+	LoadAudioAssetsIfNeeded();
+	USoundBase* BowAsset =
+	    SW_BowRelease ? SW_BowRelease.Get() : (SW_WeaponImpact ? SW_WeaponImpact.Get() : MS_WeaponImpact.Get());
+	const bool bIsPlayer = ShooterActor && Cast<ATributeCharacter>(ShooterActor) &&
+	                       Cast<ATributeCharacter>(ShooterActor)->IsPlayerControlled();
+	const float PitchMult = (Archetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? 0.86f : 1.04f;
+	const bool bPlayed = DispatchSoundInternal(ECornucopiaAudioBucket::VoiceBowCraft, BowAsset, Location,
+	                                           /*bIs2D=*/bIsPlayer, /*VolumeMultiplier=*/bIsPlayer ? 0.90f : 0.72f,
+	                                           PitchMult, /*EstimatedDurationSec=*/0.40f, /*bUnstealable=*/false);
+	if (bPlayed)
+	{
+		++Stats.TotalBowReleasesPlayed;
+	}
+	return bPlayed;
+}
+
+bool UCornucopiaAudioSubsystem::PlayMatchStartCannon()
+{
+	LoadAudioAssetsIfNeeded();
+	USoundBase* StartAsset =
+	    SW_MatchStartCannon ? SW_MatchStartCannon.Get() : (SW_CannonBoom ? SW_CannonBoom.Get() : MS_CannonBoom.Get());
+	const bool bPlayed =
+	    DispatchSoundInternal(ECornucopiaAudioBucket::GlobalPriority, StartAsset, FVector::ZeroVector, /*bIs2D=*/true,
+	                          /*VolumeMultiplier=*/1.15f, /*PitchMultiplier=*/1.0f, /*EstimatedDurationSec=*/3.4f,
+	                          /*bUnstealable=*/true);
+	if (bPlayed)
+	{
+		++Stats.TotalMatchStartCannonsPlayed;
+	}
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("UCornucopiaAudioSubsystem::PlayMatchStartCannon Asset=%s | Played=%s | ActiveVoices=%d/%d"),
+	       *GetNameSafe(StartAsset), bPlayed ? TEXT("true") : TEXT("false"), ActiveVoices.Num(), MaxGlobalActiveVoices);
+	return bPlayed;
+}
+
+bool UCornucopiaAudioSubsystem::PlayCountdownTick(int32 SecondsRemaining)
+{
+	LoadAudioAssetsIfNeeded();
+	USoundBase* TickAsset = SW_CountdownTick ? SW_CountdownTick.Get() : MS_SponsorChime.Get();
+	const float PitchMult = (SecondsRemaining <= 1) ? 1.12f : ((SecondsRemaining == 2) ? 1.04f : 0.96f);
+	const bool bPlayed =
+	    DispatchSoundInternal(ECornucopiaAudioBucket::GlobalPriority, TickAsset, FVector::ZeroVector, /*bIs2D=*/true,
+	                          /*VolumeMultiplier=*/0.88f, PitchMult, /*EstimatedDurationSec=*/0.35f,
+	                          /*bUnstealable=*/true);
+	if (bPlayed)
+	{
+		++Stats.TotalCountdownTicksPlayed;
+	}
+	UE_LOG(LogCornucopia, Log, TEXT("UCornucopiaAudioSubsystem::PlayCountdownTick T-%ds | Asset=%s | Played=%s"),
+	       SecondsRemaining, *GetNameSafe(TickAsset), bPlayed ? TEXT("true") : TEXT("false"));
+	return bPlayed;
+}
+
 bool UCornucopiaAudioSubsystem::PlayCannonBoom(const FVector& DeathLocation, int32 VictimTributeId)
 {
 	LoadAudioAssetsIfNeeded();
-	// GlobalPriority: un-stealable 2D arena-wide elimination cannon boom (100% audible under 48-bot combat)
+	USoundBase* CannonAsset = SW_CannonBoom ? SW_CannonBoom.Get() : MS_CannonBoom.Get();
+	// GlobalPriority: un-stealable 2D arena-wide elimination cannon boom (100% audible under 48-bot combat & Shipping)
 	const bool bPlayed =
-	    DispatchSoundInternal(ECornucopiaAudioBucket::GlobalPriority, MS_CannonBoom, DeathLocation, /*bIs2D=*/true,
-	                          /*VolumeMultiplier=*/1.0f, /*PitchMultiplier=*/1.0f, /*EstimatedDurationSec=*/3.5f,
+	    DispatchSoundInternal(ECornucopiaAudioBucket::GlobalPriority, CannonAsset, DeathLocation, /*bIs2D=*/true,
+	                          /*VolumeMultiplier=*/1.15f, /*PitchMultiplier=*/1.0f, /*EstimatedDurationSec=*/3.5f,
 	                          /*bUnstealable=*/true);
 	if (bPlayed)
 	{
 		++Stats.TotalCannonBoomsPlayed;
 	}
 	UE_LOG(LogCornucopia, Log,
-	       TEXT("UCornucopiaAudioSubsystem::PlayCannonBoom Victim=%d | Played=%s | ActiveVoices=%d/%d"),
-	       VictimTributeId, bPlayed ? TEXT("true") : TEXT("false"), ActiveVoices.Num(), MaxGlobalActiveVoices);
+	       TEXT("UCornucopiaAudioSubsystem::PlayCannonBoom Victim=%d | Asset=%s | Played=%s | ActiveVoices=%d/%d"),
+	       VictimTributeId, *GetNameSafe(CannonAsset), bPlayed ? TEXT("true") : TEXT("false"), ActiveVoices.Num(),
+	       MaxGlobalActiveVoices);
 	return bPlayed;
 }
 
@@ -261,10 +341,11 @@ bool UCornucopiaAudioSubsystem::PlaySponsorChime(const FVector& Location, AActor
 	}
 
 	LoadAudioAssetsIfNeeded();
+	USoundBase* ChimeAsset = SW_SponsorChime ? SW_SponsorChime.Get() : MS_SponsorChime.Get();
 	// GlobalPriority: un-stealable Silver Parachute chime (100% audible under 48-bot combat)
 	const bool bPlayed =
-	    DispatchSoundInternal(ECornucopiaAudioBucket::GlobalPriority, MS_SponsorChime, Location, /*bIs2D=*/true,
-	                          /*VolumeMultiplier=*/0.92f, /*PitchMultiplier=*/1.0f, /*EstimatedDurationSec=*/2.8f,
+	    DispatchSoundInternal(ECornucopiaAudioBucket::GlobalPriority, ChimeAsset, Location, /*bIs2D=*/true,
+	                          /*VolumeMultiplier=*/0.96f, /*PitchMultiplier=*/1.0f, /*EstimatedDurationSec=*/2.8f,
 	                          /*bUnstealable=*/true);
 	if (bPlayed)
 	{
@@ -282,7 +363,8 @@ bool UCornucopiaAudioSubsystem::PlayHazardAmbience(const FVector& Location, AAct
 	}
 
 	LoadAudioAssetsIfNeeded();
-	return DispatchSoundInternal(ECornucopiaAudioBucket::AmbientHazards, MS_BiomeAmbience, Location, /*bIs2D=*/false,
+	USoundBase* AmbAsset = SW_BiomeAmbience ? SW_BiomeAmbience.Get() : MS_BiomeAmbience.Get();
+	return DispatchSoundInternal(ECornucopiaAudioBucket::AmbientHazards, AmbAsset, Location, /*bIs2D=*/false,
 	                             /*VolumeMultiplier=*/0.70f, /*PitchMultiplier=*/0.90f, /*EstimatedDurationSec=*/2.2f,
 	                             /*bUnstealable=*/false);
 }
@@ -303,7 +385,8 @@ void UCornucopiaAudioSubsystem::UpdateBiomeAmbienceForViewer(const FVector& View
 
 	LoadAudioAssetsIfNeeded();
 	const ECornucopiaSurfaceType Surface = SampleSurfaceTypeAtLocation(ViewerLocation);
-	DispatchSoundInternal(ECornucopiaAudioBucket::AmbientHazards, MS_BiomeAmbience, ViewerLocation, /*bIs2D=*/true,
+	USoundBase* AmbAsset = SW_BiomeAmbience ? SW_BiomeAmbience.Get() : MS_BiomeAmbience.Get();
+	DispatchSoundInternal(ECornucopiaAudioBucket::AmbientHazards, AmbAsset, ViewerLocation, /*bIs2D=*/true,
 	                      /*VolumeMultiplier=*/0.28f, /*PitchMultiplier=*/1.0f, /*EstimatedDurationSec=*/5.0f,
 	                      /*bUnstealable=*/false, FName(TEXT("BiomeIndex")), static_cast<int32>(Surface));
 }
@@ -388,6 +471,44 @@ USoundBase* UCornucopiaAudioSubsystem::GetMetaSoundAsset(FName CueKey) const
 	if (CueKey == FName(TEXT("MS_BiomeAmbience")))
 	{
 		return MS_BiomeAmbience;
+	}
+	return nullptr;
+}
+
+USoundBase* UCornucopiaAudioSubsystem::GetSoundWaveAsset(FName CueKey) const
+{
+	const_cast<UCornucopiaAudioSubsystem*>(this)->LoadAudioAssetsIfNeeded();
+	if (CueKey == FName(TEXT("SW_MatchStartCannon")))
+	{
+		return SW_MatchStartCannon;
+	}
+	if (CueKey == FName(TEXT("SW_CannonBoom")))
+	{
+		return SW_CannonBoom;
+	}
+	if (CueKey == FName(TEXT("SW_CountdownTick")))
+	{
+		return SW_CountdownTick;
+	}
+	if (CueKey == FName(TEXT("SW_SponsorChime")))
+	{
+		return SW_SponsorChime;
+	}
+	if (CueKey == FName(TEXT("SW_WeaponImpact")))
+	{
+		return SW_WeaponImpact;
+	}
+	if (CueKey == FName(TEXT("SW_BowRelease")))
+	{
+		return SW_BowRelease;
+	}
+	if (CueKey == FName(TEXT("SW_Footstep")))
+	{
+		return SW_Footstep;
+	}
+	if (CueKey == FName(TEXT("SW_BiomeAmbience")))
+	{
+		return SW_BiomeAmbience;
 	}
 	return nullptr;
 }
@@ -623,6 +744,13 @@ bool UCornucopiaAudioSubsystem::DispatchSoundInternal(ECornucopiaAudioBucket Buc
 			    UGameplayStatics::SpawnSound2D(World, SoundAsset, VolumeMultiplier, PitchMultiplier,
 			                                   /*StartTime=*/0.0f, Concurrency, /*bPersistAcrossLevelTransition=*/false,
 			                                   /*bAutoDestroy=*/true);
+			if (SpawnedComp && bUnstealable)
+			{
+				// Guarantee non-spatialized GlobalPriority cannons/gongs/chimes bypass distance attenuation and play
+				// cleanly
+				SpawnedComp->bIsUISound = true;
+				SpawnedComp->bAllowSpatialization = false;
+			}
 		}
 		else
 		{

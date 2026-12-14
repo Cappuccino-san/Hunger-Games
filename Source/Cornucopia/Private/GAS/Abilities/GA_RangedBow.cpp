@@ -1,12 +1,12 @@
 #include "GAS/Abilities/GA_RangedBow.h"
 #include "AI/TributeAIController.h"
 #include "Arena/LootPickupActor.h"
+#include "Audio/CornucopiaAudioSubsystem.h"
 #include "Camera/CameraComponent.h"
 #include "Character/BallisticProjectile.h"
 #include "Character/TributeCharacter.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
-#include "DrawDebugHelpers.h"
 #include "Engine/World.h"
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
@@ -133,29 +133,11 @@ void UGA_RangedBow::TickBowDraw(float DeltaSeconds)
 		ASC->ApplyInstantVitalDelta(0.0f, -DrainNow, 0.0f, 0.0f, 0.0f, 0.0f);
 	}
 
-	// Compute deterministic ballistic trajectory preview
+	// Compute deterministic shipping-safe ballistic trajectory preview (rendered via Slate HUD in all builds)
 	FVector LaunchOrigin = FVector::ZeroVector;
 	const FVector LaunchVel = ComputeLaunchOriginAndVelocity(Tribute, CurrentDrawAlpha, LaunchOrigin);
 	CachedTrajectoryPreview =
-	    ACornucopiaProjectile::ComputeTrajectoryPreviewPoints(LaunchOrigin, LaunchVel, 1.0f, 0.06f, 18);
-
-#if !UE_BUILD_SHIPPING
-	if (UWorld* World = GetWorld())
-	{
-		if (Tribute->IsPlayerControlled() && CachedTrajectoryPreview.Num() >= 2)
-		{
-			const FColor ArcColor =
-			    (DrawElapsedSeconds >= EffectiveFullDrawSeconds)
-			        ? FColor(255, 210, 60)
-			        : ((DrawElapsedSeconds >= MinDrawTimeSeconds) ? FColor(120, 220, 255) : FColor(160, 160, 160));
-			for (int32 i = 0; i + 1 < CachedTrajectoryPreview.Num(); ++i)
-			{
-				DrawDebugLine(World, CachedTrajectoryPreview[i], CachedTrajectoryPreview[i + 1], ArcColor, false, 0.0f,
-				              0, 1.4f);
-			}
-		}
-	}
-#endif
+	    ACornucopiaProjectile::ComputeTrajectoryPreviewPoints(LaunchOrigin, LaunchVel, 1.0f, 0.055f, 24);
 
 	// Auto-release (or cancel) if stamina is exhausted while holding draw
 	if (Attrs->GetStamina() <= KINDA_SMALL_NUMBER || ASC->HasMatchingGameplayTag(CornucopiaTags::State_Exhausted))
@@ -164,13 +146,20 @@ void UGA_RangedBow::TickBowDraw(float DeltaSeconds)
 	}
 }
 
-FVector UGA_RangedBow::ComputeLaunchOriginAndVelocity(const ATributeCharacter* Tribute, float DrawAlpha,
-                                                      FVector& OutLaunchOrigin) const
+FVector UGA_RangedBow::ComputeLaunchOriginAndVelocityForTribute(const ATributeCharacter* Tribute,
+                                                                ECornucopiaWeaponArchetype Archetype, float DrawAlpha,
+                                                                FVector& OutLaunchOrigin)
 {
+	if (!Tribute)
+	{
+		OutLaunchOrigin = FVector::ZeroVector;
+		return FVector::ForwardVector * BowMinSpeedCmPerSec;
+	}
+
 	const float MinSpeed =
-	    (ActiveArchetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? SlingMinSpeedCmPerSec : BowMinSpeedCmPerSec;
-	const float FullSpeed = (ActiveArchetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? SlingFullSpeedCmPerSec
-	                                                                                         : BowFullSpeedCmPerSec;
+	    (Archetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? SlingMinSpeedCmPerSec : BowMinSpeedCmPerSec;
+	const float FullSpeed =
+	    (Archetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? SlingFullSpeedCmPerSec : BowFullSpeedCmPerSec;
 	const float LaunchSpeed = FMath::Lerp(MinSpeed, FullSpeed, FMath::Clamp(DrawAlpha, 0.0f, 1.0f));
 
 	const FRotator AimRot = Tribute->GetBaseAimRotation();
@@ -198,7 +187,7 @@ FVector UGA_RangedBow::ComputeLaunchOriginAndVelocity(const ATributeCharacter* T
 			ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
 
 			FVector TargetPoint = CamEnd;
-			if (const UWorld* World = GetWorld())
+			if (const UWorld* World = Tribute->GetWorld())
 			{
 				TArray<FHitResult> CamHits;
 				if (World->LineTraceMultiByObjectType(CamHits, CamStart, CamEnd, ObjParams, Params))
@@ -229,6 +218,12 @@ FVector UGA_RangedBow::ComputeLaunchOriginAndVelocity(const ATributeCharacter* T
 	}
 
 	return AimDirection * LaunchSpeed;
+}
+
+FVector UGA_RangedBow::ComputeLaunchOriginAndVelocity(const ATributeCharacter* Tribute, float DrawAlpha,
+                                                      FVector& OutLaunchOrigin) const
+{
+	return ComputeLaunchOriginAndVelocityForTribute(Tribute, ActiveArchetype, DrawAlpha, OutLaunchOrigin);
 }
 
 void UGA_RangedBow::FireBallisticProjectile(ATributeCharacter* Tribute)
@@ -275,6 +270,10 @@ void UGA_RangedBow::FireBallisticProjectile(ATributeCharacter* Tribute)
 
 	Tribute->PlayWeaponDrawMontage(ActiveArchetype, /*bRelease=*/true);
 	Tribute->NotifyBowShotReleased();
+	if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+	{
+		AudioSub->PlayBowRelease(LaunchOrigin, Tribute, ActiveArchetype);
+	}
 	ATributeAIController::ReportTributeNoiseEvent(Tribute, FName(TEXT("BowShot")),
 	                                              ATributeAIController::RangedActionNoiseRadiusCm, 1.0f);
 	if (UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent())

@@ -12,7 +12,10 @@ clean project-owned Git LFS assets under /Game/Cornucopia/Character/ with ZERO r
   - /Game/Cornucopia/Character/TutorialTPP_PhysicsAsset
   - /Game/Cornucopia/Character/Tutorial_Idle
   - /Game/Cornucopia/Character/Tutorial_Walk_Fwd
-  - /Game/Cornucopia/Character/M_TributeCharacter (bUsedWithSkeletalMesh=True, BodyColor param for MID tinting)
+  - /Game/Cornucopia/Character/M_TributeCharacter (multi-tone tactical PBR arena uniform material,
+      bUsedWithSkeletalMesh=True, BodyColor param for zero-hitch ally/enemy MID tinting)
+  - /Game/Cornucopia/Character/M_TributeGear (vertex-color + PBR Metallic/Roughness/Fresnel material
+      for bone-attached arena uniform gear and sculpted 3D tribute tokens)
 
 Also ensures /Game/Cornucopia/Materials/M_BloodDecal (cooked DeferredDecal blood splatter material) exists.
 """
@@ -58,9 +61,15 @@ def _create_expr(mat: unreal.Material, expr_class, x: int, y: int):
 def build_tribute_character_material() -> unreal.Material:
     """
     Creates /Game/Cornucopia/Character/M_TributeCharacter:
-      - Opaque DefaultLit material with bUsedWithSkeletalMesh=True
-      - Exposes VectorParameter 'BodyColor' (default neutral tactical slate) for zero-hitch
-        UMaterialInstanceDynamic ally (green) / enemy (red) / dead (grey) tinting.
+      - Multi-tone tactical Hunger Games arena jumpsuit/jacket PBR material (bUsedWithSkeletalMesh=True).
+      - Uses PreSkinnedLocalPosition so anatomical zones stay 100% locked across idle/sprint/combat/ragdoll:
+          * Boots (Z < 44 cm): dark matte tactical boots
+          * Trousers (44..112 cm): matte carbon-charcoal tactical undersuit with knee-pad shading
+          * Arena Jacket (112..164 cm): structured district/ally/enemy colored jacket (`BodyColor`)
+            with dark raglan sleeves/underarms, woven technical fabric micro-grain, and chest seam depth
+          * Ballistic Neck Gaiter (164..170 cm): dark matte undersuit
+          * Head (Z >= 170 cm): muted realistic skin/face zone + dark tactical cap/hair crown (never neon plastic)
+      - Exposes VectorParameter 'BodyColor' for zero-hitch ally (green) / enemy (red) / dead (grey) MID tinting.
       - Zero references to /Engine/Tutorial/ or /Engine/Editor*.
     """
     _ensure_directory(DST_CHAR_DIR)
@@ -87,42 +96,203 @@ def build_tribute_character_material() -> unreal.Material:
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
     mat.set_editor_property("used_with_skeletal_mesh", True)
 
-    # Neutral tactical mannequin base color (local player stays clean slate-silver; bots tint via MID)
-    body_color = _create_expr(mat, unreal.MaterialExpressionVectorParameter, -420, -120)
+    # Primary jacket/alliance color (player stays neutral tactical slate-blue; bots tint Green/Red/Grey via MID)
+    body_color = _create_expr(mat, unreal.MaterialExpressionVectorParameter, -760, -240)
     body_color.set_editor_property("parameter_name", "BodyColor")
-    body_color.set_editor_property("default_value", unreal.LinearColor(0.32, 0.36, 0.40, 1.0))
+    body_color.set_editor_property("default_value", unreal.LinearColor(0.20, 0.25, 0.30, 1.0))
 
-    # Subtle Fresnel rim darkening/highlight so limbs & silhouette read crisply in daylight and shade
-    fresnel = _create_expr(mat, unreal.MaterialExpressionFresnel, -420, 80)
-    fresnel.set_editor_property("exponent", 3.5)
+    undersuit_color = _create_expr(mat, unreal.MaterialExpressionVectorParameter, -760, -60)
+    undersuit_color.set_editor_property("parameter_name", "UndersuitColor")
+    undersuit_color.set_editor_property("default_value", unreal.LinearColor(0.055, 0.062, 0.072, 1.0))
+
+    accent_color = _create_expr(mat, unreal.MaterialExpressionVectorParameter, -760, 120)
+    accent_color.set_editor_property("parameter_name", "AccentColor")
+    accent_color.set_editor_property("default_value", unreal.LinearColor(0.68, 0.54, 0.26, 1.0))
+
+    pre_skinned_pos = _create_expr(mat, unreal.MaterialExpressionPreSkinnedPosition, -760, 300)
+
+    fresnel = _create_expr(mat, unreal.MaterialExpressionFresnel, -760, 420)
+    fresnel.set_editor_property("exponent", 3.2)
     fresnel.set_editor_property("base_reflect_fraction", 0.04)
 
-    rim_scale = _create_expr(mat, unreal.MaterialExpressionConstant, -420, 210)
-    rim_scale.set_editor_property("r", 0.14)
+    # HLSL multi-zone tactical uniform base color shader
+    def _make_input(name: str):
+        ci = unreal.CustomInput()
+        ci.set_editor_property("input_name", name)
+        return ci
 
-    rim_mul = _create_expr(mat, unreal.MaterialExpressionMultiply, -220, 120)
+    color_custom = _create_expr(mat, unreal.MaterialExpressionCustom, -360, -80)
+    color_custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    color_custom.set_editor_property("description", "TributeMultiToneUniformColor")
+    color_custom.set_editor_property(
+        "inputs",
+        [
+            _make_input("BodyCol"),
+            _make_input("UnderCol"),
+            _make_input("AccentCol"),
+            _make_input("LocalPos"),
+            _make_input("Rim"),
+        ],
+    )
+    color_custom.set_editor_property(
+        "code",
+        (
+            "float3 p = LocalPos;\n"
+            "float z = p.z;\n"
+            "float absX = abs(p.x);\n"
+            "float weave = 0.94 + 0.06 * sin(p.x * 1.9 + p.z * 2.2) * cos(p.y * 1.9 - p.z * 1.6);\n"
+            "float3 bootCol = float3(0.036, 0.038, 0.042);\n"
+            "float3 kneeCol = float3(0.032, 0.036, 0.042);\n"
+            "float3 skinCol = float3(0.42, 0.31, 0.25);\n"
+            "float3 hairCol = float3(0.055, 0.052, 0.050);\n"
+            "float3 col = UnderCol * weave;\n"
+            "// Combat boots (Z < 44 cm)\n"
+            "float bootMask = 1.0 - smoothstep(40.0, 46.0, z);\n"
+            "col = lerp(col, bootCol, bootMask);\n"
+            "// Knee armor pads (Z = 52..68 cm)\n"
+            "float kneeMask = smoothstep(50.0, 54.0, z) * (1.0 - smoothstep(64.0, 68.0, z));\n"
+            "col = lerp(col, kneeCol, kneeMask * 0.75);\n"
+            "// Structured arena jacket (Z = 112..164 cm) with dark technical side/forearm panels\n"
+            "float jacketZ = smoothstep(109.0, 114.0, z) * (1.0 - smoothstep(162.0, 166.0, z));\n"
+            "float sleeveFade = 1.0 - smoothstep(28.0, 44.0, absX);\n"
+            "float chestSeam = 0.90 + 0.10 * smoothstep(3.0, 6.5, absX);\n"
+            "float3 jacketBase = BodyCol * weave * chestSeam;\n"
+            "float3 sleeveCol = lerp(UnderCol * 1.15, BodyCol * 0.65, 0.45) * weave;\n"
+            "float3 upperBody = lerp(sleeveCol, jacketBase, sleeveFade);\n"
+            "// Subtle high-contrast shoulder/collar trim stripe around Z = 156..162 cm\n"
+            "float trimMask = smoothstep(155.0, 157.0, z) * (1.0 - smoothstep(161.0, 163.0, z)) * sleeveFade;\n"
+            "upperBody = lerp(upperBody, lerp(BodyCol * 1.25, AccentCol, 0.35), trimMask * 0.45);\n"
+            "col = lerp(col, upperBody, jacketZ);\n"
+            "// Ballistic neck gaiter (Z = 164..170 cm)\n"
+            "float neckMask = smoothstep(163.0, 166.0, z) * (1.0 - smoothstep(169.5, 172.0, z));\n"
+            "col = lerp(col, UnderCol * 0.85, neckMask);\n"
+            "// Realistic muted face + dark tactical hair/helmet crown (Z >= 171 cm)\n"
+            "float headMask = smoothstep(170.0, 173.0, z);\n"
+            "float crownMask = saturate(smoothstep(181.0, 184.5, z) + (1.0 - smoothstep(-1.5, 2.5, p.y)) * smoothstep(174.0, 177.0, z));\n"
+            "float3 headCol = lerp(skinCol, hairCol, crownMask);\n"
+            "col = lerp(col, headCol, headMask);\n"
+            "// Subtle Fresnel rim for silhouette readability in sunlit clearings and pine shade\n"
+            "col += lerp(float3(0.08, 0.09, 0.11), BodyCol * 0.25, jacketZ) * Rim;\n"
+            "return col;"
+        ),
+    )
+    unreal.MaterialEditingLibrary.connect_material_expressions(body_color, "", color_custom, "BodyCol")
+    unreal.MaterialEditingLibrary.connect_material_expressions(undersuit_color, "", color_custom, "UnderCol")
+    unreal.MaterialEditingLibrary.connect_material_expressions(accent_color, "", color_custom, "AccentCol")
+    unreal.MaterialEditingLibrary.connect_material_expressions(pre_skinned_pos, "", color_custom, "LocalPos")
+    unreal.MaterialEditingLibrary.connect_material_expressions(fresnel, "", color_custom, "Rim")
+
+    # Zone-aware roughness contrast (matte cloth/undersuit vs satin technical jacket vs subtle trim sheen)
+    rough_custom = _create_expr(mat, unreal.MaterialExpressionCustom, -360, 200)
+    rough_custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    rough_custom.set_editor_property("description", "TributeMultiToneRoughness")
+    rough_custom.set_editor_property("inputs", [_make_input("LocalPos"), _make_input("BaseRough")])
+    rough_custom.set_editor_property(
+        "code",
+        (
+            "float z = LocalPos.z;\n"
+            "float r = 0.80;\n"
+            "float jacketZ = smoothstep(109.0, 114.0, z) * (1.0 - smoothstep(162.0, 166.0, z));\n"
+            "r = lerp(r, clamp(BaseRough, 0.35, 0.85), jacketZ);\n"
+            "float bootMask = 1.0 - smoothstep(40.0, 46.0, z);\n"
+            "r = lerp(r, 0.62, bootMask);\n"
+            "float headMask = smoothstep(170.0, 173.0, z);\n"
+            "r = lerp(r, 0.68, headMask);\n"
+            "return r;"
+        ),
+    )
+
+    roughness = _create_expr(mat, unreal.MaterialExpressionScalarParameter, -640, 260)
+    roughness.set_editor_property("parameter_name", "Roughness")
+    roughness.set_editor_property("default_value", 0.58)
+    unreal.MaterialEditingLibrary.connect_material_expressions(pre_skinned_pos, "", rough_custom, "LocalPos")
+    unreal.MaterialEditingLibrary.connect_material_expressions(roughness, "", rough_custom, "BaseRough")
+
+    metallic = _create_expr(mat, unreal.MaterialExpressionScalarParameter, -360, 360)
+    metallic.set_editor_property("parameter_name", "Metallic")
+    metallic.set_editor_property("default_value", 0.08)
+
+    unreal.MaterialEditingLibrary.connect_material_property(color_custom, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    unreal.MaterialEditingLibrary.connect_material_property(metallic, "", unreal.MaterialProperty.MP_METALLIC)
+    unreal.MaterialEditingLibrary.connect_material_property(rough_custom, "", unreal.MaterialProperty.MP_ROUGHNESS)
+
+    unreal.MaterialEditingLibrary.recompile_material(mat)
+    unreal.EditorAssetLibrary.save_loaded_asset(mat, only_if_is_dirty=False)
+    unreal.log(f"[StageCharacter] Built multi-tone tactical skeletal material: {mat_path} (bUsedWithSkeletalMesh=True)")
+    return mat
+
+
+def build_tribute_gear_material() -> unreal.Material:
+    """
+    Creates /Game/Cornucopia/Character/M_TributeGear:
+      - PBR DefaultLit material for bone-attached tribute uniform accessories & sculpted 3D tokens.
+      - Multiplies VertexColor * TintColor + subtle Fresnel rim so a single material slot can render
+        rich multi-tone leather/kevlar/wood/metallic gear & tokens with minimal draw calls.
+      - Exposes VectorParameter 'TintColor' (default white) and ScalarParameters 'Metallic' & 'Roughness'.
+    """
+    _ensure_directory(DST_CHAR_DIR)
+    mat_name = "M_TributeGear"
+    mat_path = f"{DST_CHAR_DIR}/{mat_name}"
+
+    existing = (
+        unreal.EditorAssetLibrary.load_asset(mat_path)
+        if unreal.EditorAssetLibrary.does_asset_exist(mat_path)
+        else None
+    )
+    if existing is not None and isinstance(existing, unreal.Material):
+        mat = existing
+        unreal.MaterialEditingLibrary.delete_all_material_expressions(mat)
+    else:
+        asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
+        factory = unreal.MaterialFactoryNew()
+        mat = asset_tools.create_asset(mat_name, DST_CHAR_DIR, unreal.Material, factory)
+    if mat is None:
+        raise RuntimeError(f"Failed to create/load {mat_path}")
+
+    mat.set_editor_property("material_domain", unreal.MaterialDomain.MD_SURFACE)
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+
+    vcol = _create_expr(mat, unreal.MaterialExpressionVertexColor, -520, -180)
+    tint = _create_expr(mat, unreal.MaterialExpressionVectorParameter, -520, 0)
+    tint.set_editor_property("parameter_name", "TintColor")
+    tint.set_editor_property("default_value", unreal.LinearColor(1.0, 1.0, 1.0, 1.0))
+
+    base_mul = _create_expr(mat, unreal.MaterialExpressionMultiply, -280, -100)
+    unreal.MaterialEditingLibrary.connect_material_expressions(vcol, "", base_mul, "A")
+    unreal.MaterialEditingLibrary.connect_material_expressions(tint, "", base_mul, "B")
+
+    fresnel = _create_expr(mat, unreal.MaterialExpressionFresnel, -520, 180)
+    fresnel.set_editor_property("exponent", 3.6)
+    fresnel.set_editor_property("base_reflect_fraction", 0.05)
+
+    rim_scale = _create_expr(mat, unreal.MaterialExpressionScalarParameter, -520, 300)
+    rim_scale.set_editor_property("parameter_name", "RimIntensity")
+    rim_scale.set_editor_property("default_value", 0.10)
+
+    rim_mul = _create_expr(mat, unreal.MaterialExpressionMultiply, -280, 180)
     unreal.MaterialEditingLibrary.connect_material_expressions(fresnel, "", rim_mul, "A")
     unreal.MaterialEditingLibrary.connect_material_expressions(rim_scale, "", rim_mul, "B")
 
-    final_color = _create_expr(mat, unreal.MaterialExpressionAdd, -60, -40)
-    unreal.MaterialEditingLibrary.connect_material_expressions(body_color, "", final_color, "A")
-    unreal.MaterialEditingLibrary.connect_material_expressions(rim_mul, "", final_color, "B")
+    final_col = _create_expr(mat, unreal.MaterialExpressionAdd, -80, -40)
+    unreal.MaterialEditingLibrary.connect_material_expressions(base_mul, "", final_col, "A")
+    unreal.MaterialEditingLibrary.connect_material_expressions(rim_mul, "", final_col, "B")
 
-    metallic = _create_expr(mat, unreal.MaterialExpressionScalarParameter, -260, 280)
+    metallic = _create_expr(mat, unreal.MaterialExpressionScalarParameter, -280, 320)
     metallic.set_editor_property("parameter_name", "Metallic")
-    metallic.set_editor_property("default_value", 0.12)
+    metallic.set_editor_property("default_value", 0.18)
 
-    roughness = _create_expr(mat, unreal.MaterialExpressionScalarParameter, -260, 380)
+    roughness = _create_expr(mat, unreal.MaterialExpressionScalarParameter, -280, 420)
     roughness.set_editor_property("parameter_name", "Roughness")
     roughness.set_editor_property("default_value", 0.56)
 
-    unreal.MaterialEditingLibrary.connect_material_property(final_color, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    unreal.MaterialEditingLibrary.connect_material_property(final_col, "", unreal.MaterialProperty.MP_BASE_COLOR)
     unreal.MaterialEditingLibrary.connect_material_property(metallic, "", unreal.MaterialProperty.MP_METALLIC)
     unreal.MaterialEditingLibrary.connect_material_property(roughness, "", unreal.MaterialProperty.MP_ROUGHNESS)
 
     unreal.MaterialEditingLibrary.recompile_material(mat)
     unreal.EditorAssetLibrary.save_loaded_asset(mat, only_if_is_dirty=False)
-    unreal.log(f"[StageCharacter] Built cooked skeletal material: {mat_path} (bUsedWithSkeletalMesh=True)")
+    unreal.log(f"[StageCharacter] Built cooked PBR gear/token material: {mat_path}")
     return mat
 
 
@@ -213,41 +383,38 @@ def build_blood_decal_material() -> unreal.Material:
     return mat
 
 
-def _clear_preview_mesh_references(asset) -> None:
-    """Clear or retarget any preview skeletal mesh soft/hard refs pointing to /Engine/Tutorial/."""
-    for prop in ("preview_skeletal_mesh", "preview_mesh"):
-        try:
-            val = asset.get_editor_property(prop)
-            if val is not None:
-                asset.set_editor_property(prop, None)
-        except Exception:
-            pass
-
-
 def stage_character_assets() -> None:
     _ensure_directory(DST_CHAR_DIR)
 
-    # 1. Build clean project-owned skeletal mesh material (bUsedWithSkeletalMesh=True)
+    # 1. Build clean project-owned multi-tone skeletal & gear PBR materials
     char_mat = build_tribute_character_material()
+    gear_mat = build_tribute_gear_material()
 
-    # 2. Duplicate core assets into /Game/Cornucopia/Character/
-    new_skel = _duplicate_clean(
+    # 2. Reuse already-staged TutorialTPP assets if present (or duplicate from /Engine/Tutorial/ on first setup)
+    def _load_or_duplicate(src_path: str, dst_path: str):
+        if unreal.EditorAssetLibrary.does_asset_exist(dst_path):
+            loaded = unreal.EditorAssetLibrary.load_asset(dst_path)
+            if loaded is not None:
+                return loaded
+        return _duplicate_clean(src_path, dst_path)
+
+    new_skel = _load_or_duplicate(
         f"{SRC_CHAR_DIR}/TutorialTPP_Skeleton",
         f"{DST_CHAR_DIR}/TutorialTPP_Skeleton",
     )
-    new_mesh = _duplicate_clean(
+    new_mesh = _load_or_duplicate(
         f"{SRC_CHAR_DIR}/TutorialTPP",
         f"{DST_CHAR_DIR}/TutorialTPP",
     )
-    new_phys = _duplicate_clean(
+    new_phys = _load_or_duplicate(
         f"{SRC_CHAR_DIR}/TutorialTPP_PhysicsAsset",
         f"{DST_CHAR_DIR}/TutorialTPP_PhysicsAsset",
     )
-    new_idle = _duplicate_clean(
+    new_idle = _load_or_duplicate(
         f"{SRC_CHAR_DIR}/Tutorial_Idle",
         f"{DST_CHAR_DIR}/Tutorial_Idle",
     )
-    new_walk = _duplicate_clean(
+    new_walk = _load_or_duplicate(
         f"{SRC_CHAR_DIR}/Tutorial_Walk_Fwd",
         f"{DST_CHAR_DIR}/Tutorial_Walk_Fwd",
     )
@@ -260,7 +427,7 @@ def stage_character_assets() -> None:
         raise RuntimeError("ATributeCharacter.editor_retarget_staged_character_assets returned False")
 
     # Save all assets (two passes so cross-package fixups flush cleanly)
-    all_assets = [char_mat, new_skel, new_phys, new_mesh, new_idle, new_walk]
+    all_assets = [char_mat, gear_mat, new_skel, new_phys, new_mesh, new_idle, new_walk]
     for asset in all_assets:
         unreal.EditorAssetLibrary.save_loaded_asset(asset, only_if_is_dirty=False)
 
@@ -295,18 +462,9 @@ def stage_character_assets() -> None:
             + "\n  ".join(violations)
         )
 
-    # 6. Verify required weapon hand bones exist on staged skeleton
-    ref_skel_bones = []
-    try:
-        # Check bone indices via skeletal mesh or skeleton
-        skel_bones = new_mesh.get_editor_property("skeleton")
-        unreal.log(f"[StageCharacter] Staged TutorialTPP skeleton: {skel_bones.get_path_name()}")
-    except Exception as exc:
-        unreal.log_warning(f"[StageCharacter] Could not inspect skeleton property: {exc}")
-
     unreal.log(
-        "[StageCharacter] SUCCESS: All /Game/Cornucopia/Character/ assets and M_BloodDecal staged cleanly "
-        "with ZERO /Engine/Tutorial or /Engine/Editor dependencies."
+        "[StageCharacter] SUCCESS: All /Game/Cornucopia/Character/ assets (incl. M_TributeCharacter & M_TributeGear) "
+        "and M_BloodDecal staged cleanly with ZERO /Engine/Tutorial or /Engine/Editor dependencies."
     )
 
 

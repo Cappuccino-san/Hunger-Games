@@ -33,11 +33,13 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "GAS/TributeTokenComponent.h"
 #include "Misc/App.h"
 #include "PCGGraph.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundConcurrency.h"
+#include "Sound/SoundWave.h"
 
 namespace
 {
@@ -429,7 +431,27 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM4AudioConcurrencyAndMetaSoundsTest,
 
 bool FCornucopiaM4AudioConcurrencyAndMetaSoundsTest::RunTest(const FString& /*Parameters*/)
 {
-	// 1. Verify all 5 MetaSoundSource assets and 4 USoundConcurrency + 1 USoundAttenuation assets load cleanly
+	// 1. Verify all 8 cooked PCM USoundWaves, 5 MetaSoundSource assets, 4 USoundConcurrency & 1 USoundAttenuation load
+	const TCHAR* SoundWavePaths[8] = {UCornucopiaAudioSubsystem::MatchStartCannonSoundWavePath,
+	                                  UCornucopiaAudioSubsystem::CannonBoomSoundWavePath,
+	                                  UCornucopiaAudioSubsystem::CountdownTickSoundWavePath,
+	                                  UCornucopiaAudioSubsystem::SponsorChimeSoundWavePath,
+	                                  UCornucopiaAudioSubsystem::WeaponImpactSoundWavePath,
+	                                  UCornucopiaAudioSubsystem::BowReleaseSoundWavePath,
+	                                  UCornucopiaAudioSubsystem::FootstepSoundWavePath,
+	                                  UCornucopiaAudioSubsystem::BiomeAmbienceSoundWavePath};
+	for (const TCHAR* Path : SoundWavePaths)
+	{
+		USoundWave* LoadedSW = LoadObject<USoundWave>(nullptr, Path);
+		TestNotNull(FString::Printf(TEXT("Cooked USoundWave loads cleanly: %s"), Path), LoadedSW);
+		if (LoadedSW)
+		{
+			TestTrue(
+			    FString::Printf(TEXT("Cooked USoundWave has positive duration: %s (%.2fs)"), Path, LoadedSW->Duration),
+			    LoadedSW->Duration > 0.1f);
+		}
+	}
+
 	const TCHAR* MetaSoundPaths[5] = {
 	    UCornucopiaAudioSubsystem::FootstepsMetaSoundPath, UCornucopiaAudioSubsystem::WeaponImpactMetaSoundPath,
 	    UCornucopiaAudioSubsystem::CannonBoomMetaSoundPath, UCornucopiaAudioSubsystem::SponsorChimeMetaSoundPath,
@@ -511,17 +533,25 @@ bool FCornucopiaM4AudioConcurrencyAndMetaSoundsTest::RunTest(const FString& /*Pa
 	         SaturatedStats.ActiveTotalVoices <= UCornucopiaAudioSubsystem::MaxGlobalActiveVoices &&
 	             SaturatedStats.PeakTotalVoices <= UCornucopiaAudioSubsystem::MaxGlobalActiveVoices);
 
-	// 3. Under saturation, Cannon Boom & Sponsor Chime MUST remain 100% audible (un-stealable GlobalPriority)
-	TestTrue(TEXT("MS_CannonBoom plays 100% audibly under 48-bot saturation"),
+	// 3. Under saturation, Match Start Cannon, Cannon Boom & Sponsor Chime MUST remain 100% audible (GlobalPriority)
+	TestNotNull(TEXT("Subsystem exposes loaded SW_MatchStartCannon"),
+	            AudioSub->GetSoundWaveAsset(FName(TEXT("SW_MatchStartCannon"))));
+	TestNotNull(TEXT("Subsystem exposes loaded SW_CannonBoom"),
+	            AudioSub->GetSoundWaveAsset(FName(TEXT("SW_CannonBoom"))));
+	TestTrue(TEXT("SW_MatchStartCannon plays 100% audibly under 48-bot saturation"), AudioSub->PlayMatchStartCannon());
+	TestTrue(TEXT("SW_CountdownTick plays 100% audibly under 48-bot saturation"), AudioSub->PlayCountdownTick(3));
+	TestTrue(TEXT("SW_CannonBoom plays 100% audibly under 48-bot saturation"),
 	         AudioSub->PlayCannonBoom(FVector(4000.0f, 2000.0f, 100.0f), 17));
-	TestTrue(TEXT("MS_SponsorChime plays 100% audibly under 48-bot saturation"),
+	TestTrue(TEXT("SW_SponsorChime plays 100% audibly under 48-bot saturation"),
 	         AudioSub->PlaySponsorChime(FVector(-3000.0f, 1500.0f, 100.0f), ActiveBot));
 
 	const FCornucopiaAudioStats PriorityStats = AudioSub->GetAudioStats();
+	TestEqual(TEXT("MatchStartCannon recorded in stats"), PriorityStats.TotalMatchStartCannonsPlayed, 1);
+	TestEqual(TEXT("CountdownTick recorded in stats"), PriorityStats.TotalCountdownTicksPlayed, 1);
 	TestEqual(TEXT("CannonBoom recorded in stats"), PriorityStats.TotalCannonBoomsPlayed, 1);
 	TestEqual(TEXT("SponsorChime recorded in stats"), PriorityStats.TotalSponsorChimesPlayed, 1);
-	TestTrue(TEXT("GlobalPriority voices active (2) and total still <= 32"),
-	         PriorityStats.ActiveGlobalPriorityVoices == 2 &&
+	TestTrue(TEXT("GlobalPriority voices active (4) and total still <= 32"),
+	         PriorityStats.ActiveGlobalPriorityVoices == 4 &&
 	             PriorityStats.ActiveTotalVoices <= UCornucopiaAudioSubsystem::MaxGlobalActiveVoices);
 
 	// 4. Verify Tier-2 offscreen bots emit ZERO audio assets
@@ -865,6 +895,8 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 	    LoadObject<UAnimSequence>(nullptr, TEXT("/Game/Cornucopia/Character/Tutorial_Walk_Fwd.Tutorial_Walk_Fwd"));
 	UMaterialInterface* CharMatIface = LoadObject<UMaterialInterface>(
 	    nullptr, TEXT("/Game/Cornucopia/Character/M_TributeCharacter.M_TributeCharacter"));
+	UMaterialInterface* GearMatIface =
+	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cornucopia/Character/M_TributeGear.M_TributeGear"));
 	UMaterialInterface* BloodDecalIface =
 	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cornucopia/Materials/M_BloodDecal.M_BloodDecal"));
 
@@ -874,8 +906,10 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 	TestNotNull(TEXT("Cooked Tutorial_Idle AnimSequence loads"), CookedIdle);
 	TestNotNull(TEXT("Cooked Tutorial_Walk_Fwd AnimSequence loads"), CookedWalk);
 	TestNotNull(TEXT("Cooked M_TributeCharacter loads"), CharMatIface);
+	TestNotNull(TEXT("Cooked M_TributeGear loads"), GearMatIface);
 	TestNotNull(TEXT("Cooked M_BloodDecal loads"), BloodDecalIface);
-	if (!CookedMesh || !CookedSkel || !CookedPhys || !CookedIdle || !CookedWalk || !CharMatIface || !BloodDecalIface)
+	if (!CookedMesh || !CookedSkel || !CookedPhys || !CookedIdle || !CookedWalk || !CharMatIface || !GearMatIface ||
+	    !BloodDecalIface)
 	{
 		return false;
 	}
@@ -915,6 +949,7 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 	    TEXT("/Game/Cornucopia/Character/Tutorial_Idle"),
 	    TEXT("/Game/Cornucopia/Character/Tutorial_Walk_Fwd"),
 	    TEXT("/Game/Cornucopia/Character/M_TributeCharacter"),
+	    TEXT("/Game/Cornucopia/Character/M_TributeGear"),
 	    TEXT("/Game/Cornucopia/Materials/M_BloodDecal"),
 	};
 	int32 ForbiddenDeps = 0;
@@ -978,6 +1013,62 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 	{
 		TestFalse(TEXT("FallbackBodyMesh is hidden whenever skeletal mesh is loaded"),
 		          Tribute->GetFallbackBodyMesh()->IsVisible());
+	}
+
+	// 4. Verify bone-attached tribute uniform accessories (vest/collar, belt, 2 bracers, headgear)
+	TestTrue(TEXT("ATributeCharacter mounts all 5 bone-attached tactical uniform accessories"),
+	         Tribute->HasTributeUniformAccessories());
+	TestEqual(TEXT("Uniform accessory count == 5"), Tribute->GetUniformAccessoryCount(), 5);
+
+	// 5. Verify all 8 sculpted 3D tokens attach cleanly outside torso/wrist/belt surface with distinct geometry
+	if (UTributeTokenComponent* TokenComp = Tribute->GetTokenComponent())
+	{
+		TSet<int32> DistinctTriCounts;
+		const TArray<FNamedTributeTokenEntry> Tokens = UTributeTokenComponent::GetAvailableTokens();
+		TestEqual(TEXT("All 8 tribute tokens available for visual attachment audit"), Tokens.Num(), 8);
+		for (const FNamedTributeTokenEntry& Entry : Tokens)
+		{
+			TestTrue(FString::Printf(TEXT("EquipTributeToken(%s) succeeded"), *Entry.TokenId.ToString()),
+			         Tribute->EquipTributeToken(Entry.TokenId));
+			TestTrue(FString::Printf(TEXT("%s charm visual attached"), *Entry.TokenId.ToString()),
+			         TokenComp->IsCharmVisualAttached());
+			const int32 Tris = TokenComp->GetCharmTriangleCount();
+			TestTrue(FString::Printf(TEXT("%s sculpted charm has >= 48 triangles (actual=%d)"),
+			                         *Entry.TokenId.ToString(), Tris),
+			         Tris >= 48);
+			DistinctTriCounts.Add(Tris);
+
+			const FName AttachBone = TokenComp->GetResolvedCharmAttachSocket();
+			const FVector RelOffset = TokenComp->GetCharmRelativeOffset();
+			if (AttachBone == FName(TEXT("spine_03")))
+			{
+				TestTrue(FString::Printf(TEXT("%s chest/lapel charm sits outside vest front (Y=%.2f >= 16.0 cm)"),
+				                         *Entry.TokenId.ToString(), RelOffset.Y),
+				         RelOffset.Y >= 16.0f);
+			}
+			else if (AttachBone == FName(TEXT("lowerarm_l")))
+			{
+				TestTrue(FString::Printf(TEXT("%s left wrist charm sits at wrist (X=%.2f >= 25.0 cm)"),
+				                         *Entry.TokenId.ToString(), RelOffset.X),
+				         RelOffset.X >= 25.0f);
+			}
+			else if (AttachBone == FName(TEXT("lowerarm_r")))
+			{
+				TestTrue(FString::Printf(TEXT("%s right wrist charm sits at wrist (X=%.2f <= -25.0 cm)"),
+				                         *Entry.TokenId.ToString(), RelOffset.X),
+				         RelOffset.X <= -25.0f);
+			}
+			else if (AttachBone == FName(TEXT("pelvis")))
+			{
+				TestTrue(FString::Printf(TEXT("%s belt charm sits outside waist belt (|Z|=%.2f >= 19.0 cm)"),
+				                         *Entry.TokenId.ToString(), FMath::Abs(RelOffset.Z)),
+				         FMath::Abs(RelOffset.Z) >= 19.0f);
+			}
+		}
+		TestTrue(FString::Printf(TEXT("Sculpted tokens exhibit distinct multi-shape geometries (>= 5 unique tri "
+		                              "counts, actual=%d)"),
+		                         DistinctTriCounts.Num()),
+		         DistinctTriCounts.Num() >= 5);
 	}
 
 	return true;
