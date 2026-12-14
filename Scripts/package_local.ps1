@@ -46,6 +46,15 @@ Write-Host "[Cornucopia] EngineRoot   : $ResolvedEngineRoot" -ForegroundColor Cy
 Write-Host "[Cornucopia] Configuration: $Configuration" -ForegroundColor Cyan
 Write-Host "[Cornucopia] Project      : $UProjectPath" -ForegroundColor Cyan
 
+$BundledPsoPath = Join-Path $RepoRoot "Build\Windows\PipelineCaches\Cornucopia_PCD3D_SM6.spc"
+if (Test-Path $BundledPsoPath) {
+    $PsoBytes = (Get-Item $BundledPsoPath).Length
+    Write-Host "[Cornucopia] Bundled PSO  : $BundledPsoPath ($PsoBytes bytes)" -ForegroundColor Cyan
+}
+else {
+    Write-Warning "[Cornucopia] Bundled PSO cache not found at $BundledPsoPath (run Scripts/collect_pso_cache.ps1 first)."
+}
+
 # Pre-flight CSV schema validation
 python (Join-Path $PSScriptRoot "validate_schemas.py") --tables-dir (Join-Path $RepoRoot "Data\Tables")
 if ($LASTEXITCODE -ne 0) {
@@ -65,8 +74,6 @@ $UatArgs = @(
     "-pak",
     "-iostore",
     "-compressed",
-    "-archive",
-    "-archivedirectory=`"$ArchiveDir`"",
     "-prereqs",
     "-utf8output",
     "-unattended",

@@ -91,8 +91,14 @@ foreach ($Run in $Runs) {
     $RunSeed = $Run.Seed
     $RunSuffix = $Run.Suffix
     $ExpectedJson = Join-Path $TelemetryDir ("match_{0}_{1}{2}.json" -f $RunMode, $RunSeed, $RunSuffix)
+    $PackagedJson = if (-not $Runner.IsEditor) {
+        Join-Path (Split-Path $Runner.Binary -Parent) ("Cornucopia\Saved\Telemetry\match_{0}_{1}{2}.json" -f $RunMode, $RunSeed, $RunSuffix)
+    } else { "" }
     if (Test-Path $ExpectedJson) {
         Remove-Item -Path $ExpectedJson -Force
+    }
+    if ($PackagedJson -and (Test-Path $PackagedJson)) {
+        Remove-Item -Path $PackagedJson -Force
     }
 
     Write-Host "[Soak] Running Mode=$RunMode Seed=$RunSeed Suffix='$RunSuffix'..." -ForegroundColor Cyan
@@ -129,6 +135,9 @@ foreach ($Run in $Runs) {
     }
     if ($Proc.ExitCode -ne 0) {
         throw "Match process exited with non-zero code $($Proc.ExitCode) (Mode=$RunMode Seed=$RunSeed)."
+    }
+    if ((-not (Test-Path $ExpectedJson)) -and $PackagedJson -and (Test-Path $PackagedJson)) {
+        Copy-Item -Path $PackagedJson -Destination $ExpectedJson -Force
     }
     if (-not (Test-Path $ExpectedJson)) {
         throw "Expected telemetry JSON was not emitted: $ExpectedJson"

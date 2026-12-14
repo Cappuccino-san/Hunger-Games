@@ -227,7 +227,11 @@ bool FCornucopiaM4TextureCeilingAuditTest::RunTest(const FString& /*Parameters*/
 		{
 			const int32 SizeX = Tex->GetSizeX();
 			const int32 SizeY = Tex->GetSizeY();
+#if WITH_EDITORONLY_DATA
 			const int32 MaxCap = Tex->MaxTextureSize;
+#else
+			const int32 MaxCap = 0;
+#endif
 			const int32 EffectiveX = (MaxCap > 0) ? FMath::Min(SizeX, MaxCap) : SizeX;
 			const int32 EffectiveY = (MaxCap > 0) ? FMath::Min(SizeY, MaxCap) : SizeY;
 			if (EffectiveX > MaxAllowedPx || EffectiveY > MaxAllowedPx)

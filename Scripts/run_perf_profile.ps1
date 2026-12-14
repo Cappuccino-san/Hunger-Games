@@ -77,6 +77,13 @@ function Resolve-TargetBinary {
 
 $ResolvedEngineRoot = Resolve-EngineRoot -ExplicitEngine $EngineRoot
 $Runner = Resolve-TargetBinary -ExplicitExe $ExecutablePath -ResolvedEngine $ResolvedEngineRoot -ForceEditor:$UseEditorGame
+if (-not $Runner.IsEditor) {
+    $PackagedProfDir = Join-Path (Split-Path $Runner.Binary -Parent) "Cornucopia\Saved\Profiling"
+    if (Test-Path (Join-Path (Split-Path $Runner.Binary -Parent) "Cornucopia")) {
+        $ProfilingDir = $PackagedProfDir
+        New-Item -ItemType Directory -Force -Path $ProfilingDir | Out-Null
+    }
+}
 $InsightsExe = if ($ResolvedEngineRoot) { Join-Path $ResolvedEngineRoot "Engine\Binaries\Win64\UnrealInsights.exe" } else { "" }
 $HasNvidiaSmi = $null -ne (Get-Command "nvidia-smi" -ErrorAction SilentlyContinue)
 

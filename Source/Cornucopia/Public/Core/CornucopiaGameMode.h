@@ -9,6 +9,7 @@
 class ACornucopiaGenerator;
 class AArenaBiomeScatterActor;
 class AArenaHazardZoneActor;
+class ACameraActor;
 class APodiumActor;
 class ATributeCharacter;
 class UArenaWaypointGraph;
@@ -112,6 +113,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	void ReturnToMainMenu();
 
+	/** Returns true while match entry / podium countdown is gated on runtime PSO warm-up ([M6.01]). */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|PSO")
+	bool IsAwaitingPSOWarmupGate() const { return bAwaitingPSOWarmupGate; }
+
+	/** Starts the PSO warm-up gate (or immediately releases podium countdown if bypassed / 0 pending). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|PSO")
+	void BeginPSOWarmupGateOrStartCountdown();
+
 	UPROPERTY(BlueprintAssignable, Category = "Cornucopia|Arena")
 	FOnPodiumsPlaced OnPodiumsPlaced;
 
@@ -129,6 +138,8 @@ private:
 	void SeatPlayerTributesOnPodiums();
 	void ConvertPlayerTributeToAIBotForSoak();
 	void ConfigureSpectatorBloodbathCamera();
+	void StartPodiumCountdownAfterPSOWarmup();
+	void TickPSOCollectionTour(float DeltaSeconds);
 	void EvaluateMatchTermination(float DeltaSeconds);
 	void FinalizeSoakTelemetryAndExit(int32 WinnerId);
 	void CleanupDynamicMatchActors();
@@ -152,6 +163,9 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ATributeCharacter>> SpawnedAITributes;
 
+	UPROPERTY(Transient)
+	TObjectPtr<ACameraActor> PSOTourCamera;
+
 	FString CachedArenaLayoutHash;
 	FString CachedArchetypeRowName;
 	FString CachedLootManifestHash;
@@ -162,9 +176,15 @@ private:
 	float ProfileWarmupSeconds = 3.0f;
 	float ProfileDurationSeconds = 32.0f;
 	float ProfileFirestormDelaySeconds = 16.0f;
+	float PSOTourDurationSeconds = 22.0f;
+	float PSOTourElapsedSeconds = 0.0f;
+	int32 PSOTourStageIndex = 0;
+	int32 CachedSpawnedLootCount = 0;
 	int32 LastEliminatedTributeId = INDEX_NONE;
 	bool bAutoSoakAllBots = false;
 	bool bAutoSpectateBloodbath = false;
+	bool bCollectPSOCacheTour = false;
+	bool bAwaitingPSOWarmupGate = false;
 	bool bSoakMatchRunning = false;
 	bool bSoakTelemetryExported = false;
 	bool bExplicitPlayerTokenSpecified = false;

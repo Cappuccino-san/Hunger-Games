@@ -69,6 +69,7 @@ protected:
 
 private:
 	TSharedRef<SWidget> BuildMainMenuOverlay();
+	TSharedRef<SWidget> BuildPSOWarmupOverlay();
 	TSharedRef<SWidget> BuildPauseMenuOverlay();
 	TSharedRef<SWidget> BuildMatchEndOverlay();
 
@@ -76,6 +77,7 @@ private:
 	void SyncMenuSelectionFromGameMode();
 	FString FormatSelectedTokenBuffReadout() const;
 	bool IsMainMenuVisible() const;
+	bool IsPSOWarmupVisible() const;
 	bool IsMatchEndVisible() const;
 	bool IsPlayerVictor() const;
 

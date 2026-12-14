@@ -5,6 +5,7 @@
 #include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
 #include "Character/TributePlayerController.h"
+#include "Core/CornucopiaGameInstance.h"
 #include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
@@ -2775,8 +2776,134 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::RebuildWidget()
 	}
 	RootOverlay->AddSlot()[BuildMatchEndOverlay()];
 	RootOverlay->AddSlot()[BuildPauseMenuOverlay()];
+	RootOverlay->AddSlot()[BuildPSOWarmupOverlay()];
 	RootOverlay->AddSlot()[BuildMainMenuOverlay()];
 	return RootOverlay;
+}
+
+bool UCornucopiaHUDWidget::IsPSOWarmupVisible() const
+{
+	if (IsMainMenuVisible())
+	{
+		return false;
+	}
+	if (const UWorld* World = GetWorld())
+	{
+		if (const UCornucopiaGameInstance* GI = Cast<UCornucopiaGameInstance>(World->GetGameInstance()))
+		{
+			return GI->IsPSOWarmupGateActive();
+		}
+	}
+	return false;
+}
+
+TSharedRef<SWidget> UCornucopiaHUDWidget::BuildPSOWarmupOverlay()
+{
+	const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+	const FSlateFontInfo FontTitle = FCoreStyle::GetDefaultFontStyle("Mono", 16);
+	const FSlateFontInfo FontSub = FCoreStyle::GetDefaultFontStyle("Mono", 10);
+	const FSlateFontInfo FontStat = FCoreStyle::GetDefaultFontStyle("Mono", 11);
+
+	return SNew(SBorder)
+	    .BorderImage(WhiteBrush)
+	    .BorderBackgroundColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.88f))
+	    .HAlign(HAlign_Center)
+	    .VAlign(VAlign_Center)
+	    .Visibility_Lambda(
+	        [this]()
+	        {
+		        return IsPSOWarmupVisible() ? EVisibility::Visible : EVisibility::Collapsed;
+	        })[SNew(SBorder)
+	               .BorderImage(WhiteBrush)
+	               .BorderBackgroundColor(HudGold)
+	               .Padding(FMargin(1.5f))
+	                   [SNew(SBorder)
+	                        .BorderImage(WhiteBrush)
+	                        .BorderBackgroundColor(FLinearColor(0.027f, 0.031f, 0.039f, 0.98f))
+	                        .Padding(FMargin(32.0f, 24.0f))[SNew(SBox).MinDesiredWidth(480.0f).MaxDesiredWidth(
+	                            540.0f)[SNew(SVerticalBox) +
+	                                    SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+	                                        [SNew(STextBlock)
+	                                             .Text(FText::FromString(TEXT("ARENA SHADER PIPELINE WARM-UP")))
+	                                             .Font(FontTitle)
+	                                             .ColorAndOpacity(HudGold)] +
+	                                    SVerticalBox::Slot()
+	                                        .AutoHeight()
+	                                        .HAlign(HAlign_Center)
+	                                        .Padding(0, 6, 0,
+	                                                 16)[SNew(STextBlock)
+	                                                         .Text(FText::FromString(TEXT("DX12 SM6 PSO PRECACHE GATE  "
+	                                                                                      "//  ZERO-HITCH ENTRY")))
+	                                                         .Font(FontSub)
+	                                                         .ColorAndOpacity(HudTextDim)] +
+	                                    SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)
+	                                        [SNew(SBorder)
+	                                             .BorderImage(WhiteBrush)
+	                                             .BorderBackgroundColor(HudBgTrack)
+	                                             .Padding(FMargin(1.0f))[SNew(SBox).HeightOverride(
+	                                                 10.0f)[SNew(SHorizontalBox) +
+	                                                        SHorizontalBox::Slot().FillWidth(
+	                                                            TAttribute<float>::CreateLambda(
+	                                                                [this]()
+	                                                                {
+		                                                                if (const UWorld* World = GetWorld())
+		                                                                {
+			                                                                if (const UCornucopiaGameInstance* GI =
+			                                                                        Cast<UCornucopiaGameInstance>(
+			                                                                            World->GetGameInstance()))
+			                                                                {
+				                                                                return FMath::Clamp(
+				                                                                    GI->GetPSOWarmupSnapshot()
+				                                                                        .Progress01,
+				                                                                    0.02f, 1.0f);
+			                                                                }
+		                                                                }
+		                                                                return 1.0f;
+	                                                                }))[SNew(SBorder)
+	                                                                        .BorderImage(WhiteBrush)
+	                                                                        .BorderBackgroundColor(HudGold)] +
+	                                                        SHorizontalBox::Slot().FillWidth(
+	                                                            TAttribute<float>::CreateLambda(
+	                                                                [this]()
+	                                                                {
+		                                                                if (const UWorld* World = GetWorld())
+		                                                                {
+			                                                                if (const UCornucopiaGameInstance* GI =
+			                                                                        Cast<UCornucopiaGameInstance>(
+			                                                                            World->GetGameInstance()))
+			                                                                {
+				                                                                return FMath::Clamp(
+				                                                                    1.0f - GI->GetPSOWarmupSnapshot()
+				                                                                               .Progress01,
+				                                                                    0.0f, 0.98f);
+			                                                                }
+		                                                                }
+		                                                                return 0.0f;
+	                                                                }))[SNew(SSpacer)]]]] +
+	                                    SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+	                                        [SNew(STextBlock)
+	                                             .Text_Lambda(
+	                                                 [this]()
+	                                                 {
+		                                                 if (const UWorld* World = GetWorld())
+		                                                 {
+			                                                 if (const UCornucopiaGameInstance* GI =
+			                                                         Cast<UCornucopiaGameInstance>(
+			                                                             World->GetGameInstance()))
+			                                                 {
+				                                                 const FPSOWarmupSnapshot Snap =
+				                                                     GI->GetPSOWarmupSnapshot();
+				                                                 const int32 Pct =
+				                                                     FMath::RoundToInt(Snap.Progress01 * 100.0f);
+				                                                 return FText::FromString(FString::Printf(
+				                                                     TEXT("PIPELINES REMAINING: %d  (%d%%)  //  %.1fs"),
+				                                                     Snap.TotalPendingPSOs, Pct, Snap.ElapsedSeconds));
+			                                                 }
+		                                                 }
+		                                                 return FText::FromString(TEXT("WARMING SHADERS..."));
+	                                                 })
+	                                             .Font(FontStat)
+	                                             .ColorAndOpacity(HudTextBright)]]]]];
 }
 
 void UCornucopiaHUDWidget::ReleaseSlateResources(bool bReleaseChildren)

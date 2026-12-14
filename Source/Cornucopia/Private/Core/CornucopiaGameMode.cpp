@@ -17,6 +17,7 @@
 #include "Gamemaker/SponsorParachuteActor.h"
 #include "Character/TributeCharacter.h"
 #include "Character/TributePlayerController.h"
+#include "Core/CornucopiaGameInstance.h"
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
@@ -91,6 +92,7 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 
 	bAutoSoakAllBots = FParse::Param(CmdLine, TEXT("AutoSoakAllBots"));
 	bAutoSpectateBloodbath = FParse::Param(CmdLine, TEXT("AutoSpectateBloodbath"));
+	bCollectPSOCacheTour = FParse::Param(CmdLine, TEXT("CollectPSOCache"));
 	TelemetryFileSuffix.Reset();
 	FParse::Value(CmdLine, TEXT("-TelemetrySuffix="), TelemetryFileSuffix);
 	ProfileOutputPrefix.Reset();
@@ -98,6 +100,11 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 	FParse::Value(CmdLine, TEXT("-ProfileWarmup="), ProfileWarmupSeconds);
 	FParse::Value(CmdLine, TEXT("-ProfileDuration="), ProfileDurationSeconds);
 	FParse::Value(CmdLine, TEXT("-ProfileFirestormDelay="), ProfileFirestormDelaySeconds);
+	FParse::Value(CmdLine, TEXT("-PSOTourDuration="), PSOTourDurationSeconds);
+	PSOTourElapsedSeconds = 0.0f;
+	PSOTourStageIndex = 0;
+	CachedSpawnedLootCount = 0;
+	bAwaitingPSOWarmupGate = false;
 	bSoakMatchRunning = false;
 	bSoakTelemetryExported = false;
 	LastEliminatedTributeId = INDEX_NONE;
@@ -162,8 +169,9 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 bool ACornucopiaGameMode::ShouldBypassMainMenu() const
 {
 	const TCHAR* CmdLine = FCommandLine::Get();
-	return bAutoSoakAllBots || bAutoSpectateBloodbath || FParse::Param(CmdLine, TEXT("NullRHI")) ||
-	       IsRunningCommandlet() || FApp::IsUnattended() || GIsAutomationTesting || !GEngine || !GEngine->GameViewport;
+	return bAutoSoakAllBots || bAutoSpectateBloodbath || bCollectPSOCacheTour ||
+	       FParse::Param(CmdLine, TEXT("NullRHI")) || IsRunningCommandlet() || FApp::IsUnattended() ||
+	       GIsAutomationTesting || !GEngine || !GEngine->GameViewport;
 }
 
 void ACornucopiaGameMode::CleanupDynamicMatchActors()
@@ -282,6 +290,12 @@ void ACornucopiaGameMode::StartMatchFromMenu(EMatchMode SelectedMode, int32 Sele
 		SetSelectedPlayerToken(SelectedTokenRowName);
 	}
 	LastEliminatedTributeId = INDEX_NONE;
+	bAwaitingPSOWarmupGate = false;
+
+	if (UCornucopiaGameInstance* CornGI = Cast<UCornucopiaGameInstance>(GetGameInstance()))
+	{
+		CornGI->ResetPSOWarmupGate();
+	}
 
 	if (UGameInstance* GI = GetGameInstance())
 	{
@@ -347,6 +361,11 @@ void ACornucopiaGameMode::ReturnToMainMenu()
 	}
 
 	UGameplayStatics::SetGamePaused(World, false);
+	bAwaitingPSOWarmupGate = false;
+	if (UCornucopiaGameInstance* CornGI = Cast<UCornucopiaGameInstance>(GetGameInstance()))
+	{
+		CornGI->ResetPSOWarmupGate();
+	}
 	ClearSpawnedAITributes();
 	CleanupDynamicMatchActors();
 
@@ -452,6 +471,7 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 {
 	CachedArchetypeRowName = ArchetypeRowName;
 	CachedLootManifestHash = LootManifestHash;
+	CachedSpawnedLootCount = SpawnedLootCount;
 
 	// Assign deterministic match tokens (pre-match player selection + isolated Tokens RNG channel for AI tributes)
 	AssignMatchTributeTokens();
@@ -497,11 +517,11 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 	}
 	SeatPlayerTributesOnPodiums();
 	SpawnAITributesOnPodiums();
-	if (bAutoSoakAllBots || bAutoSpectateBloodbath)
+	if (bAutoSoakAllBots || bAutoSpectateBloodbath || bCollectPSOCacheTour)
 	{
 		ConvertPlayerTributeToAIBotForSoak();
 	}
-	if (bAutoSpectateBloodbath)
+	if (bAutoSpectateBloodbath || bCollectPSOCacheTour)
 	{
 		ConfigureSpectatorBloodbathCamera();
 	}
@@ -542,9 +562,42 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 		GS->InitializeMatchState(MatchConfig, CachedArenaLayoutHash, CachedArchetypeRowName, CachedLootManifestHash);
 		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
 		GS->OnPodiumCountdownReleased.AddDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
-		// In headless -AutoSoakAllBots or -AutoSpectateBloodbath runs, release podiums immediately at T=0.0 s.
-		GS->BeginPodiumCountdown(
-		    (bAutoSoakAllBots || bAutoSpectateBloodbath) ? 0.0f : ACornucopiaGameState::DefaultCountdownSeconds);
+	}
+
+	// Gate match entry / podium countdown on runtime PSO warm-up ([M6.01]).
+	// Completes synchronously under -NullRHI, headless soak, automation tests, or when 0 PSOs are pending.
+	BeginPSOWarmupGateOrStartCountdown();
+}
+
+void ACornucopiaGameMode::BeginPSOWarmupGateOrStartCountdown()
+{
+	if (UCornucopiaGameInstance* CornGI = Cast<UCornucopiaGameInstance>(GetGameInstance()))
+	{
+		CornGI->BeginArenaPSOWarmupGate(UCornucopiaGameInstance::DefaultWarmupTimeoutSeconds);
+		if (CornGI->IsPSOWarmupGateActive())
+		{
+			bAwaitingPSOWarmupGate = true;
+			if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+			{
+				GS->SetMatchPhaseInitializing();
+			}
+			TRACE_BOOKMARK(TEXT("Cornucopia_PSOWarmupStart"));
+			return;
+		}
+	}
+
+	bAwaitingPSOWarmupGate = false;
+	StartPodiumCountdownAfterPSOWarmup();
+}
+
+void ACornucopiaGameMode::StartPodiumCountdownAfterPSOWarmup()
+{
+	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+	{
+		// In headless -AutoSoakAllBots, -AutoSpectateBloodbath, or -CollectPSOCache runs, release podiums at T=0.0 s.
+		GS->BeginPodiumCountdown((bAutoSoakAllBots || bAutoSpectateBloodbath || bCollectPSOCacheTour)
+		                             ? 0.0f
+		                             : ACornucopiaGameState::DefaultCountdownSeconds);
 	}
 
 	TRACE_BOOKMARK(TEXT("Cornucopia_ArenaReady"));
@@ -587,10 +640,108 @@ void ACornucopiaGameMode::HandleCornucopiaGenerated(const FString& ArchetypeRowN
 				       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48")
 				                                                           : TEXT("Standard24"),
 				       *CachedArchetypeRowName, *CachedArenaLayoutHash, HeightfieldCRC32, *CachedLootManifestHash,
-				       SpawnedLootCount, Telemetry->GetDroppedLootSlots(), Telemetry->GetMaxLootGroundGapCm(),
+				       CachedSpawnedLootCount, Telemetry->GetDroppedLootSlots(), Telemetry->GetMaxLootGroundGapCm(),
 				       SpawnedPodiums.Num(), GenerationTimeSeconds);
 			}
 		}
+	}
+}
+
+void ACornucopiaGameMode::TickPSOCollectionTour(float DeltaSeconds)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	PSOTourElapsedSeconds += FMath::Max(0.0f, DeltaSeconds);
+
+	auto MoveTourCameraAndTrigger =
+	    [&](const FVector2D& TargetXY, const FVector2D& CamOffsetXY, float CamHeightCm, const FName& HazardEventId)
+	{
+		float GroundZ = 0.0f;
+		if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+		{
+			GroundZ = ArenaGen->SampleHeightAtWorldXY(TargetXY.X, TargetXY.Y);
+		}
+		const FVector LookTarget(TargetXY.X, TargetXY.Y, GroundZ + 180.0f);
+		const FVector CamLoc(TargetXY.X + CamOffsetXY.X, TargetXY.Y + CamOffsetXY.Y, GroundZ + CamHeightCm);
+		const FRotator CamRot = (LookTarget - CamLoc).Rotation();
+
+		if (IsValid(PSOTourCamera))
+		{
+			PSOTourCamera->SetActorLocationAndRotation(CamLoc, CamRot);
+		}
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (APlayerController* PC = It->Get())
+			{
+				if (IsValid(PSOTourCamera))
+				{
+					PC->SetViewTarget(PSOTourCamera);
+				}
+				PC->SetControlRotation(CamRot);
+			}
+		}
+		if (UAISignificanceSubsystem* AISig = World->GetSubsystem<UAISignificanceSubsystem>())
+		{
+			AISig->SetViewerLocationOverride(CamLoc);
+		}
+		if (!HazardEventId.IsNone())
+		{
+			if (UGamemakerDirectorSubsystem* GMDirector = World->GetSubsystem<UGamemakerDirectorSubsystem>())
+			{
+				GMDirector->ForceTriggerEvent(HazardEventId, /*bUseExplicitLocation=*/true,
+				                              FVector(TargetXY.X, TargetXY.Y, GroundZ), TEXT("PSOCollectTour"));
+			}
+		}
+	};
+
+	const float StageStep = FMath::Max(2.5f, PSOTourDurationSeconds / 6.5f);
+	if (PSOTourStageIndex == 0 && PSOTourElapsedSeconds >= 1.0f)
+	{
+		PSOTourStageIndex = 1;
+		MoveTourCameraAndTrigger(FVector2D(1500.0f, 0.0f), FVector2D(-3200.0f, 1200.0f), 1400.0f,
+		                         FName(TEXT("GM_Firestorm")));
+	}
+	else if (PSOTourStageIndex == 1 && PSOTourElapsedSeconds >= StageStep * 1.3f)
+	{
+		PSOTourStageIndex = 2;
+		MoveTourCameraAndTrigger(FVector2D(18000.0f, 18000.0f), FVector2D(-3500.0f, -2500.0f), 1600.0f,
+		                         FName(TEXT("GM_ToxicFog")));
+	}
+	else if (PSOTourStageIndex == 2 && PSOTourElapsedSeconds >= StageStep * 2.4f)
+	{
+		PSOTourStageIndex = 3;
+		MoveTourCameraAndTrigger(FVector2D(-18000.0f, 18000.0f), FVector2D(3500.0f, -2500.0f), 1600.0f,
+		                         FName(TEXT("GM_AcidSquall")));
+	}
+	else if (PSOTourStageIndex == 3 && PSOTourElapsedSeconds >= StageStep * 3.5f)
+	{
+		PSOTourStageIndex = 4;
+		MoveTourCameraAndTrigger(FVector2D(-18000.0f, -18000.0f), FVector2D(3500.0f, 2500.0f), 1600.0f,
+		                         FName(TEXT("GM_SponsorDrop")));
+	}
+	else if (PSOTourStageIndex == 4 && PSOTourElapsedSeconds >= StageStep * 4.6f)
+	{
+		PSOTourStageIndex = 5;
+		MoveTourCameraAndTrigger(FVector2D(18000.0f, -18000.0f), FVector2D(-3500.0f, 2500.0f), 1600.0f,
+		                         FName(TEXT("GM_MuttationPack")));
+	}
+	else if (PSOTourStageIndex == 5 && PSOTourElapsedSeconds >= StageStep * 5.6f)
+	{
+		PSOTourStageIndex = 6;
+		MoveTourCameraAndTrigger(FVector2D(0.0f, 0.0f), FVector2D(-2200.0f, 1400.0f), 900.0f, NAME_None);
+	}
+	else if (PSOTourElapsedSeconds >= PSOTourDurationSeconds)
+	{
+		bCollectPSOCacheTour = false;
+		UE_LOG(LogCornucopia, Log,
+		       TEXT("[PSOCollect] Tour COMPLETE | Seed=%d Archetype=%s Duration=%.1fs — requesting clean exit to flush "
+		            "Saved/CollectedPSOs."),
+		       MatchConfig.MatchSeed, *CachedArchetypeRowName, PSOTourElapsedSeconds);
+		FPlatformMisc::RequestExit(/*Force=*/false);
 	}
 }
 
@@ -774,6 +925,7 @@ void ACornucopiaGameMode::ConfigureSpectatorBloodbathCamera()
 	CamParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	ACameraActor* SpectatorCam =
 	    World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), CameraLoc, CameraRot, CamParams);
+	PSOTourCamera = SpectatorCam;
 	if (IsValid(SpectatorCam))
 	{
 		if (UCameraComponent* CamComp = SpectatorCam->GetCameraComponent())
@@ -910,6 +1062,23 @@ void ACornucopiaGameMode::Tick(float DeltaSeconds)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(Cornucopia_GameMode_Tick);
 	Super::Tick(DeltaSeconds);
+
+	if (bAwaitingPSOWarmupGate)
+	{
+		UCornucopiaGameInstance* CornGI = Cast<UCornucopiaGameInstance>(GetGameInstance());
+		if (!CornGI || CornGI->TickArenaPSOWarmupGate(DeltaSeconds))
+		{
+			bAwaitingPSOWarmupGate = false;
+			TRACE_BOOKMARK(TEXT("Cornucopia_PSOWarmupComplete"));
+			StartPodiumCountdownAfterPSOWarmup();
+		}
+		return;
+	}
+
+	if (bCollectPSOCacheTour)
+	{
+		TickPSOCollectionTour(DeltaSeconds);
+	}
 
 	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
 	{

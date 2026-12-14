@@ -1,0 +1,262 @@
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "Core/CornucopiaGameInstance.h"
+#include "Core/CornucopiaGameMode.h"
+#include "Core/CornucopiaGameState.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/WorldSettings.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/Paths.h"
+
+namespace
+{
+constexpr EAutomationTestFlags CornucopiaM6PSOTestFlags =
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
+
+struct FScopedM6PSOTestWorld
+{
+	UWorld* World = nullptr;
+	UCornucopiaGameInstance* GameInstance = nullptr;
+	ACornucopiaGameMode* GameMode = nullptr;
+	ACornucopiaGameState* GameState = nullptr;
+
+	FScopedM6PSOTestWorld()
+	{
+		UWorld::InitializationValues IVS = UWorld::InitializationValues()
+		                                       .CreatePhysicsScene(false)
+		                                       .ShouldSimulatePhysics(false)
+		                                       .EnableTraceCollision(false)
+		                                       .CreateNavigation(false)
+		                                       .CreateAISystem(false);
+		World = UWorld::CreateWorld(EWorldType::Game, /*bInformEngineOfWorld=*/false,
+		                            FName(TEXT("CornucopiaM6PSOWarmupTestWorld")), nullptr, /*bAddToRoot=*/true,
+		                            ERHIFeatureLevel::Num, &IVS);
+		check(World != nullptr);
+
+		GameInstance = NewObject<UCornucopiaGameInstance>(GEngine);
+		GameInstance->AddToRoot();
+		World->SetGameInstance(GameInstance);
+
+		FWorldContext& WorldContext = GEngine->CreateNewWorldContext(EWorldType::Game);
+		WorldContext.SetCurrentWorld(World);
+		WorldContext.OwningGameInstance = GameInstance;
+
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		GameMode = World->SpawnActor<ACornucopiaGameMode>(ACornucopiaGameMode::StaticClass(), FVector::ZeroVector,
+		                                                  FRotator::ZeroRotator, SpawnParams);
+
+		World->InitializeActorsForPlay(FURL());
+		if (AWorldSettings* WS = World->GetWorldSettings())
+		{
+			WS->NotifyBeginPlay();
+			WS->NotifyMatchStarted();
+		}
+		World->BeginPlay();
+
+		GameState = World->GetGameState<ACornucopiaGameState>();
+		if (!GameState)
+		{
+			GameState = World->SpawnActor<ACornucopiaGameState>(
+			    ACornucopiaGameState::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+			World->SetGameState(GameState);
+		}
+		if (GameMode)
+		{
+			GameMode->GameState = GameState;
+		}
+	}
+
+	~FScopedM6PSOTestWorld()
+	{
+		if (GameInstance)
+		{
+			GameInstance->ClearTestPendingPSOOverride();
+			GameInstance->ResetPSOWarmupGate();
+		}
+		if (World)
+		{
+			World->BeginTearingDown();
+			World->DestroyWorld(/*bInformEngineOfWorld=*/false);
+			GEngine->DestroyWorldContext(World);
+			World = nullptr;
+		}
+		if (GameInstance)
+		{
+			GameInstance->RemoveFromRoot();
+			GameInstance = nullptr;
+		}
+	}
+};
+} // namespace
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM6PSOPrecachingConfigTest, "Cornucopia.M6.PSOPrecachingConfig",
+                                 CornucopiaM6PSOTestFlags)
+
+bool FCornucopiaM6PSOPrecachingConfigTest::RunTest(const FString& Parameters)
+{
+	int32 PSOPrecaching = 0;
+	int32 ProxyWhenReady = 0;
+	int32 PipelineCacheEnabled = 0;
+	int32 StartupMode = 0;
+	FString GameInstanceClassPath;
+
+	TestTrue(
+	    TEXT("r.PSOPrecaching configured in Engine.ini"),
+	    GConfig->GetInt(TEXT("/Script/Engine.RendererSettings"), TEXT("r.PSOPrecaching"), PSOPrecaching, GEngineIni));
+	TestEqual(TEXT("r.PSOPrecaching == 1"), PSOPrecaching, 1);
+
+	TestTrue(TEXT("r.PSOPrecache.ProxyCreationWhenPSOReady configured in Engine.ini"),
+	         GConfig->GetInt(TEXT("/Script/Engine.RendererSettings"), TEXT("r.PSOPrecache.ProxyCreationWhenPSOReady"),
+	                         ProxyWhenReady, GEngineIni));
+	TestEqual(TEXT("r.PSOPrecache.ProxyCreationWhenPSOReady == 1"), ProxyWhenReady, 1);
+
+	TestTrue(TEXT("r.ShaderPipelineCache.Enabled configured in Engine.ini"),
+	         GConfig->GetInt(TEXT("/Script/Engine.RendererSettings"), TEXT("r.ShaderPipelineCache.Enabled"),
+	                         PipelineCacheEnabled, GEngineIni));
+	TestEqual(TEXT("r.ShaderPipelineCache.Enabled == 1"), PipelineCacheEnabled, 1);
+
+	TestTrue(TEXT("r.ShaderPipelineCache.StartupMode configured in Engine.ini"),
+	         GConfig->GetInt(TEXT("/Script/Engine.RendererSettings"), TEXT("r.ShaderPipelineCache.StartupMode"),
+	                         StartupMode, GEngineIni));
+	TestEqual(TEXT("r.ShaderPipelineCache.StartupMode == 3 (Fast)"), StartupMode, 3);
+
+	TestTrue(TEXT("GameInstanceClass configured in Engine.ini"),
+	         GConfig->GetString(TEXT("/Script/EngineSettings.GameMapsSettings"), TEXT("GameInstanceClass"),
+	                            GameInstanceClassPath, GEngineIni));
+	TestEqual(TEXT("GameInstanceClass == /Script/Cornucopia.CornucopiaGameInstance"), GameInstanceClassPath,
+	          FString(TEXT("/Script/Cornucopia.CornucopiaGameInstance")));
+
+	if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ShaderPipelineCache.Enabled")))
+	{
+		TestEqual(TEXT("Live CVar r.ShaderPipelineCache.Enabled == 1"), Var->GetInt(), 1);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM6PSOWarmupHeadlessBypassTest, "Cornucopia.M6.PSOWarmupGateHeadlessBypass",
+                                 CornucopiaM6PSOTestFlags)
+
+bool FCornucopiaM6PSOWarmupHeadlessBypassTest::RunTest(const FString& Parameters)
+{
+	TestTrue(TEXT("Headless / -NullRHI / Automation environment triggers PSO warm-up bypass"),
+	         UCornucopiaGameInstance::ShouldBypassPSOWarmupForEnvironment());
+
+	UCornucopiaGameInstance* GI = NewObject<UCornucopiaGameInstance>(GEngine);
+	TestNotNull(TEXT("Created UCornucopiaGameInstance"), GI);
+	if (!GI)
+	{
+		return false;
+	}
+
+	GI->BeginArenaPSOWarmupGate(15.0f);
+	const FPSOWarmupSnapshot Snap = GI->GetPSOWarmupSnapshot();
+	TestEqual(TEXT("Gate state is Bypassed under -NullRHI / automation"), static_cast<uint8>(Snap.State),
+	          static_cast<uint8>(EPSOWarmupGateState::Bypassed));
+	TestTrue(TEXT("bBypassedForHeadless is true"), Snap.bBypassedForHeadless);
+	TestFalse(TEXT("Gate is non-blocking (not active)"), GI->IsPSOWarmupGateActive());
+	TestTrue(TEXT("Gate is immediately complete"), GI->IsPSOWarmupGateComplete());
+	TestTrue(TEXT("TickArenaPSOWarmupGate immediately returns true"), GI->TickArenaPSOWarmupGate(0.016f));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM6PSOWarmupTransitionsAndTimeoutTest,
+                                 "Cornucopia.M6.PSOWarmupGateTransitionsAndTimeout", CornucopiaM6PSOTestFlags)
+
+bool FCornucopiaM6PSOWarmupTransitionsAndTimeoutTest::RunTest(const FString& Parameters)
+{
+	UCornucopiaGameInstance* GI = NewObject<UCornucopiaGameInstance>(GEngine);
+	TestNotNull(TEXT("Created UCornucopiaGameInstance"), GI);
+	if (!GI)
+	{
+		return false;
+	}
+
+	// 1. Normal drain: 40 pipeline cache + 10 async precache -> 25 -> 0 -> Ready
+	GI->SetTestPendingPSOOverride(true, 40, 10, /*bForceIgnoreHeadlessBypass=*/true);
+	GI->BeginArenaPSOWarmupGate(10.0f);
+
+	TestTrue(TEXT("Gate enters WarmingUp when pending PSOs > 0"), GI->IsPSOWarmupGateActive());
+	TestFalse(TEXT("Gate not yet complete"), GI->IsPSOWarmupGateComplete());
+	TestEqual(TEXT("InitialPendingPSOs == 50"), GI->GetPSOWarmupSnapshot().InitialPendingPSOs, 50);
+
+	GI->SetTestPendingPSOOverride(true, 20, 5, /*bForceIgnoreHeadlessBypass=*/true);
+	TestFalse(TEXT("Gate remains active while 25 PSOs pending"), GI->TickArenaPSOWarmupGate(0.5f));
+	TestTrue(TEXT("Progress reaches 50% at 25/50 remaining"),
+	         FMath::IsNearlyEqual(GI->GetPSOWarmupSnapshot().Progress01, 0.5f, 0.01f));
+
+	GI->SetTestPendingPSOOverride(true, 0, 0, /*bForceIgnoreHeadlessBypass=*/true);
+	TestTrue(TEXT("Gate completes when pending reaches 0"), GI->TickArenaPSOWarmupGate(0.5f));
+	TestEqual(TEXT("Gate state transitions to Ready"), static_cast<uint8>(GI->GetPSOWarmupGateState()),
+	          static_cast<uint8>(EPSOWarmupGateState::Ready));
+	TestTrue(TEXT("Progress reaches 1.0 on Ready"),
+	         FMath::IsNearlyEqual(GI->GetPSOWarmupSnapshot().Progress01, 1.0f, 0.001f));
+
+	// 2. Timeout safety guard: stuck pending PSOs must release at TimeoutSeconds without soft-locking
+	GI->ResetPSOWarmupGate();
+	GI->SetTestPendingPSOOverride(true, 18, 7, /*bForceIgnoreHeadlessBypass=*/true);
+	GI->BeginArenaPSOWarmupGate(2.0f);
+	TestTrue(TEXT("Gate enters WarmingUp for timeout test"), GI->IsPSOWarmupGateActive());
+
+	TestFalse(TEXT("Still warming at 1.0 s < 2.0 s timeout"), GI->TickArenaPSOWarmupGate(1.0f));
+	TestTrue(TEXT("Releases cleanly at 2.1 s >= 2.0 s timeout"), GI->TickArenaPSOWarmupGate(1.1f));
+	TestEqual(TEXT("Gate state transitions to TimedOut"), static_cast<uint8>(GI->GetPSOWarmupGateState()),
+	          static_cast<uint8>(EPSOWarmupGateState::TimedOut));
+	TestTrue(TEXT("Gate reports complete after timeout"), GI->IsPSOWarmupGateComplete());
+
+	GI->ClearTestPendingPSOOverride();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM6GameModePSOWarmupGateTest, "Cornucopia.M6.GameModePSOWarmupGateLifecycle",
+                                 CornucopiaM6PSOTestFlags)
+
+bool FCornucopiaM6GameModePSOWarmupGateTest::RunTest(const FString& Parameters)
+{
+	FScopedM6PSOTestWorld Scope;
+	TestNotNull(TEXT("Test world created"), Scope.World);
+	TestNotNull(TEXT("Test GameInstance created"), Scope.GameInstance);
+	TestNotNull(TEXT("Test GameMode created"), Scope.GameMode);
+	TestNotNull(TEXT("Test GameState created"), Scope.GameState);
+	if (!Scope.World || !Scope.GameInstance || !Scope.GameMode || !Scope.GameState)
+	{
+		return false;
+	}
+
+	FMatchConfiguration Cfg;
+	Cfg.MatchSeed = 1001;
+	Cfg.MatchMode = EMatchMode::Standard24;
+	Scope.GameState->InitializeMatchState(Cfg, TEXT("TEST_HASH"), TEXT("CORN_ClassicHorn"), TEXT("TEST_LOOT"));
+
+	// Simulate pending DX12 PSOs before triggering the GameMode warm-up gate
+	Scope.GameInstance->SetTestPendingPSOOverride(true, 12, 4, /*bForceIgnoreHeadlessBypass=*/true);
+	Scope.GameMode->BeginPSOWarmupGateOrStartCountdown();
+
+	TestTrue(TEXT("GameMode awaits PSO warm-up gate while PSOs pending"), Scope.GameMode->IsAwaitingPSOWarmupGate());
+	TestEqual(TEXT("GameState stays in Initializing while PSOs warm up"),
+	          static_cast<uint8>(Scope.GameState->GetMatchPhase()), static_cast<uint8>(EMatchPhase::Initializing));
+
+	// Tick GameMode while still pending -> must stay gated
+	Scope.GameMode->Tick(0.25f);
+	TestTrue(TEXT("GameMode still gated after tick with pending PSOs"), Scope.GameMode->IsAwaitingPSOWarmupGate());
+	TestEqual(TEXT("GameState still Initializing"), static_cast<uint8>(Scope.GameState->GetMatchPhase()),
+	          static_cast<uint8>(EMatchPhase::Initializing));
+
+	// Drain pending PSOs to 0 -> next Tick must release into PodiumCountdown
+	Scope.GameInstance->SetTestPendingPSOOverride(true, 0, 0, /*bForceIgnoreHeadlessBypass=*/true);
+	Scope.GameMode->Tick(0.25f);
+	TestFalse(TEXT("GameMode releases PSO warm-up gate when 0 pending"), Scope.GameMode->IsAwaitingPSOWarmupGate());
+	TestEqual(TEXT("GameState enters PodiumCountdown after PSO warm-up completes"),
+	          static_cast<uint8>(Scope.GameState->GetMatchPhase()), static_cast<uint8>(EMatchPhase::PodiumCountdown));
+
+	Scope.GameInstance->ClearTestPendingPSOOverride();
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS
