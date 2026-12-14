@@ -1541,8 +1541,7 @@ bool ATributeAIController::CommitLateralFlankAroundObstacle(const ATributeCharac
 
 	const FVector CurrentLoc = Tribute->GetActorLocation();
 	const FVector ProbeOrigin = CurrentLoc + FVector(0.0f, 0.0f, 12.0f);
-	const FVector WallNormal2D =
-	    FVector(BlockingHit.ImpactNormal.X, BlockingHit.ImpactNormal.Y, 0.0f).GetSafeNormal();
+	const FVector WallNormal2D = FVector(BlockingHit.ImpactNormal.X, BlockingHit.ImpactNormal.Y, 0.0f).GetSafeNormal();
 	FVector TangentRight = FVector::CrossProduct(FVector::UpVector, WallNormal2D).GetSafeNormal2D();
 	if (TangentRight.IsNearlyZero())
 	{
@@ -1803,18 +1802,12 @@ void ATributeAIController::TriggerUnstuckRecovery()
 		FCollisionQueryParams FlankParams(SCENE_QUERY_STAT(CornucopiaAIUnstuckFlank), /*bTraceComplex=*/false);
 		FlankParams.AddIgnoredActor(Tribute);
 		FHitResult RHit, LHit;
-		const float RDist =
-		    World->LineTraceSingleByChannel(RHit, ProbeStart, ProbeStart + RightDir * 300.0f, ECC_WorldStatic,
-		                                    FlankParams) &&
-		            (RHit.ImpactNormal.Z <= 0.65f)
-		        ? RHit.Distance
-		        : 300.0f;
-		const float LDist =
-		    World->LineTraceSingleByChannel(LHit, ProbeStart, ProbeStart - RightDir * 300.0f, ECC_WorldStatic,
-		                                    FlankParams) &&
-		            (LHit.ImpactNormal.Z <= 0.65f)
-		        ? LHit.Distance
-		        : 300.0f;
+		const bool bRHit = World->LineTraceSingleByChannel(RHit, ProbeStart, ProbeStart + RightDir * 300.0f,
+		                                                   ECC_WorldStatic, FlankParams);
+		const float RDist = (bRHit && RHit.ImpactNormal.Z <= 0.65f) ? RHit.Distance : 300.0f;
+		const bool bLHit = World->LineTraceSingleByChannel(LHit, ProbeStart, ProbeStart - RightDir * 300.0f,
+		                                                   ECC_WorldStatic, FlankParams);
+		const float LDist = (bLHit && LHit.ImpactNormal.Z <= 0.65f) ? LHit.Distance : 300.0f;
 		if (FMath::Abs(RDist - LDist) > 30.0f)
 		{
 			SideSign = (RDist >= LDist) ? 1.0f : -1.0f;
