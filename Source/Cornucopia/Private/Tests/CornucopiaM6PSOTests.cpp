@@ -357,31 +357,191 @@ bool FCornucopiaM6EarlyPodiumDeathAndRestartTest::RunTest(const FString& Paramet
 			         GS->GetPlayerEliminationCause().Contains(TEXT("LANDMINE")));
 			TestEqual(TEXT("AliveTributeCount decremented to 23"), GS->GetAliveTributeCount(), 23);
 
-			// 2. RestartMatch from paused + dead state must clear pause, reset eliminated state, and respawn a living
-			// player
+			// 2. RestartMatch(false) [REPLAY SAME SEED] from paused + dead state must clear pause, queue clean
+			// OpenLevel launch payload on UCornucopiaGameInstance preserving Mode/Seed/Token with bSkipMainMenu=true.
+			GM->SetSelectedPlayerToken(FName(TEXT("TOK_SilverLocket")));
 			UGameplayStatics::SetGamePaused(World, true);
 			GM->RestartMatch(/*bUseNewRandomSeed=*/false);
 
-			TestFalse(TEXT("RestartMatch clears world pause"), UGameplayStatics::IsGamePaused(World));
-			TestFalse(TEXT("RestartMatch clears GameState PlayerEliminated flag"), GS->IsPlayerEliminated());
-			TestEqual(TEXT("RestartMatch resets PlayerFinalRank to 0"), GS->GetPlayerFinalRank(), 0);
-			TestFalse(TEXT("RestartMatch closes pause menu state"), PC->IsPauseMenuOpen());
-			ATributeCharacter* RespawnedPlayer = Cast<ATributeCharacter>(PC->GetPawn());
-			TestNotNull(TEXT("RestartMatch possesses a fresh player tribute pawn"), RespawnedPlayer);
-			if (RespawnedPlayer)
+			TestFalse(TEXT("RestartMatch(false) clears world pause"), UGameplayStatics::IsGamePaused(World));
+			TestFalse(TEXT("RestartMatch(false) closes pause menu state"), PC->IsPauseMenuOpen());
+			TestTrue(TEXT("RestartMatch(false) queues pending match launch on GameInstance"),
+			         GI->HasPendingMatchLaunchRequest());
 			{
-				TestFalse(TEXT("Freshly respawned player tribute is alive"), RespawnedPlayer->IsDead());
+				const FPendingMatchLaunchRequest& Req = GI->GetPendingMatchLaunchRequest();
+				TestTrue(TEXT("RestartMatch(false) sets bSkipMainMenu == true"), Req.bSkipMainMenu);
+				TestEqual(TEXT("RestartMatch(false) preserves Mode == Standard24"),
+				          static_cast<uint8>(Req.GameModeType), static_cast<uint8>(EMatchMode::Standard24));
+				TestEqual(TEXT("RestartMatch(false) preserves Seed == 1001"), Req.Seed, 1001);
+				TestEqual(TEXT("RestartMatch(false) preserves SelectedTokenId"), Req.SelectedTokenId,
+				          FName(TEXT("TOK_SilverLocket")));
+			}
+			TestTrue(TEXT("RestartMatch(false) queues OpenLevel TravelURL to L_ArenaRuntime"),
+			         WorldContext.TravelURL.Contains(TEXT("/Game/Cornucopia/Maps/L_ArenaRuntime")));
+
+			// 3. RestartMatch(true) [PLAY AGAIN NEW SEED] must roll Seed != CurrentSeed and preserve Mode/Token.
+			WorldContext.TravelURL.Reset();
+			UGameplayStatics::SetGamePaused(World, true);
+			GM->RestartMatch(/*bUseNewRandomSeed=*/true);
+
+			TestFalse(TEXT("RestartMatch(true) clears world pause"), UGameplayStatics::IsGamePaused(World));
+			TestTrue(TEXT("RestartMatch(true) queues pending match launch"), GI->HasPendingMatchLaunchRequest());
+			const int32 RolledNewSeed = GI->GetPendingMatchLaunchRequest().Seed;
+			TestNotEqual(TEXT("RestartMatch(true) generates a new seed != 1001"), RolledNewSeed, 1001);
+			TestTrue(TEXT("RestartMatch(true) sets bSkipMainMenu == true"),
+			         GI->GetPendingMatchLaunchRequest().bSkipMainMenu);
+			TestEqual(TEXT("RestartMatch(true) preserves SelectedTokenId"),
+			          GI->GetPendingMatchLaunchRequest().SelectedTokenId, FName(TEXT("TOK_SilverLocket")));
+			TestTrue(TEXT("RestartMatch(true) queues OpenLevel TravelURL to L_ArenaRuntime"),
+			         WorldContext.TravelURL.Contains(TEXT("/Game/Cornucopia/Maps/L_ArenaRuntime")));
+
+			// 4. Simulated fresh world load after OpenLevel consumes RestartMatch(true) payload and spawns living pawn.
+			{
+				UWorld* FreshWorld = UWorld::CreateWorld(EWorldType::Game, /*bInformEngineOfWorld=*/false,
+				                                         FName(TEXT("CornucopiaM6FreshRestartWorld")), nullptr,
+				                                         /*bAddToRoot=*/true, ERHIFeatureLevel::Num, &IVS);
+				TestNotNull(TEXT("Fresh post-OpenLevel world created"), FreshWorld);
+				if (FreshWorld)
+				{
+					FreshWorld->SetGameInstance(GI);
+					FWorldContext& FreshCtx = GEngine->CreateNewWorldContext(EWorldType::Game);
+					FreshCtx.SetCurrentWorld(FreshWorld);
+					FreshCtx.OwningGameInstance = GI;
+					if (AWorldSettings* FreshWS = FreshWorld->GetWorldSettings())
+					{
+						FreshWS->DefaultGameMode = ACornucopiaGameMode::StaticClass();
+					}
+					FreshWorld->SetGameMode(FURL());
+					FreshWorld->InitializeActorsForPlay(FURL());
+					if (AWorldSettings* FreshWS = FreshWorld->GetWorldSettings())
+					{
+						FreshWS->NotifyBeginPlay();
+						FreshWS->NotifyMatchStarted();
+					}
+					FreshWorld->BeginPlay();
+
+					ACornucopiaGameMode* FreshGM = FreshWorld->GetAuthGameMode<ACornucopiaGameMode>();
+					ACornucopiaGameState* FreshGS = FreshWorld->GetGameState<ACornucopiaGameState>();
+					TestNotNull(TEXT("Fresh GameMode present"), FreshGM);
+					TestNotNull(TEXT("Fresh GameState present"), FreshGS);
+					if (FreshGM && FreshGS)
+					{
+						TestFalse(TEXT("Fresh GameMode consumed and cleared pending launch payload"),
+						          GI->HasPendingMatchLaunchRequest());
+						TestTrue(TEXT("Fresh GameMode enters arena immediately (bSkipMainMenu == true)"),
+						         FreshGM->ShouldEnterArenaImmediately());
+						TestEqual(TEXT("Fresh GameMode applied rolled new seed"), FreshGM->GetMatchConfig().MatchSeed,
+						          RolledNewSeed);
+						TestEqual(TEXT("Fresh GameMode preserved token"), FreshGM->GetSelectedPlayerToken(),
+						          FName(TEXT("TOK_SilverLocket")));
+						TestFalse(TEXT("Fresh GameState starts with PlayerEliminated == false"),
+						          FreshGS->IsPlayerEliminated());
+
+						ATributePlayerController* FreshPC = FreshWorld->SpawnActor<ATributePlayerController>(
+						    ATributePlayerController::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator,
+						    SpawnParams);
+						TestNotNull(TEXT("Fresh PlayerController spawned"), FreshPC);
+						if (FreshPC)
+						{
+							FreshGM->RestartPlayer(FreshPC);
+							ATributeCharacter* FreshPawn = Cast<ATributeCharacter>(FreshPC->GetPawn());
+							TestNotNull(TEXT("Fresh RestartPlayer spawned and possessed player pawn"), FreshPawn);
+							if (FreshPawn)
+							{
+								TestFalse(TEXT("Fresh player pawn is alive"), FreshPawn->IsDead());
+							}
+						}
+					}
+
+					FreshWorld->BeginTearingDown();
+					FreshWorld->DestroyWorld(/*bInformEngineOfWorld=*/false);
+					GEngine->DestroyWorldContext(FreshWorld);
+				}
 			}
 
-			// 3. ReturnToMainMenu from paused state must clear pause, transition to MainMenu, and leave clean state
+			// 5. ReturnToMainMenu from paused state must clear pause and queue clean OpenLevel with
+			// bSkipMainMenu=false while preserving Mode/Seed/Token defaults.
+			WorldContext.TravelURL.Reset();
 			UGameplayStatics::SetGamePaused(World, true);
 			GM->ReturnToMainMenu();
 
 			TestFalse(TEXT("ReturnToMainMenu clears world pause"), UGameplayStatics::IsGamePaused(World));
-			TestEqual(TEXT("ReturnToMainMenu transitions GameState to MainMenu"),
-			          static_cast<uint8>(GS->GetMatchPhase()), static_cast<uint8>(EMatchPhase::MainMenu));
-			TestFalse(TEXT("ReturnToMainMenu keeps PlayerEliminated false"), GS->IsPlayerEliminated());
 			TestFalse(TEXT("ReturnToMainMenu closes pause menu"), PC->IsPauseMenuOpen());
+			TestTrue(TEXT("ReturnToMainMenu queues pending launch on GameInstance"),
+			         GI->HasPendingMatchLaunchRequest());
+			TestFalse(TEXT("ReturnToMainMenu sets bSkipMainMenu == false"),
+			          GI->GetPendingMatchLaunchRequest().bSkipMainMenu);
+			TestEqual(TEXT("ReturnToMainMenu preserves current Seed"), GI->GetPendingMatchLaunchRequest().Seed,
+			          RolledNewSeed);
+			TestTrue(TEXT("ReturnToMainMenu queues OpenLevel TravelURL to L_ArenaRuntime"),
+			         WorldContext.TravelURL.Contains(TEXT("/Game/Cornucopia/Maps/L_ArenaRuntime")));
+
+			// Simulated fresh world load for Main Menu must NOT auto-enter arena (bSkipMainMenu == false).
+			{
+				UWorld* MenuWorld = UWorld::CreateWorld(EWorldType::Game, /*bInformEngineOfWorld=*/false,
+				                                        FName(TEXT("CornucopiaM6FreshMenuWorld")), nullptr,
+				                                        /*bAddToRoot=*/true, ERHIFeatureLevel::Num, &IVS);
+				if (MenuWorld)
+				{
+					MenuWorld->SetGameInstance(GI);
+					FWorldContext& MenuCtx = GEngine->CreateNewWorldContext(EWorldType::Game);
+					MenuCtx.SetCurrentWorld(MenuWorld);
+					MenuCtx.OwningGameInstance = GI;
+					if (AWorldSettings* MenuWS = MenuWorld->GetWorldSettings())
+					{
+						MenuWS->DefaultGameMode = ACornucopiaGameMode::StaticClass();
+					}
+					MenuWorld->SetGameMode(FURL());
+					MenuWorld->InitializeActorsForPlay(FURL());
+					ACornucopiaGameMode* MenuGM = MenuWorld->GetAuthGameMode<ACornucopiaGameMode>();
+					if (MenuGM)
+					{
+						MenuGM->StartPlay();
+						ACornucopiaGameState* MenuGS = MenuWorld->GetGameState<ACornucopiaGameState>();
+						TestFalse(TEXT("MainMenu reload consumed pending payload"), GI->HasPendingMatchLaunchRequest());
+						TestFalse(TEXT("MainMenu reload sets ShouldEnterArenaImmediately == false"),
+						          MenuGM->ShouldEnterArenaImmediately());
+						TestEqual(TEXT("MainMenu reload preserves Seed"), MenuGM->GetMatchConfig().MatchSeed,
+						          RolledNewSeed);
+						if (MenuGS)
+						{
+							TestEqual(TEXT("MainMenu reload transitions GameState to MainMenu"),
+							          static_cast<uint8>(MenuGS->GetMatchPhase()),
+							          static_cast<uint8>(EMatchPhase::MainMenu));
+							TestFalse(TEXT("MainMenu reload starts with PlayerEliminated == false"),
+							          MenuGS->IsPlayerEliminated());
+						}
+
+						// 6. StartMatchFromMenu (Main Menu -> Randomize Seed -> Enter Arena) queues OpenLevel with
+						// bSkipMainMenu=true and the newly selected Mode/Seed/Token.
+						MenuCtx.TravelURL.Reset();
+						MenuGM->StartMatchFromMenu(EMatchMode::QuarterQuell48, 77777, FName(TEXT("TOK_MockingjayPin")));
+						TestTrue(TEXT("StartMatchFromMenu queues pending launch"), GI->HasPendingMatchLaunchRequest());
+						TestTrue(TEXT("StartMatchFromMenu sets bSkipMainMenu == true"),
+						         GI->GetPendingMatchLaunchRequest().bSkipMainMenu);
+						TestEqual(TEXT("StartMatchFromMenu stores QuarterQuell48"),
+						          static_cast<uint8>(GI->GetPendingMatchLaunchRequest().GameModeType),
+						          static_cast<uint8>(EMatchMode::QuarterQuell48));
+						TestEqual(TEXT("StartMatchFromMenu stores Seed == 77777"),
+						          GI->GetPendingMatchLaunchRequest().Seed, 77777);
+						TestEqual(TEXT("StartMatchFromMenu stores TOK_MockingjayPin"),
+						          GI->GetPendingMatchLaunchRequest().SelectedTokenId, FName(TEXT("TOK_MockingjayPin")));
+						TestTrue(TEXT("StartMatchFromMenu queues OpenLevel TravelURL"),
+						         MenuCtx.TravelURL.Contains(TEXT("/Game/Cornucopia/Maps/L_ArenaRuntime")));
+						GI->ClearPendingMatchLaunchRequest();
+					}
+
+					MenuWorld->BeginTearingDown();
+					MenuWorld->DestroyWorld(/*bInformEngineOfWorld=*/false);
+					GEngine->DestroyWorldContext(MenuWorld);
+				}
+			}
+
+			// 7. Session PSO warmup completion flag persists across OpenLevel reloads.
+			TestFalse(TEXT("InitialPSOWarmupCompleted defaults false"), GI->HasCompletedInitialPSOWarmup());
+			GI->SetInitialPSOWarmupCompleted(true);
+			TestTrue(TEXT("InitialPSOWarmupCompleted persists on GameInstance"), GI->HasCompletedInitialPSOWarmup());
+			GI->SetInitialPSOWarmupCompleted(false);
 		}
 	}
 

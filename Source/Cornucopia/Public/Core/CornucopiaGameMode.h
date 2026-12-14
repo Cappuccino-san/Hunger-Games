@@ -25,10 +25,13 @@ public:
 	ACornucopiaGameMode();
 
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
+	virtual void BeginPlay() override;
 	virtual void StartPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void RestartPlayer(AController* NewPlayer) override;
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
+	virtual APawn* SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer,
+	                                                          const FTransform& SpawnTransform) override;
 
 	/**
 	 * Stage 3 (§1.4 / [M1.03]): places 24 podiums on a 45 m ring (Standard24) or 48 podiums on a
@@ -104,6 +107,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
 	bool ShouldBypassMainMenu() const;
 
+	/** Returns true if this level load should enter the arena immediately instead of presenting the Main Menu. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
+	bool ShouldEnterArenaImmediately() const;
+
+	/** Consumes any pending launch payload stored on UCornucopiaGameInstance (idempotent across InitGame/BeginPlay). */
+	void ConsumePendingGameInstanceLaunchRequest();
+
 	/** Launches or cleanly rebuilds a match from the Main Menu / Pause / Match-End overlay with chosen Mode/Seed/Token.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
@@ -147,6 +157,8 @@ private:
 	void EvaluateMatchTermination(float DeltaSeconds);
 	void FinalizeSoakTelemetryAndExit(int32 WinnerId);
 	void CleanupDynamicMatchActors();
+	void RequestCleanLevelReload(bool bSkipMainMenu, EMatchMode TargetMode, int32 TargetSeed, FName TargetTokenRowName);
+	void TickAutoVerifyRestartFlow(float DeltaSeconds);
 	void UnlockLocalPlayerCursorForOverlay();
 	static FString FormatEliminationCauseLabel(const FGameplayTag& DamageSourceTag, int32 AttackerId);
 
@@ -188,8 +200,15 @@ private:
 	bool bAutoSoakAllBots = false;
 	bool bAutoSpectateBloodbath = false;
 	bool bCollectPSOCacheTour = false;
+	bool bAutoVerifyRestartFlow = false;
+	bool bPendingLaunchConsumed = false;
+	bool bSkipMainMenuForThisLoad = false;
+	bool bAutoVerifyTransitionRequested = false;
 	bool bAwaitingPSOWarmupGate = false;
 	bool bSoakMatchRunning = false;
 	bool bSoakTelemetryExported = false;
 	bool bExplicitPlayerTokenSpecified = false;
+	float AutoVerifyStageElapsedSeconds = 0.0f;
+	float AutoVerifyCountdownStartSeconds = -1.0f;
+	float AutoVerifyStageTimeoutSeconds = 45.0f;
 };

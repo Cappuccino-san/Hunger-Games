@@ -93,6 +93,12 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 	bAutoSoakAllBots = FParse::Param(CmdLine, TEXT("AutoSoakAllBots"));
 	bAutoSpectateBloodbath = FParse::Param(CmdLine, TEXT("AutoSpectateBloodbath"));
 	bCollectPSOCacheTour = FParse::Param(CmdLine, TEXT("CollectPSOCache"));
+	bAutoVerifyRestartFlow = FParse::Param(CmdLine, TEXT("AutoVerifyRestartFlow"));
+	bPendingLaunchConsumed = false;
+	bSkipMainMenuForThisLoad = false;
+	bAutoVerifyTransitionRequested = false;
+	AutoVerifyStageElapsedSeconds = 0.0f;
+	AutoVerifyCountdownStartSeconds = -1.0f;
 	TelemetryFileSuffix.Reset();
 	FParse::Value(CmdLine, TEXT("-TelemetrySuffix="), TelemetryFileSuffix);
 	ProfileOutputPrefix.Reset();
@@ -137,6 +143,9 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 		}
 	}
 
+	// Consume any pending clean-reload launch payload queued on UCornucopiaGameInstance before initializing RNG.
+	ConsumePendingGameInstanceLaunchRequest();
+
 	if (UGameInstance* GI = GetGameInstance())
 	{
 		if (UCornucopiaRNGSubsystem* RNG = GI->GetSubsystem<UCornucopiaRNGSubsystem>())
@@ -172,6 +181,76 @@ bool ACornucopiaGameMode::ShouldBypassMainMenu() const
 	return bAutoSoakAllBots || bAutoSpectateBloodbath || bCollectPSOCacheTour ||
 	       FParse::Param(CmdLine, TEXT("NullRHI")) || IsRunningCommandlet() || FApp::IsUnattended() ||
 	       GIsAutomationTesting || !GEngine || !GEngine->GameViewport;
+}
+
+bool ACornucopiaGameMode::ShouldEnterArenaImmediately() const
+{
+	if (bAutoSoakAllBots || bAutoSpectateBloodbath || bCollectPSOCacheTour)
+	{
+		return true;
+	}
+	if (bPendingLaunchConsumed)
+	{
+		return bSkipMainMenuForThisLoad;
+	}
+	if (bAutoVerifyRestartFlow)
+	{
+		return true;
+	}
+	return ShouldBypassMainMenu();
+}
+
+void ACornucopiaGameMode::ConsumePendingGameInstanceLaunchRequest()
+{
+	if (bPendingLaunchConsumed)
+	{
+		return;
+	}
+
+	// Headless soak, perf profile, and PSO collection CLI flags always take precedence over interactive requests.
+	if (bAutoSoakAllBots || bAutoSpectateBloodbath || bCollectPSOCacheTour)
+	{
+		return;
+	}
+
+	UCornucopiaGameInstance* CornGI = Cast<UCornucopiaGameInstance>(GetGameInstance());
+	if (!CornGI)
+	{
+		return;
+	}
+
+	FPendingMatchLaunchRequest Pending;
+	if (!CornGI->ConsumePendingMatchLaunchRequest(Pending))
+	{
+		return;
+	}
+
+	bPendingLaunchConsumed = true;
+	bSkipMainMenuForThisLoad = Pending.bSkipMainMenu;
+	MatchConfig.MatchMode = Pending.GameModeType;
+	MatchConfig.MatchSeed = FMath::Max(1, Pending.Seed);
+	if (!Pending.SelectedTokenId.IsNone())
+	{
+		SetSelectedPlayerToken(Pending.SelectedTokenId);
+	}
+
+	if (UCornucopiaRNGSubsystem* RNG = CornGI->GetSubsystem<UCornucopiaRNGSubsystem>())
+	{
+		RNG->InitializeMatchSeed(MatchConfig.MatchSeed);
+	}
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("ACornucopiaGameMode::ConsumePendingGameInstanceLaunchRequest | SkipMainMenu=%d | Mode=%s | Seed=%d | "
+	            "Token=%s"),
+	       bSkipMainMenuForThisLoad ? 1 : 0,
+	       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
+	       MatchConfig.MatchSeed, *MatchConfig.PlayerTokenRowName.ToString());
+}
+
+void ACornucopiaGameMode::BeginPlay()
+{
+	Super::BeginPlay();
+	ConsumePendingGameInstanceLaunchRequest();
 }
 
 void ACornucopiaGameMode::CleanupDynamicMatchActors()
@@ -273,179 +352,96 @@ FString ACornucopiaGameMode::FormatEliminationCauseLabel(const FGameplayTag& Dam
 	return DamageSourceTag.IsValid() ? DamageSourceTag.ToString().ToUpper() : TEXT("ARENA ELIMINATION");
 }
 
+void ACornucopiaGameMode::RequestCleanLevelReload(bool bSkipMainMenu, EMatchMode TargetMode, int32 TargetSeed,
+                                                  FName TargetTokenRowName)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// Always close pause menu & clear pause state before requesting OpenLevel so travel ticks cleanly.
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
+		{
+			PC->SetPauseMenuOpen(false);
+		}
+	}
+	UGameplayStatics::SetGamePaused(World, false);
+
+	const int32 SanitizedSeed = FMath::Max(1, TargetSeed);
+	const FName EffectiveToken = !TargetTokenRowName.IsNone() ? TargetTokenRowName : MatchConfig.PlayerTokenRowName;
+
+	MatchConfig.MatchMode = TargetMode;
+	MatchConfig.MatchSeed = SanitizedSeed;
+	if (!EffectiveToken.IsNone())
+	{
+		SetSelectedPlayerToken(EffectiveToken);
+	}
+	LastEliminatedTributeId = INDEX_NONE;
+	bAwaitingPSOWarmupGate = false;
+
+	if (UCornucopiaGameInstance* CornGI = Cast<UCornucopiaGameInstance>(GetGameInstance()))
+	{
+		CornGI->ResetPSOWarmupGate();
+		CornGI->QueueMatchLaunchRequest(bSkipMainMenu, TargetMode, SanitizedSeed, MatchConfig.PlayerTokenRowName);
+	}
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("ACornucopiaGameMode::RequestCleanLevelReload -> OpenLevel(%s) | SkipMainMenu=%d | Mode=%s | Seed=%d "
+	            "| Token=%s"),
+	       UCornucopiaGameInstance::ArenaRuntimeMapPath, bSkipMainMenu ? 1 : 0,
+	       TargetMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"), SanitizedSeed,
+	       *MatchConfig.PlayerTokenRowName.ToString());
+
+	UGameplayStatics::OpenLevel(World, FName(UCornucopiaGameInstance::ArenaRuntimeMapPath), /*bAbsolute=*/true);
+}
+
 void ACornucopiaGameMode::RestartMatch(bool bUseNewRandomSeed)
 {
-	const int32 TargetSeed = bUseNewRandomSeed ? FMath::RandRange(1000, 999999) : FMath::Max(1, MatchConfig.MatchSeed);
-	StartMatchFromMenu(MatchConfig.MatchMode, TargetSeed, MatchConfig.PlayerTokenRowName);
+	const int32 CurrentSeed = FMath::Max(1, MatchConfig.MatchSeed);
+	int32 TargetSeed = CurrentSeed;
+	if (bUseNewRandomSeed)
+	{
+		for (int32 Attempt = 0; Attempt < 16 && TargetSeed == CurrentSeed; ++Attempt)
+		{
+			TargetSeed = FMath::RandRange(1000, 999999);
+		}
+		if (TargetSeed == CurrentSeed)
+		{
+			TargetSeed = (CurrentSeed >= 999999) ? 1001 : (CurrentSeed + 1);
+		}
+	}
+
+	RequestCleanLevelReload(/*bSkipMainMenu=*/true, MatchConfig.MatchMode, TargetSeed, MatchConfig.PlayerTokenRowName);
 }
 
 void ACornucopiaGameMode::StartMatchFromMenu(EMatchMode SelectedMode, int32 SelectedSeed, FName SelectedTokenRowName)
 {
-	UWorld* World = GetWorld();
-	if (!World)
-	{
-		return;
-	}
-
-	// Always clear pause state & close Pause overlay first so teardown/rebuild runs cleanly in Shipping & PIE.
-	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
-	{
-		if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
-		{
-			PC->SetPauseMenuOpen(false);
-		}
-	}
-	UGameplayStatics::SetGamePaused(World, false);
-
-	MatchConfig.MatchMode = SelectedMode;
-	MatchConfig.MatchSeed = FMath::Max(1, SelectedSeed);
-	if (!SelectedTokenRowName.IsNone())
-	{
-		SetSelectedPlayerToken(SelectedTokenRowName);
-	}
-	LastEliminatedTributeId = INDEX_NONE;
-	bAwaitingPSOWarmupGate = false;
-
-	if (UCornucopiaGameInstance* CornGI = Cast<UCornucopiaGameInstance>(GetGameInstance()))
-	{
-		CornGI->ResetPSOWarmupGate();
-	}
-
-	if (UGameInstance* GI = GetGameInstance())
-	{
-		if (UCornucopiaRNGSubsystem* RNG = GI->GetSubsystem<UCornucopiaRNGSubsystem>())
-		{
-			RNG->InitializeMatchSeed(MatchConfig.MatchSeed);
-		}
-	}
-
-	if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
-	{
-		ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
-	}
-	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
-	{
-		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
-		GS->SetMatchPhaseInitializing();
-	}
-
-	ClearSpawnedAITributes();
-	ClearPodiums();
-	CleanupDynamicMatchActors();
-	if (IsValid(CornucopiaGenerator))
-	{
-		CornucopiaGenerator->OnCornucopiaGenerated.RemoveDynamic(this, &ACornucopiaGameMode::HandleCornucopiaGenerated);
-		CornucopiaGenerator->ClearGeneratedCornucopia();
-	}
-	if (IsValid(BiomeScatterActor))
-	{
-		BiomeScatterActor->ClearBiomeScatter();
-	}
-
-	// Respawn local player pawn cleanly so all GAS vitals/tags/inventory/ragdoll states start pristine.
-	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
-	{
-		if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
-		{
-			PC->SetPauseMenuOpen(false);
-			PC->SetOverlayCursorMode(false);
-			if (APawn* OldPawn = PC->GetPawn())
-			{
-				PC->UnPossess();
-				OldPawn->Destroy();
-			}
-			RestartPlayer(PC);
-		}
-	}
-
-	if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
-	{
-		ArenaGenerationStartSeconds = FPlatformTime::Seconds();
-		ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
-		ArenaGen->OnArenaReady.AddDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
-		CachedArenaLayoutHash = ArenaGen->GenerateArena(MatchConfig.MatchSeed, MatchConfig.MatchMode);
-	}
-
-	UE_LOG(LogCornucopia, Log, TEXT("ACornucopiaGameMode::StartMatchFromMenu Seed=%d Mode=%s Token=%s"),
-	       MatchConfig.MatchSeed,
-	       MatchConfig.MatchMode == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
-	       *MatchConfig.PlayerTokenRowName.ToString());
+	const FName EffectiveToken = !SelectedTokenRowName.IsNone() ? SelectedTokenRowName : MatchConfig.PlayerTokenRowName;
+	RequestCleanLevelReload(/*bSkipMainMenu=*/true, SelectedMode, FMath::Max(1, SelectedSeed), EffectiveToken);
 }
 
 void ACornucopiaGameMode::ReturnToMainMenu()
 {
-	UWorld* World = GetWorld();
-	if (!World)
-	{
-		return;
-	}
-
-	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
-	{
-		if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
-		{
-			PC->SetPauseMenuOpen(false);
-		}
-	}
-	UGameplayStatics::SetGamePaused(World, false);
-	bAwaitingPSOWarmupGate = false;
-	LastEliminatedTributeId = INDEX_NONE;
-
-	if (UCornucopiaGameInstance* CornGI = Cast<UCornucopiaGameInstance>(GetGameInstance()))
-	{
-		CornGI->ResetPSOWarmupGate();
-	}
-	if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
-	{
-		ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
-	}
-
-	ClearSpawnedAITributes();
-	ClearPodiums();
-	CleanupDynamicMatchActors();
-	if (IsValid(CornucopiaGenerator))
-	{
-		CornucopiaGenerator->OnCornucopiaGenerated.RemoveDynamic(this, &ACornucopiaGameMode::HandleCornucopiaGenerated);
-		CornucopiaGenerator->ClearGeneratedCornucopia();
-	}
-	if (IsValid(BiomeScatterActor))
-	{
-		BiomeScatterActor->ClearBiomeScatter();
-	}
-
-	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
-	{
-		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
-		GS->SetMatchPhaseMainMenu();
-	}
-
-	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
-	{
-		if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
-		{
-			// If returning from a dead pawn state, respawn a clean suspended pawn so no dead state lingers.
-			if (const ATributeCharacter* OldTribute = Cast<ATributeCharacter>(PC->GetPawn()))
-			{
-				if (OldTribute->IsDead())
-				{
-					APawn* OldPawn = PC->GetPawn();
-					PC->UnPossess();
-					OldPawn->Destroy();
-					RestartPlayer(PC);
-				}
-			}
-			PC->SetPauseMenuOpen(false);
-			PC->SetOverlayCursorMode(true);
-		}
-	}
+	RequestCleanLevelReload(/*bSkipMainMenu=*/false, MatchConfig.MatchMode, FMath::Max(1, MatchConfig.MatchSeed),
+	                        MatchConfig.PlayerTokenRowName);
 }
 
 void ACornucopiaGameMode::StartPlay()
 {
+	ConsumePendingGameInstanceLaunchRequest();
 	ApplyRenderTierPreset(MatchConfig.RenderTier);
 
-	if (ShouldBypassMainMenu())
+	const bool bEnterArenaNow = ShouldEnterArenaImmediately();
+	if (bEnterArenaNow)
 	{
+		if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+		{
+			GS->SetMatchPhaseInitializing();
+		}
 		if (UWorld* World = GetWorld())
 		{
 			if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
@@ -465,9 +461,18 @@ void ACornucopiaGameMode::StartPlay()
 
 	Super::StartPlay();
 
-	if (!ShouldBypassMainMenu())
+	if (UWorld* World = GetWorld())
 	{
-		UnlockLocalPlayerCursorForOverlay();
+		UGameplayStatics::SetGamePaused(World, false);
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
+			{
+				PC->ResetIgnoreInputFlags();
+				PC->SetPauseMenuOpen(false);
+				PC->SetOverlayCursorMode(!bEnterArenaNow);
+			}
+		}
 	}
 }
 
@@ -810,6 +815,31 @@ AActor* ACornucopiaGameMode::ChoosePlayerStart_Implementation(AController* Playe
 	return Super::ChoosePlayerStart_Implementation(Player);
 }
 
+APawn* ACornucopiaGameMode::SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer,
+                                                                       const FTransform& SpawnTransform)
+{
+	UWorld* World = GetWorld();
+	UClass* PawnClass = GetDefaultPawnClassForController(NewPlayer);
+	if (!World || !PawnClass)
+	{
+		return nullptr;
+	}
+
+	FActorSpawnParameters SpawnInfo;
+	SpawnInfo.Instigator = GetInstigator();
+	SpawnInfo.ObjectFlags |= RF_Transient;
+	// AlwaysSpawn guarantees RestartPlayer can never silently fail on a procedural runtime map with no APlayerStart.
+	SpawnInfo.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	APawn* ResultPawn = World->SpawnActor<APawn>(PawnClass, SpawnTransform, SpawnInfo);
+	if (!ResultPawn)
+	{
+		UE_LOG(LogCornucopia, Error, TEXT("ACornucopiaGameMode::SpawnDefaultPawnAtTransform failed to spawn %s at %s"),
+		       *GetNameSafe(PawnClass), *SpawnTransform.ToHumanReadableString());
+	}
+	return ResultPawn;
+}
+
 void ACornucopiaGameMode::RestartPlayer(AController* NewPlayer)
 {
 	Super::RestartPlayer(NewPlayer);
@@ -1142,6 +1172,227 @@ void ACornucopiaGameMode::Tick(float DeltaSeconds)
 	}
 
 	EvaluateMatchTermination(DeltaSeconds);
+
+	if (bAutoVerifyRestartFlow)
+	{
+		TickAutoVerifyRestartFlow(DeltaSeconds);
+	}
+}
+
+void ACornucopiaGameMode::TickAutoVerifyRestartFlow(float DeltaSeconds)
+{
+	if (bAutoVerifyTransitionRequested)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UCornucopiaGameInstance* CornGI = Cast<UCornucopiaGameInstance>(GetGameInstance());
+	ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>();
+	if (!World || !CornGI || !GS)
+	{
+		return;
+	}
+
+	AutoVerifyStageElapsedSeconds += FMath::Max(0.0f, DeltaSeconds);
+	const int32 Stage = CornGI->GetAutoVerifyRestartStage();
+
+	if (AutoVerifyStageElapsedSeconds >= AutoVerifyStageTimeoutSeconds)
+	{
+		bAutoVerifyTransitionRequested = true;
+		UE_LOG(LogCornucopia, Error,
+		       TEXT("[AutoVerifyRestart] FAILED_TIMEOUT at Stage=%d | Phase=%d | Seed=%d | Eliminated=%d | Paused=%d"),
+		       Stage, static_cast<int32>(GS->GetMatchPhase()), MatchConfig.MatchSeed, GS->IsPlayerEliminated() ? 1 : 0,
+		       UGameplayStatics::IsGamePaused(World) ? 1 : 0);
+		FPlatformMisc::RequestExit(/*Force=*/false);
+		return;
+	}
+
+	ATributePlayerController* PC = Cast<ATributePlayerController>(World->GetFirstPlayerController());
+	ATributeCharacter* Player = PC ? Cast<ATributeCharacter>(PC->GetPawn()) : nullptr;
+	APodiumActor* Podium0 = GetPodiumForTribute(0);
+
+	if (Stage == 0)
+	{
+		// Pass 1: wait for PodiumCountdown with living player on Podium 0, then trigger early podium landmine death
+		// and execute RestartMatch(true) -> clean OpenLevel reload.
+		if (GS->GetMatchPhase() != EMatchPhase::PodiumCountdown || !IsValid(Player) || Player->IsDead() ||
+		    !IsValid(Podium0))
+		{
+			return;
+		}
+		if (AutoVerifyCountdownStartSeconds < 0.0f)
+		{
+			AutoVerifyCountdownStartSeconds = GS->GetCountdownRemainingSeconds();
+			return;
+		}
+		if (GS->GetCountdownRemainingSeconds() > AutoVerifyCountdownStartSeconds - 0.35f)
+		{
+			return;
+		}
+
+		const bool bDetonated = Player->DebugTriggerPodiumStepOff();
+		const bool bDead = Player->IsDead();
+		const bool bEliminated = GS->IsPlayerEliminated();
+		const int32 Rank = GS->GetPlayerFinalRank();
+		const FString Cause = GS->GetPlayerEliminationCause();
+
+		if (!bDetonated || !bDead || !bEliminated || Rank != MatchConfig.GetTotalTributeCount() ||
+		    !Cause.Contains(TEXT("LANDMINE")))
+		{
+			bAutoVerifyTransitionRequested = true;
+			UE_LOG(LogCornucopia, Error,
+			       TEXT("[AutoVerifyRestart] PASS1_FAILED | Detonated=%d Dead=%d Eliminated=%d Rank=%d Cause=%s"),
+			       bDetonated ? 1 : 0, bDead ? 1 : 0, bEliminated ? 1 : 0, Rank, *Cause);
+			FPlatformMisc::RequestExit(/*Force=*/false);
+			return;
+		}
+
+		UE_LOG(LogCornucopia, Log,
+		       TEXT("[AutoVerifyRestart] PASS1_PODIUM_DEATH_OK | Seed=%d | Dead=%d | Eliminated=%d | Rank=%d | "
+		            "Cause=%s"),
+		       MatchConfig.MatchSeed, bDead ? 1 : 0, bEliminated ? 1 : 0, Rank, *Cause);
+
+		CornGI->SetAutoVerifyPreviousSeed(MatchConfig.MatchSeed);
+		CornGI->SetAutoVerifyRestartStage(1);
+		bAutoVerifyTransitionRequested = true;
+		RestartMatch(/*bUseNewRandomSeed=*/true);
+	}
+	else if (Stage == 1)
+	{
+		// Pass 2: verify OpenLevel reloaded L_ArenaRuntime cleanly with a new seed, living possessed player on
+		// Podium 0, unpaused, and actively ticking PodiumCountdown.
+		if (GS->GetMatchPhase() != EMatchPhase::PodiumCountdown || !IsValid(Player) || !IsValid(Podium0))
+		{
+			return;
+		}
+		if (AutoVerifyCountdownStartSeconds < 0.0f)
+		{
+			AutoVerifyCountdownStartSeconds = GS->GetCountdownRemainingSeconds();
+			return;
+		}
+		if (GS->GetCountdownRemainingSeconds() > AutoVerifyCountdownStartSeconds - 0.8f)
+		{
+			return;
+		}
+
+		const int32 PrevSeed = CornGI->GetAutoVerifyPreviousSeed();
+		const float DistToPodiumCm =
+		    static_cast<float>(FVector::Dist2D(Player->GetActorLocation(), Podium0->GetActorLocation()));
+		const bool bSeedChanged = (MatchConfig.MatchSeed != PrevSeed);
+		const bool bAlive = !Player->IsDead();
+		const bool bNotElim = !GS->IsPlayerEliminated();
+		const bool bUnpaused = !UGameplayStatics::IsGamePaused(World);
+		const bool bOnPodium = (DistToPodiumCm <= 150.0f);
+
+		if (!bSeedChanged || !bAlive || !bNotElim || !bUnpaused || !bOnPodium)
+		{
+			bAutoVerifyTransitionRequested = true;
+			UE_LOG(LogCornucopia, Error,
+			       TEXT("[AutoVerifyRestart] PASS2_FAILED | PrevSeed=%d NewSeed=%d Alive=%d NotElim=%d Unpaused=%d "
+			            "PodiumDistCm=%.1f"),
+			       PrevSeed, MatchConfig.MatchSeed, bAlive ? 1 : 0, bNotElim ? 1 : 0, bUnpaused ? 1 : 0,
+			       DistToPodiumCm);
+			FPlatformMisc::RequestExit(/*Force=*/false);
+			return;
+		}
+
+		UE_LOG(LogCornucopia, Log,
+		       TEXT("[AutoVerifyRestart] PASS2_RESTART_OPENLEVEL_OK | PrevSeed=%d | NewSeed=%d | PlayerAlive=%d | "
+		            "PodiumDistCm=%.1f | CountdownStart=%.2f | CountdownNow=%.2f | Paused=%d"),
+		       PrevSeed, MatchConfig.MatchSeed, bAlive ? 1 : 0, DistToPodiumCm, AutoVerifyCountdownStartSeconds,
+		       GS->GetCountdownRemainingSeconds(), bUnpaused ? 0 : 1);
+
+		CornGI->SetAutoVerifyPreviousSeed(MatchConfig.MatchSeed);
+		CornGI->SetAutoVerifyRestartStage(2);
+		bAutoVerifyTransitionRequested = true;
+		ReturnToMainMenu();
+	}
+	else if (Stage == 2)
+	{
+		// Pass 3: verify ReturnToMainMenu loaded a clean MainMenu world, then launch Enter Arena with a new seed.
+		if (AutoVerifyStageElapsedSeconds < 0.3f)
+		{
+			return;
+		}
+		const bool bInMainMenu = (GS->GetMatchPhase() == EMatchPhase::MainMenu);
+		const bool bNotElim = !GS->IsPlayerEliminated();
+		const bool bUnpaused = !UGameplayStatics::IsGamePaused(World);
+		if (!bInMainMenu || !bNotElim || !bUnpaused)
+		{
+			bAutoVerifyTransitionRequested = true;
+			UE_LOG(LogCornucopia, Error, TEXT("[AutoVerifyRestart] PASS3_FAILED | Phase=%d NotElim=%d Unpaused=%d"),
+			       static_cast<int32>(GS->GetMatchPhase()), bNotElim ? 1 : 0, bUnpaused ? 1 : 0);
+			FPlatformMisc::RequestExit(/*Force=*/false);
+			return;
+		}
+
+		UE_LOG(LogCornucopia, Log,
+		       TEXT("[AutoVerifyRestart] PASS3_MAINMENU_OPENLEVEL_OK | Phase=MainMenu | PreservedSeed=%d | "
+		            "Eliminated=%d"),
+		       MatchConfig.MatchSeed, GS->IsPlayerEliminated() ? 1 : 0);
+
+		int32 RandomizedSeed = MatchConfig.MatchSeed;
+		for (int32 Attempt = 0; Attempt < 16 && RandomizedSeed == MatchConfig.MatchSeed; ++Attempt)
+		{
+			RandomizedSeed = FMath::RandRange(1000, 999999);
+		}
+		if (RandomizedSeed == MatchConfig.MatchSeed)
+		{
+			RandomizedSeed = MatchConfig.MatchSeed + 17;
+		}
+
+		CornGI->SetAutoVerifyPreviousSeed(MatchConfig.MatchSeed);
+		CornGI->SetAutoVerifyRestartStage(3);
+		bAutoVerifyTransitionRequested = true;
+		StartMatchFromMenu(MatchConfig.MatchMode, RandomizedSeed, MatchConfig.PlayerTokenRowName);
+	}
+	else if (Stage == 3)
+	{
+		// Pass 4: verify Main Menu -> Randomize Seed -> Enter Arena loaded a clean working match via OpenLevel.
+		if (GS->GetMatchPhase() != EMatchPhase::PodiumCountdown || !IsValid(Player) || !IsValid(Podium0))
+		{
+			return;
+		}
+		if (AutoVerifyCountdownStartSeconds < 0.0f)
+		{
+			AutoVerifyCountdownStartSeconds = GS->GetCountdownRemainingSeconds();
+			return;
+		}
+		if (GS->GetCountdownRemainingSeconds() > AutoVerifyCountdownStartSeconds - 0.8f)
+		{
+			return;
+		}
+
+		const int32 PrevSeed = CornGI->GetAutoVerifyPreviousSeed();
+		const float DistToPodiumCm =
+		    static_cast<float>(FVector::Dist2D(Player->GetActorLocation(), Podium0->GetActorLocation()));
+		const bool bSeedChanged = (MatchConfig.MatchSeed != PrevSeed);
+		const bool bAlive = !Player->IsDead();
+		const bool bNotElim = !GS->IsPlayerEliminated();
+		const bool bUnpaused = !UGameplayStatics::IsGamePaused(World);
+		const bool bOnPodium = (DistToPodiumCm <= 150.0f);
+
+		bAutoVerifyTransitionRequested = true;
+		if (!bSeedChanged || !bAlive || !bNotElim || !bUnpaused || !bOnPodium)
+		{
+			UE_LOG(LogCornucopia, Error,
+			       TEXT("[AutoVerifyRestart] PASS4_FAILED | PrevSeed=%d NewSeed=%d Alive=%d NotElim=%d Unpaused=%d "
+			            "PodiumDistCm=%.1f"),
+			       PrevSeed, MatchConfig.MatchSeed, bAlive ? 1 : 0, bNotElim ? 1 : 0, bUnpaused ? 1 : 0,
+			       DistToPodiumCm);
+		}
+		else
+		{
+			UE_LOG(LogCornucopia, Log,
+			       TEXT("[AutoVerifyRestart] PASS4_MAINMENU_ENTER_ARENA_OK | PrevSeed=%d | NewSeed=%d | PlayerAlive=%d "
+			            "| PodiumDistCm=%.1f | CountdownStart=%.2f | CountdownNow=%.2f | ALL_CHECKS_PASSED"),
+			       PrevSeed, MatchConfig.MatchSeed, bAlive ? 1 : 0, DistToPodiumCm, AutoVerifyCountdownStartSeconds,
+			       GS->GetCountdownRemainingSeconds());
+		}
+
+		FPlatformMisc::RequestExit(/*Force=*/false);
+	}
 }
 
 void ACornucopiaGameMode::HandleCountdownReleased()

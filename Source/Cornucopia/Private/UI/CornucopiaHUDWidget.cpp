@@ -1952,6 +1952,7 @@ TSharedRef<SWidget> MakeCornucopiaMenuButton(const FText& Label, const FLinearCo
 	                           .ContentPadding(FMargin(16.0f, 10.0f))
 	                           .OnClicked(OnClickedCallback)
 	                               [SNew(SBorder)
+	                                    .Visibility(EVisibility::HitTestInvisible)
 	                                    .BorderImage(WhiteBrush)
 	                                    .BorderBackgroundColor(FLinearColor(0.025f, 0.028f, 0.036f, 0.96f))
 	                                    .Padding(FMargin(10.0f, 6.0f))
@@ -2148,12 +2149,16 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMainMenuOverlay()
 	                                                         .ButtonStyle(
 	                                                             &FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBor"
 	                                                                                                             "der"))
+	                                                         .ClickMethod(EButtonClickMethod::DownAndUp)
+	                                                         .TouchMethod(EButtonTouchMethod::DownAndUp)
+	                                                         .IsFocusable(false)
 	                                                         .OnClicked_Lambda(
 	                                                             [this]()
 	                                                             {
 		                                                             SelectedMenuMode = EMatchMode::Standard24;
 		                                                             return FReply::Handled();
 	                                                             })[SNew(SBorder)
+	                                                                    .Visibility(EVisibility::HitTestInvisible)
 	                                                                    .BorderImage(WhiteBrush)
 	                                                                    .BorderBackgroundColor_Lambda(
 	                                                                        [this]()
@@ -2193,12 +2198,16 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMainMenuOverlay()
 	                                                         .ButtonStyle(
 	                                                             &FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBor"
 	                                                                                                             "der"))
+	                                                         .ClickMethod(EButtonClickMethod::DownAndUp)
+	                                                         .TouchMethod(EButtonTouchMethod::DownAndUp)
+	                                                         .IsFocusable(false)
 	                                                         .OnClicked_Lambda(
 	                                                             [this]()
 	                                                             {
 		                                                             SelectedMenuMode = EMatchMode::QuarterQuell48;
 		                                                             return FReply::Handled();
 	                                                             })[SNew(SBorder)
+	                                                                    .Visibility(EVisibility::HitTestInvisible)
 	                                                                    .BorderImage(WhiteBrush)
 	                                                                    .BorderBackgroundColor_Lambda(
 	                                                                        [this]()
@@ -2237,31 +2246,48 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMainMenuOverlay()
 	                                           [SNew(SBorder)
 	                                                .BorderImage(WhiteBrush)
 	                                                .BorderBackgroundColor(HudBorderHairline)
-	                                                .Padding(FMargin(1.0f))
-	                                                    [SAssignNew(SeedInputBox, SEditableTextBox)
-	                                                         .Font(FontValue)
-	                                                         .Text_Lambda([this]()
-	                                                                      { return FText::AsNumber(SelectedMenuSeed); })
-	                                                         .OnTextCommitted_Lambda(
-	                                                             [this](const FText& NewText, ETextCommit::Type)
-	                                                             {
-		                                                             const FString Clean =
-		                                                                 NewText.ToString().TrimStartAndEnd();
-		                                                             if (Clean.IsNumeric())
-		                                                             {
-			                                                             SelectedMenuSeed =
-			                                                                 FMath::Max(1, FCString::Atoi(*Clean));
-		                                                             }
-	                                                             })]] +
+	                                                .Padding(FMargin(
+	                                                    1.0f))[SAssignNew(SeedInputBox, SEditableTextBox)
+	                                                               .Font(FontValue)
+	                                                               .Text_Lambda(
+	                                                                   [this]()
+	                                                                   {
+		                                                                   return FText::FromString(
+		                                                                       FString::FromInt(SelectedMenuSeed));
+	                                                                   })
+	                                                               .OnTextCommitted_Lambda(
+	                                                                   [this](const FText& NewText, ETextCommit::Type)
+	                                                                   {
+		                                                                   FString Clean =
+		                                                                       NewText.ToString().TrimStartAndEnd();
+		                                                                   Clean.ReplaceInline(TEXT(","), TEXT(""));
+		                                                                   if (Clean.IsNumeric())
+		                                                                   {
+			                                                                   SelectedMenuSeed = FMath::Max(
+			                                                                       1, FCString::Atoi(*Clean));
+		                                                                   }
+	                                                                   })]] +
 	                                       SHorizontalBox::Slot().AutoWidth()[MakeCornucopiaMenuButton(
 	                                           FText::FromString(TEXT("RANDOMIZE")), HudGold, HudGold,
 	                                           FOnClicked::CreateLambda(
 	                                               [this]()
 	                                               {
-		                                               SelectedMenuSeed = FMath::RandRange(1000, 999999);
+		                                               const int32 PrevSeed = SelectedMenuSeed;
+		                                               int32 NewSeed = PrevSeed;
+		                                               for (int32 Attempt = 0; Attempt < 16 && NewSeed == PrevSeed;
+		                                                    ++Attempt)
+		                                               {
+			                                               NewSeed = FMath::RandRange(1000, 999999);
+		                                               }
+		                                               if (NewSeed == PrevSeed)
+		                                               {
+			                                               NewSeed = (PrevSeed >= 999999) ? 1001 : (PrevSeed + 1);
+		                                               }
+		                                               SelectedMenuSeed = NewSeed;
 		                                               if (SeedInputBox.IsValid())
 		                                               {
-			                                               SeedInputBox->SetText(FText::AsNumber(SelectedMenuSeed));
+			                                               SeedInputBox->SetText(
+			                                                   FText::FromString(FString::FromInt(SelectedMenuSeed)));
 		                                               }
 		                                               return FReply::Handled();
 	                                               }),
@@ -2372,8 +2398,9 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMainMenuOverlay()
 	                                            {
 		                                            if (SeedInputBox.IsValid())
 		                                            {
-			                                            const FString Raw =
+			                                            FString Raw =
 			                                                SeedInputBox->GetText().ToString().TrimStartAndEnd();
+			                                            Raw.ReplaceInline(TEXT(","), TEXT(""));
 			                                            if (Raw.IsNumeric())
 			                                            {
 				                                            SelectedMenuSeed = FMath::Max(1, FCString::Atoi(*Raw));
@@ -2386,6 +2413,7 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMainMenuOverlay()
 		                                                    : FName(TEXT("TOK_MockingjayPin"));
 		                                            if (UWorld* World = GetWorld())
 		                                            {
+			                                            UGameplayStatics::SetGamePaused(World, false);
 			                                            if (ACornucopiaGameMode* GM =
 			                                                    World->GetAuthGameMode<ACornucopiaGameMode>())
 			                                            {
@@ -2823,7 +2851,7 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::RebuildWidget()
 
 bool UCornucopiaHUDWidget::IsPSOWarmupVisible() const
 {
-	if (IsMainMenuVisible())
+	if (IsMainMenuVisible() || IsMatchEndVisible())
 	{
 		return false;
 	}

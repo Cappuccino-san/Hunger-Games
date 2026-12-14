@@ -200,6 +200,8 @@ void UGamemakerDirectorSubsystem::InitializeForMatch(int32 InMatchSeed, EMatchMo
 	LastEliminationMatchTimeSeconds = 0.0f;
 	LastGlobalTriggerMatchTimeSeconds = -1000.0f;
 	NextScheduledEventTimeSeconds = FirstAutonomousEventTimeSeconds;
+	bHasPendingCountdownEvent = false;
+	PendingCountdownRemainingSeconds = 0.0f;
 	PacingEvalAccumulator = 0.0f;
 	TotalEventsTriggered = 0;
 	LastEventTriggerTimeByRow.Reset();

@@ -1,8 +1,30 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/CornucopiaTypes.h"
 #include "Engine/GameInstance.h"
 #include "CornucopiaGameInstance.generated.h"
+
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FPendingMatchLaunchRequest
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	bool bHasPendingMatchLaunch = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	bool bSkipMainMenu = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	EMatchMode GameModeType = EMatchMode::Standard24;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	int32 Seed = 1001;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match")
+	FName SelectedTokenId = FName(TEXT("TOK_MockingjayPin"));
+};
 
 UENUM(BlueprintType)
 enum class EPSOWarmupGateState : uint8
@@ -65,9 +87,41 @@ class CORNUCOPIA_API UCornucopiaGameInstance : public UGameInstance
 
 public:
 	static constexpr float DefaultWarmupTimeoutSeconds = 15.0f;
+	static constexpr const TCHAR* ArenaRuntimeMapPath = TEXT("/Game/Cornucopia/Maps/L_ArenaRuntime");
 
 	virtual void Init() override;
 	virtual void Shutdown() override;
+
+	// --- Persistent Match Launch Request (survives UGameplayStatics::OpenLevel) ---
+	/** Queues a clean level-reload launch payload (Enter Arena, Restart, Play Again, or Return to Main Menu). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void QueueMatchLaunchRequest(bool bInSkipMainMenu, EMatchMode InMode, int32 InSeed, FName InSelectedTokenId);
+
+	/** Consumes and clears any pending launch payload; returns true if a pending request was present. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	bool ConsumePendingMatchLaunchRequest(FPendingMatchLaunchRequest& OutRequest);
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
+	bool HasPendingMatchLaunchRequest() const { return PendingMatchLaunch.bHasPendingMatchLaunch; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
+	const FPendingMatchLaunchRequest& GetPendingMatchLaunchRequest() const { return PendingMatchLaunch; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void ClearPendingMatchLaunchRequest();
+
+	/** Returns true once PSOs have completed initial session warm-up so subsequent OpenLevel reloads skip delays. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|PSO")
+	bool HasCompletedInitialPSOWarmup() const { return bInitialPSOWarmupCompleted; }
+
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|PSO")
+	void SetInitialPSOWarmupCompleted(bool bInCompleted) { bInitialPSOWarmupCompleted = bInCompleted; }
+
+	/** Automated cooked-runtime verification state (only active under -AutoVerifyRestartFlow). */
+	int32 GetAutoVerifyRestartStage() const { return AutoVerifyRestartStage; }
+	void SetAutoVerifyRestartStage(int32 InStage) { AutoVerifyRestartStage = InStage; }
+	int32 GetAutoVerifyPreviousSeed() const { return AutoVerifyPreviousSeed; }
+	void SetAutoVerifyPreviousSeed(int32 InSeed) { AutoVerifyPreviousSeed = InSeed; }
 
 	/** Returns true when running under -NullRHI, commandlet, -AutoSoakAllBots, non-rendering host, or automation tests.
 	 */
@@ -122,7 +176,11 @@ private:
 	void RestoreBackgroundBatchMode();
 
 	FPSOWarmupSnapshot WarmupSnapshot;
+	FPendingMatchLaunchRequest PendingMatchLaunch;
 	bool bFastBatchModeActive = false;
+	bool bInitialPSOWarmupCompleted = false;
+	int32 AutoVerifyRestartStage = 0;
+	int32 AutoVerifyPreviousSeed = 0;
 
 	// Deterministic unit-test override state (never enabled in gameplay)
 	bool bUseTestPendingOverride = false;

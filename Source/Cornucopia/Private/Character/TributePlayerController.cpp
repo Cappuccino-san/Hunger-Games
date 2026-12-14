@@ -30,6 +30,7 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "Misc/PackageName.h"
 #include "UI/CornucopiaHUDWidget.h"
@@ -101,6 +102,15 @@ void ATributePlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// Every fresh level load starts strictly unpaused with clean input-ignore counters.
+	bIsPauseMenuOpen = false;
+	bOverlayCursorActive = false;
+	ResetIgnoreInputFlags();
+	if (UWorld* World = GetWorld())
+	{
+		UGameplayStatics::SetGamePaused(World, false);
+	}
+
 	EnsureInputAssetsInitialized();
 	RegisterMappingContext();
 
@@ -113,8 +123,8 @@ void ATributePlayerController::BeginPlay()
 	// Capture mouse cleanly for 3P OTS gameplay unless Main Menu or Match-End overlay is active
 	EnsureHUDCreated();
 	const ACornucopiaGameState* GS = GetWorld() ? GetWorld()->GetGameState<ACornucopiaGameState>() : nullptr;
-	const bool bMenuActive =
-	    GS && (GS->GetMatchPhase() == EMatchPhase::MainMenu || GS->GetMatchPhase() == EMatchPhase::MatchEnded);
+	const bool bMenuActive = GS && (GS->GetMatchPhase() == EMatchPhase::MainMenu ||
+	                                GS->GetMatchPhase() == EMatchPhase::MatchEnded || GS->IsPlayerEliminated());
 	SetOverlayCursorMode(bMenuActive);
 }
 
@@ -124,7 +134,10 @@ void ATributePlayerController::OnPossess(APawn* InPawn)
 
 	EnsureInputAssetsInitialized();
 	RegisterMappingContext();
-	SetIgnoreLookInput(false);
+	if (!bOverlayCursorActive)
+	{
+		ResetIgnoreInputFlags();
+	}
 
 	if (PlayerCameraManager)
 	{
@@ -549,8 +562,7 @@ void ATributePlayerController::SetOverlayCursorMode(bool bShowCursorForUI)
 
 	// Always reset UE's stack-counted ignore counters first so repeated SetOverlayCursorMode(true) calls
 	// never leave IgnoreLookInput/IgnoreMoveInput > 0 after returning to gameplay.
-	ResetIgnoreLookInput();
-	ResetIgnoreMoveInput();
+	ResetIgnoreInputFlags();
 
 	if (bShowCursorForUI)
 	{

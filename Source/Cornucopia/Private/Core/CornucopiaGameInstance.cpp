@@ -10,12 +10,50 @@ void UCornucopiaGameInstance::Init()
 {
 	Super::Init();
 	WarmupSnapshot = FPSOWarmupSnapshot();
+	PendingMatchLaunch = FPendingMatchLaunchRequest();
 	bFastBatchModeActive = false;
+	bInitialPSOWarmupCompleted = false;
+	AutoVerifyRestartStage = 0;
+	AutoVerifyPreviousSeed = 0;
 
 	UE_LOG(LogCornucopia, Log,
 	       TEXT("UCornucopiaGameInstance::Init | BypassHeadless=%d | PipelineCachePending=%d | AsyncPSOPending=%d"),
 	       ShouldBypassPSOWarmupForEnvironment() ? 1 : 0, QueryPipelineCachePrecompilesRemaining(),
 	       QueryAsyncPSOPrecacheRemaining());
+}
+
+void UCornucopiaGameInstance::QueueMatchLaunchRequest(bool bInSkipMainMenu, EMatchMode InMode, int32 InSeed,
+                                                      FName InSelectedTokenId)
+{
+	PendingMatchLaunch.bHasPendingMatchLaunch = true;
+	PendingMatchLaunch.bSkipMainMenu = bInSkipMainMenu;
+	PendingMatchLaunch.GameModeType = InMode;
+	PendingMatchLaunch.Seed = FMath::Max(1, InSeed);
+	PendingMatchLaunch.SelectedTokenId =
+	    !InSelectedTokenId.IsNone() ? InSelectedTokenId : FName(TEXT("TOK_MockingjayPin"));
+
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("UCornucopiaGameInstance::QueueMatchLaunchRequest | SkipMainMenu=%d | Mode=%s | Seed=%d | Token=%s"),
+	       PendingMatchLaunch.bSkipMainMenu ? 1 : 0,
+	       PendingMatchLaunch.GameModeType == EMatchMode::QuarterQuell48 ? TEXT("QuarterQuell48") : TEXT("Standard24"),
+	       PendingMatchLaunch.Seed, *PendingMatchLaunch.SelectedTokenId.ToString());
+}
+
+bool UCornucopiaGameInstance::ConsumePendingMatchLaunchRequest(FPendingMatchLaunchRequest& OutRequest)
+{
+	if (!PendingMatchLaunch.bHasPendingMatchLaunch)
+	{
+		return false;
+	}
+
+	OutRequest = PendingMatchLaunch;
+	PendingMatchLaunch.bHasPendingMatchLaunch = false;
+	return true;
+}
+
+void UCornucopiaGameInstance::ClearPendingMatchLaunchRequest()
+{
+	PendingMatchLaunch.bHasPendingMatchLaunch = false;
 }
 
 void UCornucopiaGameInstance::Shutdown()
@@ -121,10 +159,28 @@ void UCornucopiaGameInstance::BeginArenaPSOWarmupGate(float TimeoutSeconds)
 	WarmupSnapshot.InitialPendingPSOs = WarmupSnapshot.TotalPendingPSOs;
 	WarmupSnapshot.ElapsedSeconds = 0.0f;
 
+	// If PSOs were already warmed once this session and pipeline cache precompiles are drained, skip redundant delay
+	// across subsequent OpenLevel match restarts.
+	if (bInitialPSOWarmupCompleted && !bUseTestPendingOverride && CachePending <= 0)
+	{
+		WarmupSnapshot.State = EPSOWarmupGateState::Ready;
+		WarmupSnapshot.Progress01 = 1.0f;
+		RestoreBackgroundBatchMode();
+		UE_LOG(LogCornucopia, Log,
+		       TEXT("[PSO] Arena warm-up gate READY immediately (session PSOs already warmed; CachePending=0, "
+		            "AsyncPending=%d)."),
+		       AsyncPending);
+		return;
+	}
+
 	if (WarmupSnapshot.TotalPendingPSOs <= 0)
 	{
 		WarmupSnapshot.State = EPSOWarmupGateState::Ready;
 		WarmupSnapshot.Progress01 = 1.0f;
+		if (!bUseTestPendingOverride)
+		{
+			bInitialPSOWarmupCompleted = true;
+		}
 		RestoreBackgroundBatchMode();
 		UE_LOG(LogCornucopia, Log, TEXT("[PSO] Arena warm-up gate READY immediately (0 pending PSOs)."));
 		return;
@@ -170,6 +226,10 @@ bool UCornucopiaGameInstance::TickArenaPSOWarmupGate(float DeltaSeconds)
 	{
 		WarmupSnapshot.State = EPSOWarmupGateState::Ready;
 		WarmupSnapshot.Progress01 = 1.0f;
+		if (!bUseTestPendingOverride)
+		{
+			bInitialPSOWarmupCompleted = true;
+		}
 		RestoreBackgroundBatchMode();
 		UE_LOG(LogCornucopia, Log, TEXT("[PSO] Arena warm-up gate COMPLETE (0 pending) in %.2f s."),
 		       WarmupSnapshot.ElapsedSeconds);
@@ -187,6 +247,10 @@ bool UCornucopiaGameInstance::TickArenaPSOWarmupGate(float DeltaSeconds)
 	{
 		WarmupSnapshot.State = EPSOWarmupGateState::TimedOut;
 		WarmupSnapshot.Progress01 = 1.0f;
+		if (!bUseTestPendingOverride)
+		{
+			bInitialPSOWarmupCompleted = true;
+		}
 		RestoreBackgroundBatchMode();
 		UE_LOG(LogCornucopia, Warning,
 		       TEXT("[PSO] Arena warm-up gate TIMED OUT after %.2f s (%d pending: Cache=%d, Async=%d) — releasing "
