@@ -143,6 +143,13 @@ public:
 	bool HasPoseSearchDatabase() const { return bHasPoseSearchDatabase; }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Animation", meta = (BlueprintThreadSafe))
+	bool HasFallbackAnimationSequences() const
+	{
+		return TributeAnimProxy.FallbackIdleSequence != nullptr &&
+		       TributeAnimProxy.FallbackLocomotionSequence != nullptr;
+	}
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Animation", meta = (BlueprintThreadSafe))
 	const FTransformTrajectory& GetTrajectory() const { return Trajectory; }
 
 protected:

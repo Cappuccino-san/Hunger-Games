@@ -376,6 +376,59 @@ public:
 				DrawEdgeBands(FLinearColor(0.92f, 0.10f, 0.16f, 0.20f * Pulse), 22.0f);
 				DrawEdgeBands(FLinearColor(0.92f, 0.10f, 0.16f, 0.09f * Pulse), 48.0f);
 			}
+
+			// Pulsing crimson blood vignette (BleedRate > 0 / State.Bleeding), deeper <35% HP heartbeat vignette,
+			// and brief ~0.35 s red hit-flash border on combat or bleed-triggering damage.
+			const FCornucopiaBleedHUDFeedback BleedFX =
+			    UCornucopiaHUDWidget::EvaluateBleedingHUDFeedback(Tribute, static_cast<float>(World->GetTimeSeconds()));
+
+			if (BleedFX.BleedVignetteAlpha > KINDA_SMALL_NUMBER)
+			{
+				const float A = BleedFX.BleedVignetteAlpha;
+				DrawEdgeBands(FLinearColor(0.56f, 0.015f, 0.025f, 0.44f * A), 18.0f);
+				DrawEdgeBands(FLinearColor(0.48f, 0.012f, 0.020f, 0.28f * A), 44.0f);
+				DrawEdgeBands(FLinearColor(0.38f, 0.010f, 0.018f, 0.15f * A), 78.0f);
+				DrawEdgeBands(FLinearColor(0.30f, 0.008f, 0.015f, 0.07f * A), 122.0f);
+			}
+
+			if (BleedFX.LowHealthHeartbeatAlpha > KINDA_SMALL_NUMBER)
+			{
+				const float H = BleedFX.LowHealthHeartbeatAlpha;
+				DrawEdgeBands(FLinearColor(0.42f, 0.006f, 0.012f, 0.46f * H), 26.0f);
+				DrawEdgeBands(FLinearColor(0.34f, 0.005f, 0.010f, 0.26f * H), 64.0f);
+				DrawEdgeBands(FLinearColor(0.24f, 0.004f, 0.008f, 0.12f * H), 116.0f);
+			}
+
+			if (BleedFX.DamageFlashAlpha > KINDA_SMALL_NUMBER)
+			{
+				const float F = BleedFX.DamageFlashAlpha;
+				DrawEdgeBands(FLinearColor(0.95f, 0.05f, 0.06f, 0.56f * F), 16.0f);
+				DrawEdgeBands(FLinearColor(0.86f, 0.03f, 0.04f, 0.26f * F), 42.0f);
+				FSlateDrawElement::MakeBox(
+				    OutDrawElements, LayerId, AllottedGeometry.ToPaintGeometry(ViewSize, FSlateLayoutTransform()),
+				    WhiteBrush, ESlateDrawEffect::None, FLinearColor(0.75f, 0.02f, 0.03f, 0.11f * F));
+			}
+
+			// Prominent high-contrast BLEEDING alert banner so the player can never bleed out unaware
+			if (BleedFX.bIsBleeding && !BleedFX.BleedAlertBannerText.IsEmpty())
+			{
+				const FSlateFontInfo BleedBannerFont = FCoreStyle::GetDefaultFontStyle("Bold", 11);
+				const TSharedRef<FSlateFontMeasure> BleedMeasure =
+				    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+				const FVector2D BannerTxtSz = BleedMeasure->Measure(BleedFX.BleedAlertBannerText, BleedBannerFont);
+				const FVector2D BleedBoxSz(FMath::Max(420.0f, static_cast<float>(BannerTxtSz.X) + 32.0f), 30.0f);
+				const FVector2D BleedBoxPos(Center.X - BleedBoxSz.X * 0.5f, ViewSize.Y - 216.0f);
+
+				const float AlertPulse = 0.68f + 0.32f * FMath::Sin(static_cast<float>(World->GetTimeSeconds()) * 7.5f);
+				const FLinearColor AlertBg(0.18f, 0.012f, 0.018f, 0.94f);
+				FLinearColor AlertBorder = HudCrimson;
+				AlertBorder.A = AlertPulse;
+
+				DrawHudRect(OutDrawElements, LayerId + 4, AllottedGeometry, BleedBoxPos, BleedBoxSz, AlertBg,
+				            AlertBorder, 2.2f);
+				DrawHudTextCentered(OutDrawElements, LayerId + 5, AllottedGeometry, BleedFX.BleedAlertBannerText,
+				                    BleedBannerFont, BleedBoxPos + BleedBoxSz * 0.5f, HudTextBright);
+			}
 		}
 
 		// =========================================================================
@@ -670,6 +723,7 @@ public:
 			// Podium Lock countdown banner OR Betrayal / Gamemaker Alert strip beneath compass
 			if (bCountdown)
 			{
+				const float CountdownRemSec = GS->GetCountdownRemainingSeconds();
 				const FVector2D BannerSize(460.0f, 24.0f);
 				const FVector2D BannerPos(Center.X - BannerSize.X * 0.5f, CompassPos.Y + CompassH + 22.0f);
 				DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, BannerPos, BannerSize, HudBgVoid, HudGold,
@@ -677,8 +731,18 @@ public:
 				DrawHudTextCentered(
 				    OutDrawElements, LayerId + 3, AllottedGeometry,
 				    FString::Printf(TEXT("PODIUM LANDMINE ARMED  //  STAY ON PEDESTAL — RELEASE IN %.1fs"),
-				                    GS->GetCountdownRemainingSeconds()),
+				                    CountdownRemSec),
 				    FontMicro, BannerPos + BannerSize * 0.5f, HudGold);
+
+				if (CountdownRemSec > ACornucopiaGameState::SkipCountdownTargetSeconds && !Tribute->IsDead())
+				{
+					const FVector2D HintSize(176.0f, 20.0f);
+					const FVector2D HintPos(Center.X - HintSize.X * 0.5f, BannerPos.Y + BannerSize.Y + 6.0f);
+					DrawHudRect(OutDrawElements, LayerId + 1, AllottedGeometry, HintPos, HintSize, HudBgVoid, HudGold,
+					            1.1f);
+					DrawHudTextCentered(OutDrawElements, LayerId + 3, AllottedGeometry, TEXT("[Y] SKIP TO 10s"),
+					                    FontMicro, HintPos + HintSize * 0.5f, HudTextBright);
+				}
 			}
 			else
 			{
@@ -1018,6 +1082,10 @@ public:
 				                    Attrs->GetToxicity()),
 				    Attrs->GetToxicity() > UTributeAttributeSet::IntoxicatedThreshold ? HudAmber : HudToxic);
 			}
+			if (Tribute->IsSnared())
+			{
+				DrawWarningPill(TEXT("SNARED"), HudCrimson);
+			}
 			if (Tribute->IsPoiseBroken())
 			{
 				DrawWarningPill(TEXT("POISE BROKEN"), HudCrimson);
@@ -1183,6 +1251,10 @@ public:
 					else if (SlotData.ItemRow.Category == FName(TEXT("Consumable")))
 					{
 						CatColor = HudCyan;
+					}
+					else if (SlotData.ItemRow.Category == FName(TEXT("Trap")))
+					{
+						CatColor = HudAmber;
 					}
 					const FSlateBrush* Brush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
 					FSlateDrawElement::MakeBox(
@@ -2979,4 +3051,95 @@ void UCornucopiaHUDWidget::ReleaseSlateResources(bool bReleaseChildren)
 	Super::ReleaseSlateResources(bReleaseChildren);
 	HUDCanvas.Reset();
 	SeedInputBox.Reset();
+}
+
+FCornucopiaBleedHUDFeedback UCornucopiaHUDWidget::EvaluateBleedingHUDFeedback(const ATributeCharacter* Tribute,
+                                                                              float WorldTimeSeconds)
+{
+	FCornucopiaBleedHUDFeedback Out;
+	if (!IsValid(Tribute) || Tribute->IsDead())
+	{
+		return Out;
+	}
+
+	const UTributeAttributeSet* Attrs = Tribute->GetTributeAttributeSet();
+	const UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent();
+	const UInventoryComponent* InvComp = Tribute->GetInventoryComponent();
+	if (!Attrs)
+	{
+		return Out;
+	}
+
+	const float BleedRate = Attrs->GetBleedRate();
+	const bool bHasBleedTag = ASC && ASC->HasMatchingGameplayTag(CornucopiaTags::State_Bleeding);
+	Out.BleedRate = BleedRate;
+	Out.bIsBleeding = (BleedRate > KINDA_SMALL_NUMBER) || bHasBleedTag;
+
+	if (Out.bIsBleeding)
+	{
+		const float EffectiveRate = FMath::Max(BleedRate, 0.5f);
+		const float BleedIntensity = FMath::Clamp(EffectiveRate / 4.0f, 0.30f, 1.0f);
+		const float PulseFreq = FMath::Lerp(3.2f, 7.6f, BleedIntensity);
+		const float Wave = 0.5f + 0.5f * FMath::Sin(WorldTimeSeconds * PulseFreq);
+		const float Pulse = 0.58f + 0.42f * FMath::Pow(Wave, 1.4f);
+		Out.BleedVignetteAlpha = FMath::Clamp(BleedIntensity * Pulse, 0.15f, 1.0f);
+
+		int32 BandageQuickSlot = INDEX_NONE;
+		if (InvComp)
+		{
+			for (int32 s = 0; s < UInventoryComponent::NumQuickSlots; ++s)
+			{
+				FInventoryItemSlot SlotData;
+				if (InvComp->GetQuickSlotData(s, SlotData) && SlotData.ItemId == FName(TEXT("MED_Bandage")) &&
+				    SlotData.Quantity > 0)
+				{
+					BandageQuickSlot = s + 1;
+					break;
+				}
+			}
+		}
+
+		if (BandageQuickSlot != INDEX_NONE)
+		{
+			Out.BleedAlertBannerText = FString::Printf(TEXT("BLEEDING (-%.1f HP/s) — BANDAGE / MEDICAL [%d]"),
+			                                           EffectiveRate, BandageQuickSlot);
+		}
+		else
+		{
+			Out.BleedAlertBannerText =
+			    FString::Printf(TEXT("BLEEDING (-%.1f HP/s) — BANDAGE / MEDICAL"), EffectiveRate);
+		}
+	}
+
+	// Deeper heartbeat vignette when Health < 35%
+	const float HpRatio = Attrs->GetHealth() / FMath::Max(1.0f, Attrs->GetMaxHealth());
+	if (HpRatio < 0.35f)
+	{
+		Out.bIsLowHealth = true;
+		const float LowHpSeverity = FMath::Clamp((0.35f - HpRatio) / 0.35f, 0.0f, 1.0f);
+		const float BeatRateHz = FMath::Lerp(1.25f, 2.15f, LowHpSeverity);
+		const float Phase = FMath::Fmod(FMath::Max(0.0f, WorldTimeSeconds) * BeatRateHz, 1.0f);
+		const float Lub = FMath::Exp(-FMath::Square((Phase - 0.14f) / 0.06f));
+		const float Dub = 0.72f * FMath::Exp(-FMath::Square((Phase - 0.34f) / 0.07f));
+		const float Heartbeat = FMath::Clamp(0.45f + 0.55f * FMath::Max(Lub, Dub), 0.45f, 1.0f);
+		Out.LowHealthHeartbeatAlpha = FMath::Clamp(LowHpSeverity * Heartbeat, 0.0f, 1.0f);
+	}
+
+	// Brief ~0.35 s red hit-flash border on combat or bleed-triggering damage
+	if (ASC)
+	{
+		constexpr float HitFlashDurationSeconds = 0.35f;
+		const float LastFlashTime =
+		    FMath::Max(ASC->GetLastInterruptingDamageWorldTime(), ASC->GetLastBleedAppliedWorldTime());
+		if (LastFlashTime > -50.0f)
+		{
+			const float FlashAge = WorldTimeSeconds - LastFlashTime;
+			if (FlashAge >= 0.0f && FlashAge < HitFlashDurationSeconds)
+			{
+				Out.DamageFlashAlpha = FMath::Square(1.0f - (FlashAge / HitFlashDurationSeconds));
+			}
+		}
+	}
+
+	return Out;
 }

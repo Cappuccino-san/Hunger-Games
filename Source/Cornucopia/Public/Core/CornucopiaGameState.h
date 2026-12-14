@@ -31,6 +31,7 @@ class CORNUCOPIA_API ACornucopiaGameState : public AGameStateBase
 
 public:
 	static constexpr float DefaultCountdownSeconds = 60.0f;
+	static constexpr float SkipCountdownTargetSeconds = 10.0f;
 	static constexpr float HardMatchCapSeconds = 1080.0f;
 
 	ACornucopiaGameState();
@@ -46,6 +47,10 @@ public:
 
 	/** Advances MatchClockSeconds; automatically transitions PodiumCountdown -> ActiveMatch at T >= 0.0 s. */
 	void AdvanceMatchClock(float DeltaSeconds);
+
+	/** Jumps remaining podium countdown down to TargetRemainingSeconds (default 10.0 s) if currently > target. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	bool SkipPodiumCountdownTo(float TargetRemainingSeconds = 10.0f);
 
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	void SetActiveZonePhaseIndex(int32 NewPhaseIndex);

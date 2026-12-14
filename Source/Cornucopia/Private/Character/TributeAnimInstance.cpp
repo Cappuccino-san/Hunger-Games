@@ -1045,7 +1045,6 @@ void UTributeAnimInstance::NativeInitializeAnimation()
 
 void UTributeAnimInstance::TryBindFallbackSequences()
 {
-#if WITH_EDITOR
 	if (TributeAnimProxy.FallbackIdleSequence && TributeAnimProxy.FallbackLocomotionSequence)
 	{
 		return;
@@ -1057,17 +1056,27 @@ void UTributeAnimInstance::TryBindFallbackSequences()
 		return;
 	}
 
-	auto TryLoadCompatibleSeq = [MySkeleton](const TCHAR* ObjectPath) -> UAnimSequenceBase*
+	auto TryLoadCompatibleSeq = [MySkeleton](const TCHAR* ObjectPath, bool bCheckPackageExists) -> UAnimSequenceBase*
 	{
 		const FSoftObjectPath SoftPath(ObjectPath);
-		const FString PkgName = SoftPath.GetLongPackageName();
-		if (PkgName.IsEmpty() || !FPackageName::DoesPackageExist(PkgName))
+		if (bCheckPackageExists)
 		{
-			return nullptr;
+			const FString PkgName = SoftPath.GetLongPackageName();
+			if (PkgName.IsEmpty() || !FPackageName::DoesPackageExist(PkgName))
+			{
+				return nullptr;
+			}
 		}
 		if (UAnimSequenceBase* Seq = Cast<UAnimSequenceBase>(SoftPath.TryLoad()))
 		{
-			if (Seq->GetSkeleton() && MySkeleton->IsCompatibleForEditor(Seq->GetSkeleton()))
+			bool bCompatible = (Seq->GetSkeleton() == MySkeleton);
+#if WITH_EDITOR
+			if (!bCompatible && Seq->GetSkeleton())
+			{
+				bCompatible = MySkeleton->IsCompatibleForEditor(Seq->GetSkeleton());
+			}
+#endif
+			if (bCompatible)
 			{
 				return Seq;
 			}
@@ -1075,15 +1084,29 @@ void UTributeAnimInstance::TryBindFallbackSequences()
 		return nullptr;
 	};
 
+	// 1. Primary cooked project-owned animation sequences (/Game/Cornucopia/Character/*) for Editor + Packaged builds
+	if (!TributeAnimProxy.FallbackIdleSequence)
+	{
+		TributeAnimProxy.FallbackIdleSequence =
+		    TryLoadCompatibleSeq(TEXT("/Game/Cornucopia/Character/Tutorial_Idle.Tutorial_Idle"), false);
+	}
+	if (!TributeAnimProxy.FallbackLocomotionSequence)
+	{
+		TributeAnimProxy.FallbackLocomotionSequence =
+		    TryLoadCompatibleSeq(TEXT("/Game/Cornucopia/Character/Tutorial_Walk_Fwd.Tutorial_Walk_Fwd"), false);
+	}
+
+	// 2. Editor-only fallback to UE 5.6 Engine Tutorial sequences if cooked assets have not been staged yet
+#if WITH_EDITOR
 	if (!TributeAnimProxy.FallbackIdleSequence)
 	{
 		TributeAnimProxy.FallbackIdleSequence = TryLoadCompatibleSeq(
-		    TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/Tutorial_Idle.Tutorial_Idle"));
+		    TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/Tutorial_Idle.Tutorial_Idle"), true);
 	}
 	if (!TributeAnimProxy.FallbackLocomotionSequence)
 	{
 		TributeAnimProxy.FallbackLocomotionSequence = TryLoadCompatibleSeq(
-		    TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/Tutorial_Walk_Fwd.Tutorial_Walk_Fwd"));
+		    TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/Tutorial_Walk_Fwd.Tutorial_Walk_Fwd"), true);
 	}
 #endif
 }

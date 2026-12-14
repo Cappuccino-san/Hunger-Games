@@ -310,6 +310,10 @@ void UTributeAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCal
 			const float Scale =
 			    (BleedDelta > 0.0f) ? FMath::Clamp(GetIncomingBleedRate(), MinTokenScalar, MaxTokenScalar) : 1.0f;
 			SetBleedRate(FMath::Clamp(GetBleedRate() + BleedDelta * Scale, 0.0f, MaxBleedRateValue));
+			if (BleedDelta > 0.0f && TributeASC)
+			{
+				TributeASC->NotifyBleedApplied();
+			}
 		}
 	}
 	// 5. Consume IncomingToxicityDelta meta-attribute (clamped by IncomingToxicityRate [0.85, 1.15])

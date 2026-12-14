@@ -93,6 +93,7 @@ void UTributeAbilitySystemComponent::EndPlay(const EEndPlayReason::Type EndPlayR
 		World->GetTimerManager().ClearTimer(ExhaustedTimerHandle);
 		World->GetTimerManager().ClearTimer(PoiseBrokenTimerHandle);
 		World->GetTimerManager().ClearTimer(ParryStaggerTimerHandle);
+		World->GetTimerManager().ClearTimer(SnaredTimerHandle);
 		World->GetTimerManager().ClearTimer(InCombatTimerHandle);
 	}
 	StopVitalsDecayEffect();
@@ -422,6 +423,7 @@ FCombatDamageResult UTributeAbilitySystemComponent::ApplyCombatDamageViaGAS(floa
 			if (ATributeCharacter* VictimChar = Cast<ATributeCharacter>(GetAvatarActor()))
 			{
 				VictimChar->PlayHitReactMontage();
+				VictimChar->SpawnBloodBurstAtGround();
 			}
 		}
 
@@ -701,6 +703,14 @@ void UTributeAbilitySystemComponent::NotifyDamageTaken(float /*DamageAmount*/, c
 	}
 }
 
+void UTributeAbilitySystemComponent::NotifyBleedApplied()
+{
+	if (const UWorld* World = GetWorld())
+	{
+		LastBleedAppliedWorldTime = World->GetTimeSeconds();
+	}
+}
+
 bool UTributeAbilitySystemComponent::IsStaminaRegenDelayElapsed() const
 {
 	const UWorld* World = GetWorld();
@@ -806,6 +816,30 @@ void UTributeAbilitySystemComponent::ClearParryStaggerState()
 	if (HasMatchingGameplayTag(CornucopiaTags::State_ParryStaggered))
 	{
 		RemoveLooseGameplayTag(CornucopiaTags::State_ParryStaggered);
+	}
+}
+
+void UTributeAbilitySystemComponent::TriggerSnaredState(float DurationSeconds)
+{
+	const float ClampedDuration = FMath::Max(0.25f, DurationSeconds);
+	if (!HasMatchingGameplayTag(CornucopiaTags::State_Snared))
+	{
+		AddLooseGameplayTag(CornucopiaTags::State_Snared);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(SnaredTimerHandle);
+		World->GetTimerManager().SetTimer(SnaredTimerHandle, this, &UTributeAbilitySystemComponent::ClearSnaredState,
+		                                  ClampedDuration, false);
+	}
+}
+
+void UTributeAbilitySystemComponent::ClearSnaredState()
+{
+	if (HasMatchingGameplayTag(CornucopiaTags::State_Snared))
+	{
+		RemoveLooseGameplayTag(CornucopiaTags::State_Snared);
 	}
 }
 

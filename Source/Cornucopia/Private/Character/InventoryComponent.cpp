@@ -169,7 +169,8 @@ FName NormalizeItemAlias(FName QueryId)
 	{
 		return FName(TEXT("MED_AntidoteVial"));
 	}
-	if (Lower == TEXT("snare") || Lower == TEXT("trap"))
+	if (Lower == TEXT("snare") || Lower == TEXT("trap") || Lower == TEXT("wiresnare") ||
+	    Lower == TEXT("gear_wiresnare"))
 	{
 		return FName(TEXT("TRAP_Snare"));
 	}
@@ -1126,15 +1127,7 @@ bool UInventoryComponent::ActivateQuickSlot(int32 SlotIndex)
 
 	if (Row.Category == FName(TEXT("Trap")))
 	{
-		if (RemoveItem(CanonicalId, 1))
-		{
-			// Deploy snare marker in front of tribute (wired cleanly for M3 AI snare trigger)
-			Tribute->SetLastCombatEventSummary(
-			    FString::Printf(TEXT("DEPLOYED %s at ground (armed)"), *Row.DisplayName));
-			UE_LOG(LogCornucopia, Log, TEXT("Tribute[%d] deployed %s at %s"), Tribute->GetTributeId(),
-			       *CanonicalId.ToString(), *Tribute->GetActorLocation().ToCompactString());
-			return true;
-		}
+		return Tribute->DeployWireSnareTrap(CanonicalId) != nullptr;
 	}
 
 	return false;

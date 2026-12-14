@@ -10,8 +10,10 @@
 #include "TributeCharacter.generated.h"
 
 class APodiumActor;
+class AWireSnareTrapActor;
 class UAbilitySystemComponent;
 class UAnimMontage;
+class UAnimSequence;
 class UCameraComponent;
 class UCraftingComponent;
 class UDynamicMeshComponent;
@@ -23,7 +25,11 @@ class UGA_MeleeAttack;
 class UGA_RangedBow;
 class UInventoryComponent;
 class UMaterialInstanceDynamic;
+class UMaterialInterface;
 class UNavigationInvokerComponent;
+class UPhysicsAsset;
+class USkeletalMesh;
+class USkeleton;
 class USpringArmComponent;
 class UTributeAbilitySystemComponent;
 class UTributeAttributeSet;
@@ -208,6 +214,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
 	UDynamicMeshComponent* GetFallbackBodyMesh() const { return FallbackBodyMesh; }
 
+	/** Editor-only utility invoked by Scripts/ue_editor/stage_character_assets.py to rebind duplicated character
+	 * assets. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Visuals")
+	static bool EditorRetargetStagedCharacterAssets(USkeletalMesh* InMesh, USkeleton* InSkeleton,
+	                                                UPhysicsAsset* InPhysicsAsset,
+	                                                const TArray<UAnimSequence*>& InAnimations,
+	                                                UMaterialInterface* InMaterial);
+
 	/** Drinks untreated water at the tribute's world position (biome-weighted Standard24 vs. QuarterQuell48 roll). */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Survival")
 	FWaterConsumptionResult ConsumeUntreatedWater();
@@ -323,6 +337,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Survival")
 	bool RequestConsumeItem(FName ItemId);
 
+	/** Deploys a ground-snapped AWireSnareTrapActor ~110 cm ahead and consumes 1 TRAP_Snare from inventory. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Survival")
+	AWireSnareTrapActor* DeployWireSnareTrap(FName ItemId = FName(TEXT("TRAP_Snare")));
+
+	/** Spawns a pooled dark-crimson ground blood burst beneath this tribute on combat/trap/bleed hits. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Survival")
+	void SpawnBloodBurstAtGround();
+
 	/** Activates non-pausing field crafting via UCraftingComponent / UGA_FieldCraft. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Crafting")
 	bool RequestFieldCraft(FName RecipeId);
@@ -420,6 +442,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
 	bool IsParryStaggered() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsSnared() const;
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Crafting")
 	bool IsCrafting() const;
@@ -601,7 +626,7 @@ private:
 	void UpdateSlide(float DeltaSeconds);
 	void UpdateMantle(float DeltaSeconds);
 	void UpdateBloodTrailDecals(float DeltaSeconds);
-	void SpawnBloodDecalAtGround();
+	void SpawnBloodDecalAtGround(bool bIsHitBurst = false);
 	void TickCombat(float DeltaSeconds);
 	void CreateOrUpdateEquippedWeaponVisual();
 	void DestroyEquippedWeaponVisual();

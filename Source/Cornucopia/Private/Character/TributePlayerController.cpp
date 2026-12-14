@@ -271,6 +271,12 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 	MakeAction(TruceToggleAction, TEXT("IA_TruceToggle_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(ToggleMinimapAction, TEXT("IA_ToggleMinimap_Runtime"), EInputActionValueType::Boolean);
 	MakeAction(PauseMenuAction, TEXT("IA_PauseMenu_Runtime"), EInputActionValueType::Boolean);
+	if (!SkipCountdownAction)
+	{
+		SkipCountdownAction =
+		    TryLoadInputAssetIfPresent<UInputAction>(TEXT("/Game/Cornucopia/Input/IA_SkipCountdown.IA_SkipCountdown"));
+	}
+	MakeAction(SkipCountdownAction, TEXT("IA_SkipCountdown_Runtime"), EInputActionValueType::Boolean);
 	if (PauseMenuAction)
 	{
 		PauseMenuAction->bTriggerWhenPaused = true;
@@ -318,6 +324,7 @@ void ATributePlayerController::EnsureInputAssetsInitialized()
 		CombatMappingContext->MapKey(TruceToggleAction, EKeys::Gamepad_DPad_Up);
 		CombatMappingContext->MapKey(ToggleMinimapAction, EKeys::M);
 		CombatMappingContext->MapKey(ToggleMinimapAction, EKeys::Gamepad_Special_Left);
+		CombatMappingContext->MapKey(SkipCountdownAction, EKeys::Y);
 	}
 
 	if (!DefaultMappingContext)
@@ -548,6 +555,11 @@ void ATributePlayerController::SetupInputComponent()
 		{
 			EnhancedInput->BindAction(PauseMenuAction, ETriggerEvent::Started, this,
 			                          &ATributePlayerController::OnPauseMenuStarted);
+		}
+		if (SkipCountdownAction)
+		{
+			EnhancedInput->BindAction(SkipCountdownAction, ETriggerEvent::Started, this,
+			                          &ATributePlayerController::OnSkipCountdownStarted);
 		}
 	}
 }
@@ -1050,6 +1062,27 @@ void ATributePlayerController::OnToggleMinimapStarted(const FInputActionValue& /
 	}
 }
 
+bool ATributePlayerController::RequestSkipPodiumCountdownToTenSeconds()
+{
+	if (bIsPauseMenuOpen)
+	{
+		return false;
+	}
+	if (UWorld* World = GetWorld())
+	{
+		if (ACornucopiaGameMode* GM = World->GetAuthGameMode<ACornucopiaGameMode>())
+		{
+			return GM->TrySkipPodiumCountdownToTenSeconds(this);
+		}
+	}
+	return false;
+}
+
+void ATributePlayerController::OnSkipCountdownStarted(const FInputActionValue& /*Value*/)
+{
+	RequestSkipPodiumCountdownToTenSeconds();
+}
+
 void ATributePlayerController::CornucopiaSkipCountdown()
 {
 	if (UWorld* World = GetWorld())
@@ -1470,7 +1503,18 @@ void ATributePlayerController::CornucopiaUseItem(const FString& ItemID)
 {
 	if (ATributeCharacter* Tribute = GetControlledTribute())
 	{
-		const bool bOk = Tribute->RequestConsumeItem(FName(*ItemID));
+		FName CanonicalId;
+		FItemDataRow Row;
+		bool bOk = false;
+		if (UInventoryComponent::ResolveItemRow(FName(*ItemID), CanonicalId, Row) &&
+		    Row.Category == FName(TEXT("Trap")))
+		{
+			bOk = (Tribute->DeployWireSnareTrap(CanonicalId) != nullptr);
+		}
+		else
+		{
+			bOk = Tribute->RequestConsumeItem(FName(*ItemID));
+		}
 		UE_LOG(LogCornucopia, Log, TEXT("CornucopiaUseItem(%s) -> %s"), *ItemID,
 		       bOk ? TEXT("STARTED") : TEXT("BLOCKED/MISSING"));
 	}

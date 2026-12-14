@@ -25,6 +25,7 @@ AArenaTerrainChunk::AArenaTerrainChunk()
 	DynamicMeshComponent->bEnableComplexCollision = true;
 	DynamicMeshComponent->bDeferCollisionUpdates = true;
 	DynamicMeshComponent->SetGenerateOverlapEvents(false);
+	DynamicMeshComponent->bReceivesDecals = true;
 	DynamicMeshComponent->SetCastShadow(true);
 	DynamicMeshComponent->bCastFarShadow = false;
 	DynamicMeshComponent->bCastContactShadow = false;

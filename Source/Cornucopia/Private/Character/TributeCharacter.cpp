@@ -4,8 +4,12 @@
 #include "AI/TributeTrustSubsystem.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
+#include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/LootPickupActor.h"
 #include "Arena/PodiumActor.h"
+#include "Arena/WireSnareTrapActor.h"
 #include "Audio/CornucopiaAudioSubsystem.h"
 #include "Camera/CameraComponent.h"
 #include "Character/BallisticProjectile.h"
@@ -50,6 +54,7 @@
 #include "Misc/PackageName.h"
 #include "NavigationInvokerComponent.h"
 #include "PhysicsEngine/ConstraintInstance.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 #include "TimerManager.h"
 
 namespace
@@ -570,8 +575,24 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 		}
 	}
 
-	// 2. If GASP is not hydrated yet, check for UE 5.6 Engine TutorialTPP mannequin in Editor PIE; else build
-	// procedural silhouette.
+	// 2. Primary cooked project-owned skeletal mannequin (/Game/Cornucopia/Character/TutorialTPP) for all builds
+	// (Editor PIE, Win64 Development, and Win64 Shipping).
+	if (!CharMesh->GetSkeletalMeshAsset())
+	{
+		static const FSoftObjectPath CookedMannequinPath(TEXT("/Game/Cornucopia/Character/TutorialTPP.TutorialTPP"));
+		if (USkeletalMesh* CookedMesh = Cast<USkeletalMesh>(CookedMannequinPath.TryLoad()))
+		{
+			CharMesh->SetSkeletalMesh(CookedMesh);
+			CharMesh->SetAnimInstanceClass(UTributeAnimInstance::StaticClass());
+			UE_LOG(LogCornucopia, Log,
+			       TEXT("ATributeCharacter[%d] hydrated cooked SkeletalMesh: %s (Anim=%s, hand_r=%d, hand_l=%d)"),
+			       TributeId, *CookedMannequinPath.ToString(), *GetNameSafe(CharMesh->GetAnimInstance()),
+			       CharMesh->DoesSocketExist(FName(TEXT("hand_r"))) ? 1 : 0,
+			       CharMesh->DoesSocketExist(FName(TEXT("hand_l"))) ? 1 : 0);
+		}
+	}
+
+	// 3. Editor-only fallback to UE 5.6 Engine TutorialTPP if project-owned assets have not been staged yet.
 #if WITH_EDITOR
 	if (!CharMesh->GetSkeletalMeshAsset())
 	{
@@ -585,7 +606,8 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 				CharMesh->SetAnimInstanceClass(UTributeAnimInstance::StaticClass());
 				UE_LOG(
 				    LogCornucopia, Log,
-				    TEXT("ATributeCharacter using UE 5.6 Engine TutorialTPP fallback mesh (GASP not yet hydrated)."));
+				    TEXT(
+				        "ATributeCharacter using UE 5.6 Engine TutorialTPP fallback mesh (cooked assets not staged)."));
 			}
 		}
 	}
@@ -596,6 +618,10 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 	{
 		if (!bHasSkeletalMesh)
 		{
+			UE_LOG(LogCornucopia, Warning,
+			       TEXT("ATributeCharacter[%d] falling back to static UDynamicMeshComponent silhouette (no "
+			            "SkeletalMesh loaded)."),
+			       TributeId);
 			BuildFallbackSilhouetteMesh();
 			FallbackBodyMesh->SetVisibility(true);
 		}
@@ -613,6 +639,68 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 	{
 		CreateOrUpdateEquippedWeaponVisual();
 	}
+}
+
+bool ATributeCharacter::EditorRetargetStagedCharacterAssets(USkeletalMesh* InMesh, USkeleton* InSkeleton,
+                                                            UPhysicsAsset* InPhysicsAsset,
+                                                            const TArray<UAnimSequence*>& InAnimations,
+                                                            UMaterialInterface* InMaterial)
+{
+#if WITH_EDITOR
+	if (!InMesh || !InSkeleton || !InPhysicsAsset)
+	{
+		return false;
+	}
+
+	InMesh->Modify();
+	InSkeleton->Modify();
+	InPhysicsAsset->Modify();
+
+	InMesh->SetSkeleton(InSkeleton);
+	InMesh->SetPhysicsAsset(InPhysicsAsset);
+	InMesh->SetShadowPhysicsAsset(nullptr);
+	InMesh->SetPostProcessAnimBlueprint(nullptr);
+
+	if (InMaterial)
+	{
+		TArray<FSkeletalMaterial>& MeshMaterials = InMesh->GetMaterials();
+		if (MeshMaterials.IsEmpty())
+		{
+			MeshMaterials.Add(FSkeletalMaterial(InMaterial, true, false, FName(TEXT("M_TributeCharacter"))));
+		}
+		else
+		{
+			for (FSkeletalMaterial& MatSlot : MeshMaterials)
+			{
+				MatSlot.MaterialInterface = InMaterial;
+			}
+		}
+	}
+
+	InSkeleton->SetPreviewMesh(InMesh);
+	InPhysicsAsset->PreviewSkeletalMesh = InMesh;
+
+	for (UAnimSequence* Anim : InAnimations)
+	{
+		if (Anim)
+		{
+			Anim->Modify();
+			Anim->SetSkeleton(InSkeleton);
+			Anim->SetPreviewMesh(InMesh);
+			Anim->PostEditChange();
+			Anim->MarkPackageDirty();
+		}
+	}
+
+	InSkeleton->MarkPackageDirty();
+	InPhysicsAsset->PostEditChange();
+	InPhysicsAsset->MarkPackageDirty();
+	InMesh->PostEditChange();
+	InMesh->MarkPackageDirty();
+	return true;
+#else
+	return false;
+#endif
 }
 
 void ATributeCharacter::BuildFallbackSilhouetteMesh()
@@ -982,11 +1070,16 @@ void ATributeCharacter::UpdateBloodTrailDecals(float /*DeltaSeconds*/)
 	if (DistanceSinceLastBloodDecalCm >= BloodDecalSpacingCm)
 	{
 		DistanceSinceLastBloodDecalCm = FMath::Fmod(DistanceSinceLastBloodDecalCm, BloodDecalSpacingCm);
-		SpawnBloodDecalAtGround();
+		SpawnBloodDecalAtGround(/*bIsHitBurst=*/false);
 	}
 }
 
-void ATributeCharacter::SpawnBloodDecalAtGround()
+void ATributeCharacter::SpawnBloodBurstAtGround()
+{
+	SpawnBloodDecalAtGround(/*bIsHitBurst=*/true);
+}
+
+void ATributeCharacter::SpawnBloodDecalAtGround(bool bIsHitBurst)
 {
 	UWorld* World = GetWorld();
 	if (!World)
@@ -994,11 +1087,30 @@ void ATributeCharacter::SpawnBloodDecalAtGround()
 		return;
 	}
 
-	const FVector TraceStart = GetActorLocation();
-	const FVector TraceEnd = TraceStart - FVector(0.0f, 0.0f, 320.0f);
+	const FVector TraceStart = GetActorLocation() + FVector(0.0f, 0.0f, 30.0f);
+	const FVector TraceEnd = TraceStart - FVector(0.0f, 0.0f, 380.0f);
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(CornucopiaBloodDecal), /*bTraceComplex=*/false, this);
 	FHitResult Hit;
-	if (!World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_WorldStatic, QueryParams))
+	FVector ImpactPoint = GetActorLocation() - FVector(0.0f, 0.0f, DefaultCapsuleHalfHeightCm);
+	FVector ImpactNormal = FVector::UpVector;
+	if (World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_WorldStatic, QueryParams))
+	{
+		ImpactPoint = Hit.ImpactPoint;
+		ImpactNormal = Hit.ImpactNormal.GetSafeNormal();
+	}
+	else if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		if (!ArenaGen->GetTerrainChunks().IsEmpty())
+		{
+			ImpactPoint.Z =
+			    ArenaGen->SampleHeightAtWorldXY(static_cast<float>(ImpactPoint.X), static_cast<float>(ImpactPoint.Y));
+		}
+		else
+		{
+			return;
+		}
+	}
+	else
 	{
 		return;
 	}
@@ -1006,25 +1118,67 @@ void ATributeCharacter::SpawnBloodDecalAtGround()
 	if (!BloodDecalMaterial)
 	{
 		UMaterialInterface* BaseDecalMat =
-		    LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultDeferredDecalMaterial"));
+		    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cornucopia/Materials/M_BloodDecal.M_BloodDecal"));
+		if (!BaseDecalMat)
+		{
+			BaseDecalMat =
+			    LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultDeferredDecalMaterial"));
+		}
 		if (BaseDecalMat)
 		{
 			BloodDecalMaterial = UMaterialInstanceDynamic::Create(BaseDecalMat, this);
 			if (BloodDecalMaterial)
 			{
 				BloodDecalMaterial->SetVectorParameterValue(FName(TEXT("Color")),
-				                                            FLinearColor(0.28f, 0.02f, 0.02f, 0.92f));
+				                                            FLinearColor(0.24f, 0.008f, 0.012f, 1.0f));
+				BloodDecalMaterial->SetScalarParameterValue(FName(TEXT("Opacity")), 0.94f);
 			}
 		}
 	}
 
 	if (BloodDecalMaterial)
 	{
-		const FRotator DecalRot = (-Hit.ImpactNormal).Rotation();
-		if (UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(
-		        World, BloodDecalMaterial, FVector(12.0f, 22.0f, 22.0f), Hit.ImpactPoint, DecalRot, 45.0f))
+		// Keep pooled/capped blood decals strictly bounded per world so QuarterQuell48 stays 100% hitch-free.
+		static constexpr int32 MaxActiveWorldBloodDecals = 96;
+		static TWeakObjectPtr<UWorld> PooledWorld;
+		static TArray<TWeakObjectPtr<UDecalComponent>> ActiveBloodDecals;
+		static uint32 CosmeticStampCounter = 0;
+
+		if (PooledWorld.Get() != World)
 		{
-			Decal->SetFadeOut(40.0f, 5.0f, false);
+			PooledWorld = World;
+			ActiveBloodDecals.Reset();
+		}
+
+		// Prune already-expired decals
+		ActiveBloodDecals.RemoveAll([](const TWeakObjectPtr<UDecalComponent>& Entry) { return !Entry.IsValid(); });
+		while (ActiveBloodDecals.Num() >= MaxActiveWorldBloodDecals)
+		{
+			if (UDecalComponent* Oldest = ActiveBloodDecals[0].Get())
+			{
+				Oldest->DestroyComponent();
+			}
+			ActiveBloodDecals.RemoveAt(0);
+		}
+
+		++CosmeticStampCounter;
+		// Pure cosmetic variation without touching deterministic UCornucopiaRNGSubsystem channels
+		const float YawJitterDeg = static_cast<float>((CosmeticStampCounter * 73U) % 360U);
+		const float SizeScale = 0.86f + 0.08f * static_cast<float>(CosmeticStampCounter % 5U);
+		const FVector DecalExtent = bIsHitBurst ? FVector(28.0f, 44.0f * SizeScale, 44.0f * SizeScale)
+		                                        : FVector(22.0f, 30.0f * SizeScale, 30.0f * SizeScale);
+
+		FRotator DecalRot = (-ImpactNormal).Rotation();
+		DecalRot.Roll = YawJitterDeg;
+
+		const float TotalLifeSec = bIsHitBurst ? 42.0f : 36.0f;
+		const float FadeStartSec = TotalLifeSec - 6.0f;
+		if (UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(World, BloodDecalMaterial, DecalExtent,
+		                                                                    ImpactPoint, DecalRot, TotalLifeSec))
+		{
+			Decal->FadeScreenSize = 0.0005f;
+			Decal->SetFadeOut(FadeStartSec, 6.0f, true);
+			ActiveBloodDecals.Add(Decal);
 		}
 	}
 
@@ -1045,6 +1199,26 @@ void ATributeCharacter::UpdateLocomotionAndGait(float DeltaSeconds)
 	{
 		MoveComp->StopMovementImmediately();
 		CurrentGait = ETributeGait::Idle;
+		return;
+	}
+
+	// Caught in a sprung Wire Snare trap (State.Snared): cancel sprint/slide and clamp speed to a visible root/hobble.
+	if (IsSnared())
+	{
+		bWantsToSprint = false;
+		if (bIsSliding)
+		{
+			StopSlide();
+		}
+		constexpr float SnaredMaxSpeedCmPerSec = 25.0f;
+		MoveComp->MaxWalkSpeed = SnaredMaxSpeedCmPerSec;
+		MoveComp->MaxWalkSpeedCrouched = SnaredMaxSpeedCmPerSec;
+		if (MoveComp->Velocity.Size2D() > SnaredMaxSpeedCmPerSec)
+		{
+			const FVector Clamped2D = MoveComp->Velocity.GetSafeNormal2D() * SnaredMaxSpeedCmPerSec;
+			MoveComp->Velocity = FVector(Clamped2D.X, Clamped2D.Y, MoveComp->Velocity.Z);
+		}
+		CurrentGait = (MoveComp->Velocity.Size2D() > 5.0f) ? ETributeGait::Walk : ETributeGait::Idle;
 		return;
 	}
 
@@ -1284,7 +1458,7 @@ void ATributeCharacter::UpdateSlide(float DeltaSeconds)
 
 void ATributeCharacter::StartSlide()
 {
-	if (bIsSliding || bIsMantling || IsPodiumLocked() || bIsDead || SlideCooldownRemaining > 0.0f)
+	if (bIsSliding || bIsMantling || IsPodiumLocked() || bIsDead || IsSnared() || SlideCooldownRemaining > 0.0f)
 	{
 		return;
 	}
@@ -1561,7 +1735,7 @@ void ATributeCharacter::ExecuteJumpOrCoyote(bool bAllowCoyote)
 
 void ATributeCharacter::HandleJumpPressed()
 {
-	if (bAwaitingArenaGeneration || bIsDead || bIsMantling || IsParryStaggered())
+	if (bAwaitingArenaGeneration || bIsDead || bIsMantling || IsParryStaggered() || IsSnared())
 	{
 		return;
 	}
@@ -2670,7 +2844,7 @@ bool ATributeCharacter::RequestThrowWeapon()
 
 bool ATributeCharacter::RequestDodge()
 {
-	if (!AbilitySystemComponent || bIsDead || IsPodiumLocked())
+	if (!AbilitySystemComponent || bIsDead || IsPodiumLocked() || IsSnared())
 	{
 		return false;
 	}
@@ -2740,6 +2914,86 @@ bool ATributeCharacter::RequestConsumeItem(FName ItemId)
 		PendingConsumeItemId = NAME_None;
 	}
 	return bActivated;
+}
+
+AWireSnareTrapActor* ATributeCharacter::DeployWireSnareTrap(FName ItemId)
+{
+	UWorld* World = GetWorld();
+	if (!World || !InventoryComponent || bIsDead || IsPodiumLocked())
+	{
+		return nullptr;
+	}
+
+	const FName QueryId = ItemId.IsNone() ? FName(TEXT("TRAP_Snare")) : ItemId;
+	FName CanonicalId;
+	FItemDataRow Row;
+	if (!UInventoryComponent::ResolveItemRow(QueryId, CanonicalId, Row) || Row.Category != FName(TEXT("Trap")) ||
+	    !InventoryComponent->HasItem(CanonicalId, 1))
+	{
+		return nullptr;
+	}
+
+	// Ground-snap ~110 cm in front of the player along their horizontal facing vector
+	const FVector Forward2D = GetActorForwardVector().GetSafeNormal2D();
+	const FVector DeployXY = GetActorLocation() + (Forward2D.IsNearlyZero() ? FVector::ForwardVector : Forward2D) *
+	                                                  AWireSnareTrapActor::DefaultDeployForwardDistanceCm;
+
+	float GroundZ = static_cast<float>(GetActorLocation().Z) - DefaultCapsuleHalfHeightCm;
+	FVector SurfaceNormal = FVector::UpVector;
+
+	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CornucopiaDeploySnareSnap), /*bTraceComplex=*/false, this);
+	FHitResult GroundHit;
+	if (World->LineTraceSingleByChannel(GroundHit, FVector(DeployXY.X, DeployXY.Y, GetActorLocation().Z + 220.0f),
+	                                    FVector(DeployXY.X, DeployXY.Y, GetActorLocation().Z - 550.0f), ECC_WorldStatic,
+	                                    TraceParams))
+	{
+		GroundZ = static_cast<float>(GroundHit.ImpactPoint.Z);
+		SurfaceNormal = GroundHit.ImpactNormal.GetSafeNormal();
+	}
+	else if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		if (!ArenaGen->GetTerrainChunks().IsEmpty())
+		{
+			GroundZ = ArenaGen->SampleHeightAtWorldXY(static_cast<float>(DeployXY.X), static_cast<float>(DeployXY.Y));
+		}
+	}
+
+	const FVector SpawnLoc(DeployXY.X, DeployXY.Y, GroundZ);
+	const FRotator SpawnRot =
+	    FRotationMatrix::MakeFromZX(SurfaceNormal, Forward2D.IsNearlyZero() ? FVector::ForwardVector : Forward2D)
+	        .Rotator();
+	const FTransform SpawnXform(SpawnRot, SpawnLoc);
+
+	AWireSnareTrapActor* Trap = World->SpawnActorDeferred<AWireSnareTrapActor>(
+	    AWireSnareTrapActor::StaticClass(), SpawnXform, this, this, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!Trap)
+	{
+		return nullptr;
+	}
+
+	if (!InventoryComponent->RemoveItem(CanonicalId, 1))
+	{
+		Trap->Destroy();
+		return nullptr;
+	}
+
+	const float EffectiveDamage =
+	    (Row.BaseDamage > KINDA_SMALL_NUMBER) ? Row.BaseDamage : AWireSnareTrapActor::DefaultSnareDamage;
+	const float EffectiveBleed = FMath::Max(AWireSnareTrapActor::DefaultBleedRateApply, Row.BleedApplyRate);
+
+	Trap->FinishSpawning(SpawnXform);
+	Trap->InitializeTrap(this, AWireSnareTrapActor::DefaultArmDelaySeconds, EffectiveDamage, EffectiveBleed,
+	                     AWireSnareTrapActor::DefaultSnareRootDurationSeconds);
+
+	if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+	{
+		AudioSub->PlayWeaponImpact(SpawnLoc, this, ECornucopiaWeaponArchetype::CombatKnife, /*bHeavyImpact=*/false);
+	}
+
+	SetLastCombatEventSummary(TEXT("WIRE SNARE DEPLOYED — ARMS IN 0.8s"));
+	UE_LOG(LogCornucopia, Log, TEXT("ATributeCharacter[%d] deployed AWireSnareTrapActor (%s) at %s"), TributeId,
+	       *CanonicalId.ToString(), *SpawnLoc.ToCompactString());
+	return Trap;
 }
 
 bool ATributeCharacter::RequestFieldCraft(FName RecipeId)
@@ -3794,6 +4048,11 @@ bool ATributeCharacter::IsParryStaggered() const
 {
 	return AbilitySystemComponent &&
 	       AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_ParryStaggered);
+}
+
+bool ATributeCharacter::IsSnared() const
+{
+	return AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_Snared);
 }
 
 bool ATributeCharacter::IsCrafting() const

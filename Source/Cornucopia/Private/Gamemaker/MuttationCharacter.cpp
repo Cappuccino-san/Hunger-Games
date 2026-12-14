@@ -511,6 +511,28 @@ void AMuttationCharacter::Tick(float DeltaSeconds)
 		BiteCooldownRemaining = FMath::Max(0.0f, BiteCooldownRemaining - DeltaSeconds);
 	}
 
+	// Wire Snare trap root: visibly immobilize caught Muttation hound for the duration of State.Snared
+	if (AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(CornucopiaTags::State_Snared))
+	{
+		if (AAIController* AICon = Cast<AAIController>(GetController()))
+		{
+			AICon->StopMovement();
+		}
+		if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+		{
+			MoveComp->StopMovementImmediately();
+			MoveComp->MaxWalkSpeed = 20.0f;
+		}
+		return;
+	}
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		if (MoveComp->MaxWalkSpeed < DefaultPursuitSpeedCmPerSec - 1.0f)
+		{
+			MoveComp->MaxWalkSpeed = DefaultPursuitSpeedCmPerSec;
+		}
+	}
+
 	TargetScanCooldownRemaining -= DeltaSeconds;
 	ATributeCharacter* Target = CurrentTarget.Get();
 	if (!IsValidLivingTributeTarget(Target))

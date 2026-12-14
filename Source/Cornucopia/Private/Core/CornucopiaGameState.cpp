@@ -74,6 +74,25 @@ void ACornucopiaGameState::AdvanceMatchClock(float DeltaSeconds)
 	}
 }
 
+bool ACornucopiaGameState::SkipPodiumCountdownTo(float TargetRemainingSeconds)
+{
+	const float SafeTarget = FMath::Max(0.1f, TargetRemainingSeconds);
+	if (MatchPhase != EMatchPhase::PodiumCountdown)
+	{
+		return false;
+	}
+	const float Remaining = GetCountdownRemainingSeconds();
+	if (Remaining <= SafeTarget + KINDA_SMALL_NUMBER)
+	{
+		return false;
+	}
+	MatchClockSeconds = -SafeTarget;
+	UE_LOG(LogCornucopia, Log,
+	       TEXT("ACornucopiaGameState: Podium countdown skipped from %.1f s down to %.1f s remaining."), Remaining,
+	       SafeTarget);
+	return true;
+}
+
 void ACornucopiaGameState::SetActiveZonePhaseIndex(int32 NewPhaseIndex)
 {
 	ActiveZonePhaseIndex = FMath::Clamp(NewPhaseIndex, 0, 5);

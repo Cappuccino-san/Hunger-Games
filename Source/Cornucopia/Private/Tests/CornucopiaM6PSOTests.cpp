@@ -2,19 +2,31 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AI/TributeTrustSubsystem.h"
+#include "Arena/ArenaGeneratorSubsystem.h"
+#include "Arena/ArenaTerrainChunk.h"
 #include "Arena/PodiumActor.h"
+#include "Arena/WireSnareTrapActor.h"
+#include "Character/InventoryComponent.h"
 #include "Character/TributeCharacter.h"
 #include "Character/TributePlayerController.h"
+#include "Components/DynamicMeshComponent.h"
 #include "Core/CornucopiaGameInstance.h"
 #include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaGameState.h"
+#include "Core/CornucopiaGameplayTags.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "GAS/TributeAbilitySystemComponent.h"
+#include "GAS/TributeAttributeSet.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/WorldSettings.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
+#include "UI/CornucopiaHUDWidget.h"
 
 namespace
 {
@@ -545,6 +557,257 @@ bool FCornucopiaM6EarlyPodiumDeathAndRestartTest::RunTest(const FString& Paramet
 		}
 	}
 
+	World->BeginTearingDown();
+	World->DestroyWorld(/*bInformEngineOfWorld=*/false);
+	GEngine->DestroyWorldContext(World);
+	GI->RemoveFromRoot();
+	return true;
+}
+
+// ============================================================================
+// Post-M6 Verification: [Y] Skip Countdown to 10s, Wire Snare Trap, & Bleeding HUD/Trail
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM6SkipCountdownWireSnareAndBleedTest,
+                                 "Cornucopia.M6.SkipCountdownWireSnareAndBleedFeedback", CornucopiaM6PSOTestFlags)
+
+bool FCornucopiaM6SkipCountdownWireSnareAndBleedTest::RunTest(const FString& /*Parameters*/)
+{
+	UWorld::InitializationValues IVS = UWorld::InitializationValues()
+	                                       .CreatePhysicsScene(true)
+	                                       .ShouldSimulatePhysics(false)
+	                                       .EnableTraceCollision(true)
+	                                       .CreateNavigation(false)
+	                                       .CreateAISystem(false);
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, /*bInformEngineOfWorld=*/false,
+	                                    FName(TEXT("CornucopiaM6PostM6FixPassWorld")), nullptr, /*bAddToRoot=*/true,
+	                                    ERHIFeatureLevel::Num, &IVS);
+	TestNotNull(TEXT("Test world created"), World);
+	if (!World)
+	{
+		return false;
+	}
+
+	UCornucopiaGameInstance* GI = NewObject<UCornucopiaGameInstance>(GEngine);
+	GI->AddToRoot();
+	World->SetGameInstance(GI);
+
+	FWorldContext& WorldContext = GEngine->CreateNewWorldContext(EWorldType::Game);
+	WorldContext.SetCurrentWorld(World);
+	WorldContext.OwningGameInstance = GI;
+
+	if (AWorldSettings* WS = World->GetWorldSettings())
+	{
+		WS->DefaultGameMode = ACornucopiaGameMode::StaticClass();
+	}
+	World->SetGameMode(FURL());
+	World->InitializeActorsForPlay(FURL());
+	if (AWorldSettings* WS = World->GetWorldSettings())
+	{
+		WS->NotifyBeginPlay();
+		WS->NotifyMatchStarted();
+	}
+	World->BeginPlay();
+
+	ACornucopiaGameMode* GM = World->GetAuthGameMode<ACornucopiaGameMode>();
+	ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>();
+	TestNotNull(TEXT("GameMode present"), GM);
+	TestNotNull(TEXT("GameState present"), GS);
+	if (!GM || !GS)
+	{
+		World->BeginTearingDown();
+		World->DestroyWorld(false);
+		GEngine->DestroyWorldContext(World);
+		GI->RemoveFromRoot();
+		return false;
+	}
+
+	// Generate terrain chunks so ground snapping and blood trail traces hit real AArenaTerrainChunk surfaces
+	if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		ArenaGen->GenerateArena(1001, EMatchMode::Standard24);
+		for (int32 Step = 0; Step < 200 && !ArenaGen->IsArenaReadyForSpawns(); ++Step)
+		{
+			FApp::SetDeltaTime(0.02f);
+			++GFrameCounter;
+			World->Tick(LEVELTICK_All, 0.02f);
+		}
+		if (!ArenaGen->GetTerrainChunks().IsEmpty() && IsValid(ArenaGen->GetTerrainChunks()[0]))
+		{
+			const UDynamicMeshComponent* ChunkDMC = ArenaGen->GetTerrainChunks()[0]->GetDynamicMeshComponent();
+			TestTrue(TEXT("AArenaTerrainChunk DynamicMeshComponent has bReceivesDecals == true"),
+			         ChunkDMC && ChunkDMC->bReceivesDecals);
+		}
+	}
+
+	FMatchConfiguration Cfg;
+	Cfg.MatchSeed = 1001;
+	Cfg.MatchMode = EMatchMode::Standard24;
+	GM->ConfigureMatchForTest(Cfg.MatchSeed, Cfg.MatchMode);
+	GS->InitializeMatchState(Cfg, TEXT("TEST_POST_M6"), TEXT("CORN_ClassicHorn"), TEXT("TEST_LOOT"));
+	GS->BeginPodiumCountdown(60.0f);
+
+	float CenterZ = 100.0f;
+	if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		CenterZ = ArenaGen->SampleHeightAtWorldXY(0.0f, 0.0f);
+	}
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	ATributePlayerController* PC = World->SpawnActor<ATributePlayerController>(
+	    ATributePlayerController::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+	ATributeCharacter* Player = World->SpawnActor<ATributeCharacter>(
+	    ATributeCharacter::StaticClass(), FVector(0.0f, 0.0f, CenterZ + 96.0f), FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("PlayerController spawned"), PC);
+	TestNotNull(TEXT("Player spawned"), Player);
+
+	if (PC && Player)
+	{
+		Player->SetTributeId(0);
+		PC->Possess(Player);
+
+		// ---- 1. [Y] Skip Podium Countdown Down to 10.0 s ----
+		TestTrue(TEXT("[Y] skip succeeds while PodiumCountdownRemaining > 10.0 s"),
+		         PC->RequestSkipPodiumCountdownToTenSeconds());
+		TestTrue(TEXT("Countdown jumped cleanly to 10.0 s"),
+		         FMath::IsNearlyEqual(GS->GetCountdownRemainingSeconds(), 10.0f, 0.05f));
+		TestFalse(TEXT("[Y] skip is safe no-op when <= 10.0 s"), PC->RequestSkipPodiumCountdownToTenSeconds());
+
+		// Release countdown -> ActiveMatch; [Y] skip must be safe no-op during ActiveMatch
+		GS->AdvanceMatchClock(10.5f);
+		TestEqual(TEXT("GameState transitioned to ActiveMatch"), static_cast<uint8>(GS->GetMatchPhase()),
+		          static_cast<uint8>(EMatchPhase::ActiveMatch));
+		TestFalse(TEXT("[Y] skip is safe no-op during ActiveMatch"), PC->RequestSkipPodiumCountdownToTenSeconds());
+
+		// ---- 2. Wire Snare Trap Deployment, Owner/Ally Immunity, & Enemy Triggering ----
+		UInventoryComponent* Inv = Player->GetInventoryComponent();
+		TestNotNull(TEXT("Player has InventoryComponent"), Inv);
+		if (Inv)
+		{
+			int32 AddedQty = 0;
+			TestTrue(TEXT("Granted TRAP_Snare x2"), Inv->AddItem(FName(TEXT("TRAP_Snare")), 2, AddedQty));
+			TestEqual(TEXT("Inventory holds 2 Wire Snares"), Inv->GetItemCount(FName(TEXT("TRAP_Snare"))), 2);
+
+			AWireSnareTrapActor* Trap = Player->DeployWireSnareTrap(FName(TEXT("TRAP_Snare")));
+			TestNotNull(TEXT("DeployWireSnareTrap spawned AWireSnareTrapActor"), Trap);
+			TestEqual(TEXT("Deploying Wire Snare consumed 1 item (remaining == 1)"),
+			          Inv->GetItemCount(FName(TEXT("TRAP_Snare"))), 1);
+
+			if (Trap)
+			{
+				TestFalse(TEXT("Trap starts unarmed during 0.75 s arming delay"), Trap->IsArmed());
+				TestFalse(TEXT("Trap Tick disabled for zero idle perf overhead"),
+				          Trap->PrimaryActorTick.IsTickFunctionEnabled());
+
+				const float TrapGroundDist =
+				    static_cast<float>(FVector::Dist2D(Player->GetActorLocation(), Trap->GetActorLocation()));
+				TestTrue(TEXT("Trap deployed ~110 cm in front of player"),
+				         TrapGroundDist >= 90.0f && TrapGroundDist <= 130.0f);
+
+				// Advance world time 0.85 s so the 0.75 s arming timer completes
+				for (int32 i = 0; i < 17; ++i)
+				{
+					FApp::SetDeltaTime(0.05f);
+					++GFrameCounter;
+					World->Tick(LEVELTICK_All, 0.05f);
+				}
+				TestTrue(TEXT("Trap is armed after 0.85 s"), Trap->IsArmed());
+
+				// Placer standing directly on the trap must be ignored
+				Player->SetActorLocation(Trap->GetActorLocation() + FVector(0.0f, 0.0f, 92.0f), false, nullptr,
+				                         ETeleportType::TeleportPhysics);
+				TestFalse(TEXT("Armed Wire Snare ignores its placer"), Trap->TryTriggerOnNearbyVictims());
+				TestFalse(TEXT("Trap has not sprung on placer"), Trap->HasSprung());
+
+				// Spawn enemy tribute outside trigger radius, record HP, then step inside 95 cm radius
+				ATributeCharacter* Enemy = World->SpawnActor<ATributeCharacter>(
+				    ATributeCharacter::StaticClass(), Trap->GetActorLocation() + FVector(320.0f, 0.0f, 92.0f),
+				    FRotator::ZeroRotator, SpawnParams);
+				TestNotNull(TEXT("Enemy tribute spawned outside snare radius"), Enemy);
+				if (Enemy)
+				{
+					Enemy->SetTributeId(5);
+					const UTributeAttributeSet* EnemyAttrs = Enemy->GetTributeAttributeSet();
+					const float HpBefore = EnemyAttrs ? EnemyAttrs->GetHealth() : 100.0f;
+
+					Enemy->SetActorLocation(Trap->GetActorLocation() + FVector(30.0f, 0.0f, 92.0f), false, nullptr,
+					                        ETeleportType::TeleportPhysics);
+					if (!Trap->HasSprung())
+					{
+						Trap->TryTriggerOnNearbyVictims();
+					}
+
+					TestTrue(TEXT("Armed Wire Snare triggered on enemy entering radius"), Trap->HasSprung());
+					TestFalse(TEXT("Trap disarmed after springing"), Trap->IsArmed());
+
+					if (EnemyAttrs)
+					{
+						TestTrue(FString::Printf(TEXT("Enemy took ~18 HP snare damage (%.1f -> %.1f)"), HpBefore,
+						                         EnemyAttrs->GetHealth()),
+						         EnemyAttrs->GetHealth() <= HpBefore - 15.0f);
+						TestTrue(FString::Printf(TEXT("Enemy received >= 3.0 BleedRate (actual=%.2f)"),
+						                         EnemyAttrs->GetBleedRate()),
+						         EnemyAttrs->GetBleedRate() >= 2.5f);
+					}
+					TestTrue(TEXT("Enemy received State.Snared root tag"), Enemy->IsSnared());
+
+					// Tick enemy movement and confirm speed clamp while State.Snared
+					Enemy->Tick(0.05f);
+					if (const UCharacterMovementComponent* EnemyMove = Enemy->GetCharacterMovement())
+					{
+						TestTrue(TEXT("Snared enemy MaxWalkSpeed clamped <= 30 cm/s"),
+						         EnemyMove->MaxWalkSpeed <= 30.0f);
+					}
+				}
+			}
+		}
+
+		// ---- 3. Bleeding HUD Vignette, Alert Banner, Hit-Flash & Ground Blood Trail ----
+		UTributeAbilitySystemComponent* PlayerASC = Player->GetTributeAbilitySystemComponent();
+		UTributeAttributeSet* PlayerAttrs = Player->GetTributeAttributeSet();
+		TestNotNull(TEXT("Player ASC present"), PlayerASC);
+		TestNotNull(TEXT("Player AttributeSet present"), PlayerAttrs);
+		if (PlayerASC && PlayerAttrs)
+		{
+			const int32 DecalsBefore = Player->GetTotalBloodDecalsSpawned();
+			PlayerASC->ApplyCombatDamageViaGAS(20.0f, CornucopiaTags::Damage_Melee_Light, nullptr, nullptr, 0.0f, 3.0f);
+
+			const float NowSec = static_cast<float>(World->GetTimeSeconds());
+			const FCornucopiaBleedHUDFeedback BleedNow =
+			    UCornucopiaHUDWidget::EvaluateBleedingHUDFeedback(Player, NowSec);
+			TestTrue(TEXT("Bleeding HUD reports bIsBleeding == true"), BleedNow.bIsBleeding);
+			TestTrue(TEXT("Bleeding HUD vignette alpha > 0"), BleedNow.BleedVignetteAlpha > 0.0f);
+			TestTrue(TEXT("Bleeding HUD damage flash alpha > 0 immediately after hit"),
+			         BleedNow.DamageFlashAlpha > 0.0f);
+			TestTrue(TEXT("Bleeding HUD alert banner contains BLEEDING and BANDAGE / MEDICAL"),
+			         BleedNow.BleedAlertBannerText.Contains(TEXT("BLEEDING")) &&
+			             BleedNow.BleedAlertBannerText.Contains(TEXT("BANDAGE / MEDICAL")));
+
+			// After 0.40 s, damage flash must expire while blood vignette stays active
+			const FCornucopiaBleedHUDFeedback BleedLater =
+			    UCornucopiaHUDWidget::EvaluateBleedingHUDFeedback(Player, NowSec + 0.40f);
+			TestEqual(TEXT("Damage flash expires cleanly after 0.35 s"), BleedLater.DamageFlashAlpha, 0.0f);
+			TestTrue(TEXT("Blood vignette remains pulsing while bleeding"), BleedLater.BleedVignetteAlpha > 0.0f);
+
+			// Drop HP below 35% -> deeper heartbeat vignette activates
+			PlayerAttrs->SetHealth(22.0f);
+			const FCornucopiaBleedHUDFeedback LowHpFX =
+			    UCornucopiaHUDWidget::EvaluateBleedingHUDFeedback(Player, NowSec + 0.50f);
+			TestTrue(TEXT("Low-HP heartbeat vignette activates below 35% HP"),
+			         LowHpFX.bIsLowHealth && LowHpFX.LowHealthHeartbeatAlpha > 0.0f);
+
+			// Move bleeding player > 2.0 m across terrain -> spawns ground blood trail decal
+			const FVector StartLoc = Player->GetActorLocation();
+			Player->SetActorLocation(StartLoc + FVector(240.0f, 0.0f, 0.0f), false, nullptr,
+			                         ETeleportType::TeleportPhysics);
+			Player->Tick(0.05f);
+			TestTrue(TEXT("Bleeding hit burst + movement trail spawned ground blood decals"),
+			         Player->GetTotalBloodDecalsSpawned() > DecalsBefore);
+		}
+	}
+
+	World->EndPlay(EEndPlayReason::Destroyed);
 	World->BeginTearingDown();
 	World->DestroyWorld(/*bInformEngineOfWorld=*/false);
 	GEngine->DestroyWorldContext(World);

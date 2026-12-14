@@ -8,6 +8,7 @@
 #include "Arena/CornucopiaGenerator.h"
 #include "Arena/LootPickupActor.h"
 #include "Arena/PodiumActor.h"
+#include "Arena/WireSnareTrapActor.h"
 #include "Audio/CornucopiaAudioSubsystem.h"
 #include "Character/BallisticProjectile.h"
 #include "Gamemaker/GamemakerDirectorSubsystem.h"
@@ -286,6 +287,7 @@ void ACornucopiaGameMode::CleanupDynamicMatchActors()
 	DestroyAllOfClass(ASponsorParachuteActor::StaticClass());
 	DestroyAllOfClass(ABallisticProjectile::StaticClass());
 	DestroyAllOfClass(ALootPickupActor::StaticClass());
+	DestroyAllOfClass(AWireSnareTrapActor::StaticClass());
 }
 
 void ACornucopiaGameMode::UnlockLocalPlayerCursorForOverlay()
@@ -312,6 +314,10 @@ FString ACornucopiaGameMode::FormatEliminationCauseLabel(const FGameplayTag& Dam
 	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_Muttation)
 	{
 		return TEXT("CAPITOL MUTTATION HOUND");
+	}
+	if (DamageSourceTag == CornucopiaTags::Damage_Trap_Snare)
+	{
+		return TEXT("WIRE SNARE TRAP");
 	}
 	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_Firestorm)
 	{
@@ -428,6 +434,51 @@ void ACornucopiaGameMode::ReturnToMainMenu()
 {
 	RequestCleanLevelReload(/*bSkipMainMenu=*/false, MatchConfig.MatchMode, FMath::Max(1, MatchConfig.MatchSeed),
 	                        MatchConfig.PlayerTokenRowName);
+}
+
+bool ACornucopiaGameMode::TrySkipPodiumCountdownToTenSeconds(APlayerController* RequestingPlayer)
+{
+	// Keep headless soak / automated profiling runs completely untouched.
+	if (bAutoSoakAllBots || bAutoSpectateBloodbath || bCollectPSOCacheTour)
+	{
+		return false;
+	}
+
+	UWorld* World = GetWorld();
+	ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>();
+	if (!World || !GS || UGameplayStatics::IsGamePaused(World))
+	{
+		return false;
+	}
+
+	if (GS->GetMatchPhase() != EMatchPhase::PodiumCountdown ||
+	    GS->GetCountdownRemainingSeconds() <= ACornucopiaGameState::SkipCountdownTargetSeconds)
+	{
+		return false;
+	}
+
+	APlayerController* EffectivePC = RequestingPlayer ? RequestingPlayer : World->GetFirstPlayerController();
+	if (const ATributePlayerController* TributePC = Cast<ATributePlayerController>(EffectivePC))
+	{
+		if (TributePC->IsPauseMenuOpen())
+		{
+			return false;
+		}
+	}
+
+	ATributeCharacter* PlayerTribute = EffectivePC ? Cast<ATributeCharacter>(EffectivePC->GetPawn()) : nullptr;
+	if (!PlayerTribute || PlayerTribute->IsDead() || GS->IsPlayerEliminated())
+	{
+		return false;
+	}
+
+	if (!GS->SkipPodiumCountdownTo(ACornucopiaGameState::SkipCountdownTargetSeconds))
+	{
+		return false;
+	}
+
+	PlayerTribute->SetLastCombatEventSummary(TEXT("COUNTDOWN SKIPPED TO 10s — PREPARE FOR RELEASE"));
+	return true;
 }
 
 void ACornucopiaGameMode::StartPlay()

@@ -2,23 +2,29 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
 #include "Arena/ArenaBiomeScatterActor.h"
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/ArenaHazardZoneActor.h"
 #include "Arena/ArenaTerrainChunk.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Audio/CornucopiaAudioSubsystem.h"
+#include "Character/TributeAnimInstance.h"
 #include "Character/TributeCharacter.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaTypes.h"
 #include "HAL/IConsoleManager.h"
 #include "Engine/Engine.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 #include "GameFramework/WorldSettings.h"
 #include "Gamemaker/HazardFirestormActor.h"
 #include "Gamemaker/HazardToxicFogActor.h"
@@ -835,6 +841,145 @@ bool FCornucopiaM4BiomePropSolidCollisionTest::RunTest(const FString& /*Paramete
 	TestTrue(TEXT("Verified >= 5 non-blocking ground-cover HISM buckets"), GroundCoverBucketCount >= 5);
 	TestEqual(TEXT("All solid HISM buckets produced blocking ECC_WorldStatic sweep hits"), SolidSweepHitBuckets,
 	          SolidBucketCount);
+	return true;
+}
+
+// ============================================================================
+// Test 8: Cooked Project Character Assets (/Game/Cornucopia/Character/*) & M_BloodDecal Audit
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM4CookedCharacterAndBloodDecalTest,
+                                 "Cornucopia.M4.CookedCharacterMeshAnimAndBloodDecalAudit", CornucopiaM4VisualTestFlags)
+
+bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Parameters*/)
+{
+	// 1. Verify all staged /Game/Cornucopia/Character/ assets load cleanly
+	USkeletalMesh* CookedMesh =
+	    LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Cornucopia/Character/TutorialTPP.TutorialTPP"));
+	USkeleton* CookedSkel =
+	    LoadObject<USkeleton>(nullptr, TEXT("/Game/Cornucopia/Character/TutorialTPP_Skeleton.TutorialTPP_Skeleton"));
+	UPhysicsAsset* CookedPhys = LoadObject<UPhysicsAsset>(
+	    nullptr, TEXT("/Game/Cornucopia/Character/TutorialTPP_PhysicsAsset.TutorialTPP_PhysicsAsset"));
+	UAnimSequence* CookedIdle =
+	    LoadObject<UAnimSequence>(nullptr, TEXT("/Game/Cornucopia/Character/Tutorial_Idle.Tutorial_Idle"));
+	UAnimSequence* CookedWalk =
+	    LoadObject<UAnimSequence>(nullptr, TEXT("/Game/Cornucopia/Character/Tutorial_Walk_Fwd.Tutorial_Walk_Fwd"));
+	UMaterialInterface* CharMatIface = LoadObject<UMaterialInterface>(
+	    nullptr, TEXT("/Game/Cornucopia/Character/M_TributeCharacter.M_TributeCharacter"));
+	UMaterialInterface* BloodDecalIface =
+	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cornucopia/Materials/M_BloodDecal.M_BloodDecal"));
+
+	TestNotNull(TEXT("Cooked TutorialTPP SkeletalMesh loads"), CookedMesh);
+	TestNotNull(TEXT("Cooked TutorialTPP_Skeleton loads"), CookedSkel);
+	TestNotNull(TEXT("Cooked TutorialTPP_PhysicsAsset loads"), CookedPhys);
+	TestNotNull(TEXT("Cooked Tutorial_Idle AnimSequence loads"), CookedIdle);
+	TestNotNull(TEXT("Cooked Tutorial_Walk_Fwd AnimSequence loads"), CookedWalk);
+	TestNotNull(TEXT("Cooked M_TributeCharacter loads"), CharMatIface);
+	TestNotNull(TEXT("Cooked M_BloodDecal loads"), BloodDecalIface);
+	if (!CookedMesh || !CookedSkel || !CookedPhys || !CookedIdle || !CookedWalk || !CharMatIface || !BloodDecalIface)
+	{
+		return false;
+	}
+
+	TestEqual(TEXT("TutorialTPP bound to cooked TutorialTPP_Skeleton"), CookedMesh->GetSkeleton(), CookedSkel);
+	TestEqual(TEXT("TutorialTPP bound to cooked TutorialTPP_PhysicsAsset"), CookedMesh->GetPhysicsAsset(), CookedPhys);
+	TestEqual(TEXT("Tutorial_Idle bound to cooked TutorialTPP_Skeleton"), CookedIdle->GetSkeleton(), CookedSkel);
+	TestEqual(TEXT("Tutorial_Walk_Fwd bound to cooked TutorialTPP_Skeleton"), CookedWalk->GetSkeleton(), CookedSkel);
+
+	if (const UMaterial* CharMat = CharMatIface->GetMaterial())
+	{
+		TestTrue(TEXT("M_TributeCharacter has bUsedWithSkeletalMesh == true"), CharMat->bUsedWithSkeletalMesh != 0);
+		FLinearColor BodyColorVal;
+		TestTrue(TEXT("M_TributeCharacter exposes BodyColor vector param for MID tinting"),
+		         CharMatIface->GetVectorParameterValue(FName(TEXT("BodyColor")), BodyColorVal));
+	}
+
+	if (const UMaterial* BloodMat = BloodDecalIface->GetMaterial())
+	{
+		TestEqual(TEXT("M_BloodDecal domain is MD_DeferredDecal"), BloodMat->MaterialDomain, MD_DeferredDecal);
+		FLinearColor BloodColorVal;
+		float OpacityVal = 0.0f;
+		TestTrue(TEXT("M_BloodDecal exposes Color vector parameter"),
+		         BloodDecalIface->GetVectorParameterValue(FName(TEXT("Color")), BloodColorVal));
+		TestTrue(TEXT("M_BloodDecal exposes Opacity scalar parameter"),
+		         BloodDecalIface->GetScalarParameterValue(FName(TEXT("Opacity")), OpacityVal));
+	}
+
+	// 2. Verify ZERO AssetRegistry dependencies back to /Engine/Tutorial or /Engine/Editor
+	FAssetRegistryModule& AssetRegistryModule =
+	    FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+	IAssetRegistry& AssetRegistry = AssetRegistryModule.Get();
+	const TCHAR* StagedPkgs[] = {
+	    TEXT("/Game/Cornucopia/Character/TutorialTPP"),
+	    TEXT("/Game/Cornucopia/Character/TutorialTPP_Skeleton"),
+	    TEXT("/Game/Cornucopia/Character/TutorialTPP_PhysicsAsset"),
+	    TEXT("/Game/Cornucopia/Character/Tutorial_Idle"),
+	    TEXT("/Game/Cornucopia/Character/Tutorial_Walk_Fwd"),
+	    TEXT("/Game/Cornucopia/Character/M_TributeCharacter"),
+	    TEXT("/Game/Cornucopia/Materials/M_BloodDecal"),
+	};
+	int32 ForbiddenDeps = 0;
+	for (const TCHAR* Pkg : StagedPkgs)
+	{
+		TArray<FName> Deps;
+		AssetRegistry.GetDependencies(FName(Pkg), Deps);
+		for (const FName& Dep : Deps)
+		{
+			const FString DepStr = Dep.ToString();
+			if (DepStr.StartsWith(TEXT("/Engine/Tutorial")) || DepStr.StartsWith(TEXT("/Engine/Editor")))
+			{
+				AddError(FString::Printf(TEXT("Forbidden Editor/Tutorial dependency: %s -> %s"), Pkg, *DepStr));
+				++ForbiddenDeps;
+			}
+		}
+	}
+	TestEqual(TEXT("Zero /Engine/Tutorial or /Engine/Editor dependencies in staged character/blood assets"),
+	          ForbiddenDeps, 0);
+
+	// 3. Spawn ATributeCharacter and verify skeletal mesh, hidden FallbackBodyMesh, UTributeAnimInstance, and sockets
+	FScopedM4VisualTestWorld Env;
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ATributeCharacter* Tribute = Env.World->SpawnActor<ATributeCharacter>(
+	    ATributeCharacter::StaticClass(), FVector(0.0f, 0.0f, 120.0f), FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("ATributeCharacter spawned"), Tribute);
+	if (!Tribute)
+	{
+		return false;
+	}
+
+	USkeletalMeshComponent* SkelMeshComp = Tribute->GetMesh();
+	TestNotNull(TEXT("ATributeCharacter has USkeletalMeshComponent"), SkelMeshComp);
+	if (SkelMeshComp)
+	{
+		TestNotNull(TEXT("GetMesh()->GetSkeletalMeshAsset() != nullptr"), SkelMeshComp->GetSkeletalMeshAsset());
+		if (SkelMeshComp->GetSkeletalMeshAsset())
+		{
+			TestTrue(
+			    TEXT("Loaded skeletal mesh resides under /Game/Cornucopia/Character/ or /Game/External/"),
+			    SkelMeshComp->GetSkeletalMeshAsset()->GetPathName().StartsWith(TEXT("/Game/Cornucopia/Character/")) ||
+			        SkelMeshComp->GetSkeletalMeshAsset()->GetPathName().StartsWith(TEXT("/Game/External/")));
+		}
+		TestNotNull(TEXT("GetMesh()->GetPhysicsAsset() != nullptr (Chaos ragdoll ready)"),
+		            SkelMeshComp->GetPhysicsAsset());
+		TestTrue(TEXT("hand_r weapon bone/socket exists"), SkelMeshComp->DoesSocketExist(FName(TEXT("hand_r"))));
+		TestTrue(TEXT("hand_l weapon bone/socket exists"), SkelMeshComp->DoesSocketExist(FName(TEXT("hand_l"))));
+
+		UTributeAnimInstance* TributeAnim = Cast<UTributeAnimInstance>(SkelMeshComp->GetAnimInstance());
+		TestNotNull(TEXT("UTributeAnimInstance is active on GetMesh()"), TributeAnim);
+		if (TributeAnim)
+		{
+			TestTrue(TEXT("UTributeAnimInstance bound cooked Idle & Walk_Fwd fallback sequences"),
+			         TributeAnim->HasFallbackAnimationSequences());
+		}
+	}
+
+	TestNotNull(TEXT("FallbackBodyMesh component exists"), Tribute->GetFallbackBodyMesh());
+	if (Tribute->GetFallbackBodyMesh())
+	{
+		TestFalse(TEXT("FallbackBodyMesh is hidden whenever skeletal mesh is loaded"),
+		          Tribute->GetFallbackBodyMesh()->IsVisible());
+	}
+
 	return true;
 }
 

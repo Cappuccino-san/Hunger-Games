@@ -110,6 +110,7 @@ public:
 	static constexpr float ExhaustedDurationSeconds = 2.0f;
 	static constexpr float PoiseBrokenDurationSeconds = 1.4f;
 	static constexpr float ParryStaggerDurationSeconds = 1.2f;
+	static constexpr float SnaredDurationSeconds = 2.5f;
 	static constexpr float ParryStaminaRestoreAmount = 22.0f;
 	static constexpr float InCombatDurationSeconds = 6.0f;
 	static constexpr float UntreatedWaterHydrationRestore = 30.0f;
@@ -207,9 +208,11 @@ public:
 	void NotifyStaminaSpent();
 	void NotifyPoiseHit();
 	void NotifyDamageTaken(float DamageAmount, const FGameplayTag& DamageTag);
+	void NotifyBleedApplied();
 	void TriggerExhaustedState();
 	void TriggerPoiseBrokenState();
 	void TriggerParryStaggerState(float DurationSeconds = ParryStaggerDurationSeconds);
+	void TriggerSnaredState(float DurationSeconds = SnaredDurationSeconds);
 	void HandleSuccessfulParryAgainst(AActor* ParriedAttacker);
 	void BreakActiveBlock();
 	void NotifyCombatEngagement();
@@ -232,6 +235,7 @@ public:
 	float GetFireProximityThermalModC() const { return FireProximityThermalModC; }
 	float GetLastDamageWorldTime() const { return LastDamageWorldTime; }
 	float GetLastInterruptingDamageWorldTime() const { return LastInterruptingDamageWorldTime; }
+	float GetLastBleedAppliedWorldTime() const { return LastBleedAppliedWorldTime; }
 
 	// --- PIE Debug Helpers ---
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Debug")
@@ -246,6 +250,7 @@ private:
 	void ClearExhaustedState();
 	void ClearPoiseBrokenState();
 	void ClearParryStaggerState();
+	void ClearSnaredState();
 	void ClearInCombatState();
 	const UTributeAttributeSet* GetTributeAttributes() const;
 
@@ -269,6 +274,7 @@ private:
 	FTimerHandle ExhaustedTimerHandle;
 	FTimerHandle PoiseBrokenTimerHandle;
 	FTimerHandle ParryStaggerTimerHandle;
+	FTimerHandle SnaredTimerHandle;
 	FTimerHandle InCombatTimerHandle;
 
 	int32 AppliedVitalsStaggerTributeId = INDEX_NONE;
@@ -281,6 +287,7 @@ private:
 	double LastPoiseHitWorldTime = -100.0;
 	double LastDamageWorldTime = -100.0;
 	double LastInterruptingDamageWorldTime = -100.0;
+	double LastBleedAppliedWorldTime = -100.0;
 
 	float ClothingThermalModC = 0.0f;
 	float FireProximityThermalModC = 0.0f;

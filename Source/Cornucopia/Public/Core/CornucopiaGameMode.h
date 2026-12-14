@@ -127,6 +127,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	void ReturnToMainMenu();
 
+	/** Interactive player request ([Y]) to jump podium countdown down to 10.0 s when > 10.0 s, alive, and unpaused. */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	bool TrySkipPodiumCountdownToTenSeconds(APlayerController* RequestingPlayer = nullptr);
+
 	/** Returns true while match entry / podium countdown is gated on runtime PSO warm-up ([M6.01]). */
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|PSO")
 	bool IsAwaitingPSOWarmupGate() const { return bAwaitingPSOWarmupGate; }

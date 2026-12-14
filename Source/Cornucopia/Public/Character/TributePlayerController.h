@@ -174,6 +174,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	bool IsPauseMenuOpen() const { return bIsPauseMenuOpen; }
 
+	/** Handles live [Y] keybind to skip podium countdown down to 10.0 s (safe no-op outside >10s countdown). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	bool RequestSkipPodiumCountdownToTenSeconds();
+
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -262,6 +266,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|UI")
 	TObjectPtr<UInputAction> PauseMenuAction;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|Input|Match")
+	TObjectPtr<UInputAction> SkipCountdownAction;
+
 	/** Optional WidgetBlueprint override (defaults to /Game/Cornucopia/UI/WBP_CornucopiaHUD or C++
 	 * UCornucopiaHUDWidget). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cornucopia|UI")
@@ -320,6 +327,7 @@ private:
 	void OnTruceToggleStarted(const FInputActionValue& Value);
 	void OnToggleMinimapStarted(const FInputActionValue& Value);
 	void OnPauseMenuStarted(const FInputActionValue& Value);
+	void OnSkipCountdownStarted(const FInputActionValue& Value);
 
 	ATributeCharacter* FindNearestTrainingDummy() const;
 

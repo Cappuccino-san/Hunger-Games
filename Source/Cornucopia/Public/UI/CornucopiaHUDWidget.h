@@ -11,6 +11,33 @@ class SCornucopiaHUDCanvas;
 class SEditableTextBox;
 class UFieldCraftRadialWidget;
 
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FCornucopiaBleedHUDFeedback
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|UI")
+	bool bIsBleeding = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|UI")
+	bool bIsLowHealth = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|UI")
+	float BleedRate = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|UI")
+	float BleedVignetteAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|UI")
+	float LowHealthHeartbeatAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|UI")
+	float DamageFlashAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|UI")
+	FString BleedAlertBannerText;
+};
+
 /**
  * Minimalist Diegetic HUD Base (§1.1 / [M2.04]):
  *  - Ultra-dark high-contrast palette (#000000 / #07080A), tabular monospace numerals, ZERO minimap.
@@ -71,6 +98,11 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	bool IsPlayerVictor() const;
+
+	/** Evaluates pulsing crimson blood vignette, <35% HP heartbeat, 0.35 s damage flash, and BLEEDING banner state. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	static FCornucopiaBleedHUDFeedback EvaluateBleedingHUDFeedback(const ATributeCharacter* Tribute,
+	                                                               float WorldTimeSeconds);
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
