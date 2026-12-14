@@ -249,6 +249,99 @@ bool TryParseItemsCsv(TMap<FName, FItemDataRow>& OutItems)
 
 	return !OutItems.IsEmpty();
 }
+
+/**
+ * Resolves a safe local floor-snapped drop location near DropOrigin without ever snapping upward onto overhead
+ * Cornucopia spires, arches, lintels, or overhanging tree branches.
+ * Traces strictly from waist/chest height (DropOrigin.Z + 45 cm) down to (DropOrigin.Z - 350 cm) and verifies
+ * the hit lies on a walkable floor/plinth below DropOrigin.
+ */
+FVector ResolveSafeLocalDropLocation(UWorld* World, const FVector& DropOrigin, const FVector& DesiredXY,
+                                     const FVector& HalfExtent, const AActor* IgnoredActor)
+{
+	FVector2D SafeXY(DesiredXY.X, DesiredXY.Y);
+	const FVector2D OriginXY(DropOrigin.X, DropOrigin.Y);
+	const float MaxAllowedFloorZ = static_cast<float>(DropOrigin.Z) + 15.0f;
+	constexpr float LocalTraceUpCm = 45.0f;
+	constexpr float LocalTraceDownCm = 350.0f;
+	constexpr float MinFloorNormalZ = 0.65f;
+
+	if (World)
+	{
+		FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CornucopiaSafeLocalDropSnap), /*bTraceComplex=*/true);
+		if (IgnoredActor)
+		{
+			TraceParams.AddIgnoredActor(IgnoredActor);
+		}
+
+		// Prevent radial scatter or forward drop offset from poking inside an adjacent spire wall or cover block.
+		const FVector HorizStart(OriginXY.X, OriginXY.Y, DropOrigin.Z);
+		const FVector HorizEnd(SafeXY.X, SafeXY.Y, DropOrigin.Z);
+		const FVector HorizDelta = HorizEnd - HorizStart;
+		const float HorizDist = static_cast<float>(HorizDelta.Size2D());
+		if (HorizDist > 5.0f)
+		{
+			FHitResult WallHit;
+			if (World->LineTraceSingleByChannel(WallHit, HorizStart, HorizEnd, ECC_WorldStatic, TraceParams))
+			{
+				const float ItemPadCm = FMath::Max(HalfExtent.X, HalfExtent.Y) + 12.0f;
+				const float SafeDist =
+				    WallHit.bStartPenetrating ? 0.0f : FMath::Max(0.0f, WallHit.Distance - ItemPadCm);
+				const FVector2D Dir2D(HorizDelta.X / HorizDist, HorizDelta.Y / HorizDist);
+				SafeXY = OriginXY + Dir2D * SafeDist;
+			}
+		}
+
+		auto TryLocalFloorTrace = [&](const FVector2D& QueryXY, float& OutFloorZ) -> bool
+		{
+			const float TraceStartOffsets[2] = {LocalTraceUpCm, -10.0f};
+			for (float StartOffsetZ : TraceStartOffsets)
+			{
+				FHitResult FloorHit;
+				const FVector Start(QueryXY.X, QueryXY.Y, DropOrigin.Z + StartOffsetZ);
+				const FVector End(QueryXY.X, QueryXY.Y, DropOrigin.Z - LocalTraceDownCm);
+				if (World->LineTraceSingleByChannel(FloorHit, Start, End, ECC_WorldStatic, TraceParams) &&
+				    !FloorHit.bStartPenetrating && FloorHit.ImpactPoint.Z <= MaxAllowedFloorZ &&
+				    FloorHit.ImpactNormal.Z >= MinFloorNormalZ)
+				{
+					OutFloorZ = static_cast<float>(FloorHit.ImpactPoint.Z);
+					return true;
+				}
+			}
+			return false;
+		};
+
+		float GroundZ = 0.0f;
+		if (TryLocalFloorTrace(SafeXY, GroundZ))
+		{
+			return FVector(SafeXY.X, SafeXY.Y, GroundZ + HalfExtent.Z);
+		}
+		if (FVector2D::DistSquared(SafeXY, OriginXY) > 1.0 && TryLocalFloorTrace(OriginXY, GroundZ))
+		{
+			return FVector(OriginXY.X, OriginXY.Y, GroundZ + HalfExtent.Z);
+		}
+
+		// No blocking local floor hit (e.g., empty headless test world): fall back to terrain sample only if local.
+		float FallbackGroundZ = static_cast<float>(DropOrigin.Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
+		if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+		{
+			if (!ArenaGen->GetTerrainChunks().IsEmpty())
+			{
+				const float TerrainZ =
+				    ArenaGen->SampleHeightAtWorldXY(static_cast<float>(SafeXY.X), static_cast<float>(SafeXY.Y));
+				if (TerrainZ <= MaxAllowedFloorZ && TerrainZ >= static_cast<float>(DropOrigin.Z) - LocalTraceDownCm)
+				{
+					FallbackGroundZ = TerrainZ;
+				}
+			}
+		}
+		FallbackGroundZ = FMath::Min(FallbackGroundZ, MaxAllowedFloorZ);
+		return FVector(SafeXY.X, SafeXY.Y, FallbackGroundZ + HalfExtent.Z);
+	}
+
+	const float FallbackZ = static_cast<float>(DropOrigin.Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
+	return FVector(SafeXY.X, SafeXY.Y, FallbackZ + HalfExtent.Z);
+}
 } // namespace
 
 UInventoryComponent::UInventoryComponent()
@@ -665,26 +758,13 @@ bool UInventoryComponent::SpawnDroppedLootActor(FName CanonicalId, const FItemDa
 		return false;
 	}
 
+	const FVector OwnerOrigin = OwnerActor->GetActorLocation();
 	const FVector Forward = OwnerActor->GetActorForwardVector().GetSafeNormal2D();
-	const FVector RawXY = OwnerActor->GetActorLocation() + Forward * 95.0f;
+	const FVector RawXY = OwnerOrigin + Forward * 95.0f;
 	const FVector HalfExtent = ALootPickupActor::ComputeHalfExtentForItem(Row);
+	const FVector SafeDropLocation = ResolveSafeLocalDropLocation(World, OwnerOrigin, RawXY, HalfExtent, OwnerActor);
 
-	float GroundZ =
-	    static_cast<float>(OwnerActor->GetActorLocation().Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
-	FHitResult GroundHit;
-	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CornucopiaDropLootSnap), false, OwnerActor);
-	if (World->LineTraceSingleByChannel(GroundHit, FVector(RawXY.X, RawXY.Y, RawXY.Z + 260.0f),
-	                                    FVector(RawXY.X, RawXY.Y, RawXY.Z - 600.0f), ECC_WorldStatic, TraceParams))
-	{
-		GroundZ = static_cast<float>(GroundHit.ImpactPoint.Z);
-	}
-	else if (const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
-	{
-		GroundZ = ArenaGen->SampleHeightAtWorldXY(static_cast<float>(RawXY.X), static_cast<float>(RawXY.Y));
-	}
-
-	const FTransform SpawnXform(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f),
-	                            FVector(RawXY.X, RawXY.Y, GroundZ + HalfExtent.Z));
+	const FTransform SpawnXform(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f), SafeDropLocation);
 	ALootPickupActor* Dropped = World->SpawnActorDeferred<ALootPickupActor>(
 	    ALootPickupActor::StaticClass(), SpawnXform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (!Dropped)
@@ -856,29 +936,10 @@ ALootPickupActor* UInventoryComponent::SpawnSingleAftermathLootDrop(UWorld* Worl
 	                     DeathLocation.Y + FMath::Sin(AngleRad) * ScatterRadiusCm, DeathLocation.Z);
 
 	const FVector HalfExtent = ALootPickupActor::ComputeHalfExtentForItem(Slot.ItemRow);
-	float GroundZ = static_cast<float>(DeathLocation.Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
-	const UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>();
-	if (ArenaGen && !ArenaGen->GetTerrainChunks().IsEmpty())
-	{
-		GroundZ = ArenaGen->SampleHeightAtWorldXY(static_cast<float>(DropXY.X), static_cast<float>(DropXY.Y));
-	}
+	const FVector SafeDropLocation =
+	    ResolveSafeLocalDropLocation(World, DeathLocation, DropXY, HalfExtent, IgnoredActor);
 
-	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CornucopiaAftermathLootSnap), /*bTraceComplex=*/true);
-	if (IgnoredActor)
-	{
-		TraceParams.AddIgnoredActor(IgnoredActor);
-	}
-
-	FHitResult GroundHit;
-	if (World->LineTraceSingleByChannel(GroundHit, FVector(DropXY.X, DropXY.Y, GroundZ + 1200.0f),
-	                                    FVector(DropXY.X, DropXY.Y, GroundZ - 1200.0f), ECC_WorldStatic, TraceParams) &&
-	    !GroundHit.bStartPenetrating)
-	{
-		GroundZ = static_cast<float>(GroundHit.ImpactPoint.Z);
-	}
-
-	const FTransform SpawnXform(FRotator(0.0f, FMath::RadiansToDegrees(AngleRad), 0.0f),
-	                            FVector(DropXY.X, DropXY.Y, GroundZ + HalfExtent.Z));
+	const FTransform SpawnXform(FRotator(0.0f, FMath::RadiansToDegrees(AngleRad), 0.0f), SafeDropLocation);
 	ALootPickupActor* Dropped = World->SpawnActorDeferred<ALootPickupActor>(
 	    ALootPickupActor::StaticClass(), SpawnXform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (Dropped)

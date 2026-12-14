@@ -8,8 +8,11 @@
 #include "Arena/ArenaGeneratorSubsystem.h"
 #include "Arena/ArenaHazardZoneActor.h"
 #include "Arena/ArenaTerrainChunk.h"
+#include "Arena/CornucopiaGenerator.h"
+#include "Arena/LootPickupActor.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Audio/CornucopiaAudioSubsystem.h"
+#include "Character/InventoryComponent.h"
 #include "Character/TributeAnimInstance.h"
 #include "Character/TributeCharacter.h"
 #include "Components/DynamicMeshComponent.h"
@@ -23,6 +26,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "GameFramework/WorldSettings.h"
@@ -1249,6 +1253,240 @@ bool FCornucopiaM4DistrictJerseyAndMeshPriorityTest::RunTest(const FString& /*Pa
 		Tribute->SetTributeId(DistIdx * 2);
 		TestEqual(FString::Printf(TEXT("District %02d jersey rebuilt"), DistIdx + 1),
 		          Tribute->GetBuiltJerseyDistrictNumber(), DistIdx + 1);
+	}
+
+	return true;
+}
+
+// ============================================================================
+// Test 10: Cornucopia 5-Archetype Deck/Pedestal Loot Lock & Under-Overhang Drop Audit
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM4LootDeckPedestalAndOverhangAuditTest,
+                                 "Cornucopia.M4.CornucopiaLootDeckPedestalAndOverhangAudit",
+                                 CornucopiaM4VisualTestFlags)
+
+bool FCornucopiaM4LootDeckPedestalAndOverhangAuditTest::RunTest(const FString& /*Parameters*/)
+{
+	FScopedM4VisualTestWorld Env;
+	UArenaGeneratorSubsystem* ArenaGen = Env.World ? Env.World->GetSubsystem<UArenaGeneratorSubsystem>() : nullptr;
+	TestNotNull(TEXT("UArenaGeneratorSubsystem exists"), ArenaGen);
+	if (!ArenaGen)
+	{
+		return false;
+	}
+
+	ArenaGen->GenerateArena(1001, EMatchMode::Standard24);
+	for (int32 Step = 0; Step < 200 && !ArenaGen->IsArenaReadyForSpawns(); ++Step)
+	{
+		FApp::SetDeltaTime(0.02f);
+		++GFrameCounter;
+		Env.World->Tick(LEVELTICK_All, 0.02f);
+	}
+	TestTrue(TEXT("Arena 64/64 collision cook completed"), ArenaGen->IsArenaReadyForSpawns());
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ACornucopiaGenerator* Gen = Env.World->SpawnActor<ACornucopiaGenerator>(
+	    ACornucopiaGenerator::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("ACornucopiaGenerator spawned"), Gen);
+	if (!Gen)
+	{
+		return false;
+	}
+
+	struct FArchetypeSpec
+	{
+		const TCHAR* Name;
+		ECornucopiaArchetype Type;
+		float FootprintM;
+		int32 CoverModules;
+		int32 CenterSlots;
+		int32 MidSlots;
+		int32 OuterSlots;
+	};
+
+	const FArchetypeSpec Archetypes[5] = {
+	    {TEXT("CORN_ClassicHorn"), ECornucopiaArchetype::ClassicHorn, 22.0f, 14, 10, 16, 16},
+	    {TEXT("CORN_RuinedAmphitheater"), ECornucopiaArchetype::RuinedAmphitheater, 28.0f, 20, 10, 16, 16},
+	    {TEXT("CORN_SunkenVault"), ECornucopiaArchetype::SunkenVault, 24.0f, 16, 12, 15, 15},
+	    {TEXT("CORN_MonolithicRing"), ECornucopiaArchetype::MonolithicRing, 30.0f, 18, 10, 16, 16},
+	    {TEXT("CORN_SplitBridgeClearing"), ECornucopiaArchetype::SplitBridgeClearing, 26.0f, 16, 10, 16, 16},
+	};
+	const EMatchMode Modes[2] = {EMatchMode::Standard24, EMatchMode::QuarterQuell48};
+
+	int32 TotalItemsAudited = 0;
+	int32 TotalDeckItems = 0;
+	int32 TotalPedestalItems = 0;
+	int32 TotalViolations = 0;
+	int32 TotalDroppedSlots = 0;
+
+	for (const EMatchMode Mode : Modes)
+	{
+		const TCHAR* ModeLabel = (Mode == EMatchMode::QuarterQuell48) ? TEXT("QuarterQuell48") : TEXT("Standard24");
+		for (const FArchetypeSpec& Spec : Archetypes)
+		{
+			FCornucopiaArchetypeRow Row;
+			Row.DisplayName = Spec.Name;
+			Row.Archetype = Spec.Type;
+			Row.ClearingRadiusStandardM = 68.0f;
+			Row.ClearingRadiusQuellM = 92.0f;
+			Row.StructureFootprintM = Spec.FootprintM;
+			Row.BaseCoverModules = Spec.CoverModules;
+			Row.CenterLootSlotsStandard = Spec.CenterSlots;
+			Row.MidLootSlotsStandard = Spec.MidSlots;
+			Row.OuterLootSlotsStandard = Spec.OuterSlots;
+
+			const bool bGenerated = Gen->GenerateStructure(Row, Mode);
+			TestTrue(FString::Printf(TEXT("[%s | %s] GenerateStructure succeeded"), Spec.Name, ModeLabel), bGenerated);
+			if (!bGenerated)
+			{
+				continue;
+			}
+
+			const int32 TargetCount = Gen->GetTargetLootSlotCount();
+			const int32 SpawnedCount = Gen->GetSpawnedLootCount();
+			const int32 DroppedCount = Gen->GetDroppedLootSlotCount();
+			TotalDroppedSlots += DroppedCount;
+
+			TestEqual(FString::Printf(TEXT("[%s | %s] 0 dropped loot slots"), Spec.Name, ModeLabel), DroppedCount, 0);
+			TestEqual(FString::Printf(TEXT("[%s | %s] Spawned loot matches target count"), Spec.Name, ModeLabel),
+			          SpawnedCount, TargetCount);
+			TestTrue(FString::Printf(TEXT("[%s | %s] MaxGroundGap <= 5.0 cm (actual=%.2f)"), Spec.Name, ModeLabel,
+			                         Gen->GetMaxVerifiedGroundGapCm()),
+			         Gen->GetMaxVerifiedGroundGapCm() <= ACornucopiaGenerator::MaxAllowedGroundGapCm);
+			TestTrue(FString::Printf(TEXT("[%s | %s] Recorded >= 4 interior pedestals (actual=%d)"), Spec.Name,
+			                         ModeLabel, Gen->GetInteriorPedestals().Num()),
+			         Gen->GetInteriorPedestals().Num() >= 4);
+			TestTrue(FString::Printf(TEXT("[%s | %s] Recorded >= 5 spire/structure footprints (actual=%d)"), Spec.Name,
+			                         ModeLabel, Gen->GetSpireFootprints().Num()),
+			         Gen->GetSpireFootprints().Num() >= 5);
+
+			const float DeckZ = Gen->GetPlinthDeckWorldZ();
+			for (const FSpawnedLootRecord& Rec : Gen->GetSpawnedLootRecords())
+			{
+				++TotalItemsAudited;
+				const FVector2D ItemXY(Rec.WorldLocation.X, Rec.WorldLocation.Y);
+				const float SurfaceZ = static_cast<float>(Rec.WorldLocation.Z - Rec.HalfExtentCm.Z);
+				const bool bOnWalkablePoly = Gen->IsLocationOnWalkablePlinth(Rec.WorldLocation);
+				const bool bInSpire =
+				    Gen->IsPointInsideAnySpireFootprint(ItemXY, ACornucopiaGenerator::SpireExclusionMarginCm * 0.5f);
+
+				FInteriorPedestalInfo MatchedPed;
+				const bool bOnRecordedPedestal =
+				    Gen->FindInteriorPedestalAtXY(ItemXY, 0.0f, MatchedPed) &&
+				    FMath::Abs(SurfaceZ - MatchedPed.TopWorldZ) <= ACornucopiaGenerator::PedestalSurfaceZToleranceCm;
+				const bool bOnWalkableDeck =
+				    FMath::Abs(SurfaceZ - DeckZ) <= ACornucopiaGenerator::DeckSurfaceZToleranceCm;
+
+				if (!bOnWalkablePoly || bInSpire || (!bOnWalkableDeck && !bOnRecordedPedestal))
+				{
+					++TotalViolations;
+					AddError(FString::Printf(
+					    TEXT("[%s | %s] Loot slot %d (%s) violated deck/pedestal lock: XY=(%.1f, %.1f) SurfaceZ=%.1f "
+					         "DeckZ=%.1f OnPoly=%d InSpire=%d OnDeck=%d OnPedestal=%d"),
+					    Spec.Name, ModeLabel, Rec.SlotIndex, *Rec.ItemID.ToString(), ItemXY.X, ItemXY.Y, SurfaceZ,
+					    DeckZ, bOnWalkablePoly ? 1 : 0, bInSpire ? 1 : 0, bOnWalkableDeck ? 1 : 0,
+					    bOnRecordedPedestal ? 1 : 0));
+				}
+				else if (bOnRecordedPedestal)
+				{
+					++TotalPedestalItems;
+				}
+				else
+				{
+					++TotalDeckItems;
+				}
+			}
+		}
+	}
+
+	TestEqual(TEXT("Zero dropped slots across all 5 archetypes x 2 match modes (10 builds)"), TotalDroppedSlots, 0);
+	TestEqual(TEXT("Zero spire/arch/branch loot violations across all 590 spawned items"), TotalViolations, 0);
+	TestTrue(FString::Printf(TEXT("Audited all 590 Cornucopia items (actual=%d, deck=%d, pedestal=%d)"),
+	                         TotalItemsAudited, TotalDeckItems, TotalPedestalItems),
+	         TotalItemsAudited == (42 * 5 + 76 * 5) && TotalDeckItems > 0 && TotalPedestalItems > 0);
+
+	// Part 2: Verify DropItem & SpawnAftermathLootPack triggered directly underneath Cornucopia overhead geometry
+	// (SplitBridgeClearing central overhead bridge at PlinthDeckZ + 402..440 cm) drop strictly onto the plinth deck
+	// floor rather than snapping upward onto the overhead bridge/spire.
+	const float BridgeDeckZ = Gen->GetPlinthDeckWorldZ();
+	const FVector UnderBridgeOrigin(Gen->GetActorLocation().X, Gen->GetActorLocation().Y,
+	                                BridgeDeckZ + ATributeCharacter::DefaultCapsuleHalfHeightCm);
+
+	// Non-vacuous check: confirm overhead Cornucopia geometry truly exists directly above UnderBridgeOrigin
+	FHitResult OverheadHit;
+	FCollisionQueryParams OverheadParams(SCENE_QUERY_STAT(CornucopiaTestOverheadVerify), /*bTraceComplex=*/true);
+	const bool bHasOverheadStructure = Env.World->LineTraceSingleByChannel(
+	    OverheadHit, UnderBridgeOrigin + FVector(0.0f, 0.0f, 80.0f), UnderBridgeOrigin + FVector(0.0f, 0.0f, 1200.0f),
+	    ECC_WorldStatic, OverheadParams);
+	TestTrue(TEXT("Confirmed overhead Cornucopia bridge/spire geometry exists directly above test tribute"),
+	         bHasOverheadStructure && OverheadHit.GetActor() == Gen &&
+	             OverheadHit.ImpactPoint.Z > BridgeDeckZ + 250.0f);
+
+	ATributeCharacter* UnderSpireTribute = Env.World->SpawnActor<ATributeCharacter>(
+	    ATributeCharacter::StaticClass(), UnderBridgeOrigin, FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("Test tribute spawned underneath Cornucopia overhang"), UnderSpireTribute);
+	if (UnderSpireTribute)
+	{
+		UInventoryComponent* Inv = UnderSpireTribute->GetInventoryComponent();
+		TestNotNull(TEXT("Test tribute has UInventoryComponent"), Inv);
+		if (Inv)
+		{
+			Inv->AddItemSimple(FName(TEXT("WPN_RecurveBow")), 1, true);
+			Inv->AddItemSimple(FName(TEXT("AMMO_Arrow")), 6, false);
+			Inv->AddItemSimple(FName(TEXT("MED_Bandage")), 2, false);
+			Inv->AddItemSimple(FName(TEXT("CONS_RationPack")), 2, false);
+
+			TSet<ALootPickupActor*> ExistingPickups;
+			for (TActorIterator<ALootPickupActor> It(Env.World); It; ++It)
+			{
+				ExistingPickups.Add(*It);
+			}
+
+			// 2a. DropItem under overhead bridge -> must rest on plinth floor, never on overhead bridge
+			TestTrue(TEXT("DropItem succeeded beneath Cornucopia overhang"),
+			         Inv->DropItem(FName(TEXT("MED_Bandage")), 1));
+			int32 DroppedItemCount = 0;
+			for (TActorIterator<ALootPickupActor> It(Env.World); It; ++It)
+			{
+				ALootPickupActor* Pickup = *It;
+				if (!IsValid(Pickup) || ExistingPickups.Contains(Pickup))
+				{
+					continue;
+				}
+				ExistingPickups.Add(Pickup);
+				++DroppedItemCount;
+				const float BottomZ =
+				    static_cast<float>(Pickup->GetActorLocation().Z - Pickup->GetItemHalfExtentCm().Z);
+				TestTrue(
+				    FString::Printf(TEXT("DropItem beneath overhang snapped to plinth deck (BottomZ=%.1f, DeckZ=%.1f)"),
+				                    BottomZ, BridgeDeckZ),
+				    FMath::Abs(BottomZ - BridgeDeckZ) <= ACornucopiaGenerator::DeckSurfaceZToleranceCm);
+			}
+			TestEqual(TEXT("DropItem spawned 1 world pickup"), DroppedItemCount, 1);
+
+			// 2b. SpawnAftermathLootPack under overhead bridge -> all 3 drops must rest on plinth floor
+			const int32 AftermathSpawned = Inv->SpawnAftermathLootPack(UnderBridgeOrigin, 3);
+			TestEqual(TEXT("SpawnAftermathLootPack spawned 3 world pickups"), AftermathSpawned, 3);
+			int32 VerifiedAftermathDrops = 0;
+			for (TActorIterator<ALootPickupActor> It(Env.World); It; ++It)
+			{
+				ALootPickupActor* Pickup = *It;
+				if (!IsValid(Pickup) || ExistingPickups.Contains(Pickup))
+				{
+					continue;
+				}
+				ExistingPickups.Add(Pickup);
+				++VerifiedAftermathDrops;
+				const float BottomZ =
+				    static_cast<float>(Pickup->GetActorLocation().Z - Pickup->GetItemHalfExtentCm().Z);
+				TestTrue(FString::Printf(
+				             TEXT("Aftermath drop beneath overhang snapped to plinth deck (BottomZ=%.1f, DeckZ=%.1f)"),
+				             BottomZ, BridgeDeckZ),
+				         FMath::Abs(BottomZ - BridgeDeckZ) <= ACornucopiaGenerator::DeckSurfaceZToleranceCm);
+			}
+			TestEqual(TEXT("Verified all 3 aftermath loot drops landed on plinth deck"), VerifiedAftermathDrops, 3);
+		}
 	}
 
 	return true;

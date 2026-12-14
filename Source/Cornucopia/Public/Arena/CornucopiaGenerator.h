@@ -36,6 +36,54 @@ struct CORNUCOPIA_API FStairEntrywayInfo
 };
 
 USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FInteriorPedestalInfo
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	FVector2D CenterWorldXY = FVector2D::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	float TopRadiusCm = 76.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	float FootprintHalfExtentCm = 80.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	float TopWorldZ = 110.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	float YawDegrees = 0.0f;
+};
+
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FSpireFootprintInfo
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	FVector2D OriginWorldXY = FVector2D::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	FVector2D RadialDir2D = FVector2D(1.0f, 0.0f);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	FVector2D TangentDir2D = FVector2D(0.0f, 1.0f);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	float MinRadialCm = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	float MaxRadialCm = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	float MinTangentCm = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Arena")
+	float MaxTangentCm = 0.0f;
+};
+
+USTRUCT(BlueprintType)
 struct CORNUCOPIA_API FSpawnedLootRecord
 {
 	GENERATED_BODY()
@@ -88,23 +136,29 @@ class CORNUCOPIA_API ACornucopiaGenerator : public AActor
 	GENERATED_BODY()
 
 public:
-	// Interior-only loot ring fractions relative to the active Star Plinth's walkable radius:
-	//   Center (Gold): deep-plum inner sanctuary beneath the spires
-	//   Mid    (Cyan): inner chamber floor ring & spire alcove bays
-	//   Outer  (Copper): star-plinth perimeter deck, star-point alcoves & top entryway landings
+	// Interior-only loot ring fractions relative to the active Star Plinth's walkable valley radius:
+	//   Center (Gold): deep-plum inner sanctuary beneath the spires (+ recorded interior supply pedestals)
+	//   Mid    (Cyan): inner chamber floor ring inside the spire perimeter
+	//   Outer  (Copper): open star-plinth perimeter deck & spire-valley alcove bays (strictly outside spire bases)
 	static constexpr float CenterRingMinFraction = 0.06f;
 	static constexpr float CenterRingMaxFraction = 0.44f;
-	static constexpr float MidRingMinFraction = 0.44f;
-	static constexpr float MidRingMaxFraction = 0.78f;
-	static constexpr float OuterRingMinFraction = 0.76f;
+	static constexpr float MidRingMinFraction = 0.42f;
+	static constexpr float MidRingMaxFraction = 0.72f;
+	static constexpr float OuterRingMinFraction = 0.68f;
 	static constexpr float OuterRingMaxFraction = 0.96f;
 	static constexpr float PlinthEdgeSafetyInsetCm = 28.0f;
+	static constexpr float DeckTraceStartAbovePlinthCm = 140.0f;
+	static constexpr float DeckSurfaceZToleranceCm = 12.0f;
+	static constexpr float PedestalSurfaceZToleranceCm = 6.0f;
+	static constexpr float SpireExclusionMarginCm = 28.0f;
+	static constexpr float PedestalSideExclusionMarginCm = 18.0f;
 	static constexpr float MaxAllowedGroundGapCm = 5.0f;
 	static constexpr float CornerOverhangToleranceCm = 4.5f;
 	static constexpr float LootClearanceMarginCm = 8.0f;
 	static constexpr float SpiralStepCm = 45.0f;
 	static constexpr int32 MaxSpiralOffsets = 8;
-	static constexpr int32 MaxInteriorFallbackAttempts = 12;
+	static constexpr int32 MaxInteriorFallbackAttempts = 24;
+	static constexpr int32 MaxFullDeckFallbackAttempts = 64;
 	static constexpr int32 MaxReservationsPerItem = 2;
 
 	ACornucopiaGenerator();
@@ -225,6 +279,17 @@ public:
 	const TArray<TObjectPtr<ALootPickupActor>>& GetSpawnedLootActors() const { return SpawnedLootActors; }
 	const TArray<FSpawnedLootRecord>& GetSpawnedLootRecords() const { return SpawnedLootRecords; }
 	const TArray<FStairEntrywayInfo>& GetStairEntryways() const { return StairEntryways; }
+	const TArray<FInteriorPedestalInfo>& GetInteriorPedestals() const { return InteriorPedestals; }
+	const TArray<FSpireFootprintInfo>& GetSpireFootprints() const { return SpireFootprints; }
+
+	/** Returns true if WorldXY lies inside any recorded spire/petal/buttress horizontal footprint (expanded by margin).
+	 */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	bool IsPointInsideAnySpireFootprint(const FVector2D& WorldXY, float ExtraMarginCm = 0.0f) const;
+
+	/** Finds the recorded interior supply pedestal whose top surface contains WorldXY (with optional edge inset). */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
+	bool FindInteriorPedestalAtXY(const FVector2D& WorldXY, float InsetCm, FInteriorPedestalInfo& OutPedestal) const;
 
 	/** Finds the nearest Cornucopia stair entryway centerline from FromWorldLocation for AI plinth routing. */
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Arena")
@@ -322,14 +387,18 @@ private:
 
 	bool TryFindValidGroundSnappedTransform(const FVector2D& InitialCandidateXY, float RingMinRadiusCm,
 	                                        float RingMaxRadiusCm, const FVector& ItemHalfExtentCm, float DesiredYawDeg,
-	                                        FRandomStream& LootRng, FVector& OutSnappedLocation,
+	                                        bool bAllowPedestal, FRandomStream& LootRng, FVector& OutSnappedLocation,
 	                                        float& OutGroundSnapGapCm) const;
 
 	bool EvaluateSingleGroundSnapCandidate(const FVector2D& CandidateXY, const FVector& ItemHalfExtentCm,
-	                                       float DesiredYawDeg, FVector& OutSnappedLocation,
+	                                       float DesiredYawDeg, bool bAllowPedestal, FVector& OutSnappedLocation,
 	                                       float& OutGroundSnapGapCm) const;
 
 	bool IsPointInsideWalkablePlinth(const FVector2D& WorldXY) const;
+	bool IsItemFootprintInsidePedestalTop(const FVector2D& CandidateXY, const FVector& ItemHalfExtentCm,
+	                                      float DesiredYawDeg, const FInteriorPedestalInfo& Pedestal,
+	                                      float EdgeInsetCm = 3.0f) const;
+	bool IsPointNearAnyInteriorPedestal(const FVector2D& WorldXY, float ExtraMarginCm) const;
 	bool OverlapsExistingLoot(const FVector& CandidateCenter, const FVector& CandidateHalfExtentCm) const;
 	FString ComputeLootManifestHash() const;
 	void PushManifestToTelemetry() const;
@@ -385,6 +454,8 @@ private:
 
 	TMap<int32, TArray<int32>> LootReservationsBySlot;
 	TArray<FStairEntrywayInfo> StairEntryways;
+	TArray<FInteriorPedestalInfo> InteriorPedestals;
+	TArray<FSpireFootprintInfo> SpireFootprints;
 
 	FWalkablePlinthBounds ActivePlinthBounds;
 	FCornucopiaArchetypeRow ActiveArchetypeRow;
