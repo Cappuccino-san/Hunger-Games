@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import sys
 from collections import Counter
 from pathlib import Path
@@ -279,6 +280,13 @@ def validate_telemetry(
                 errors.append(f"Soak {label}: duration {dur:.1f}s exceeds 1080.0s (18 min) hard cap")
             if len(m.get("GamemakerTriggers", [])) > 0:
                 gm_matches += 1
+            for ev in m.get("GamemakerTriggers", []):
+                ev_name = str(ev.get("EventRowName", ev.get("EventType", "")))
+                ev_time = float(ev.get("Timestamp", ev.get("TriggerTimeSeconds", 999.0)))
+                if "Firestorm" in ev_name and ev_time < 300.0:
+                    errors.append(
+                        f"Soak {label}: early GM_Firestorm triggered at {ev_time:.1f}s (< 300.0s gate)"
+                    )
             for tok in m.get("EquippedTokens", {}).values():
                 token_appearances[tok] += 1
             winner_tok = m.get("WinnerToken", "")
@@ -293,15 +301,23 @@ def validate_telemetry(
         total_wins = sum(token_wins.values())
         if total_appearances > 0 and total_wins > 0:
             baseline_win_rate = total_wins / total_appearances
-            # Avoid small-sample Pigeonhole false positives (e.g. 10 matches across 8 tokens guarantees >=2 wins
-            # for at least one token even under a perfectly uniform distribution).
-            min_significant_wins = 4 if total_wins < 20 else 3
+            # Exact one-sided binomial test (alpha = 0.01) avoids small-sample Pigeonhole false positives
+            # across 10-20 match soak corpuses while catching statistically significant >1.5x token skew.
             for tok, apps in token_appearances.items():
-                rate = token_wins[tok] / max(1, apps)
-                if rate > baseline_win_rate * 1.5 and token_wins[tok] >= min_significant_wins:
-                    errors.append(
-                        f"Token balance gate failed: {tok} win rate {rate:.3f} > 1.5x baseline ({baseline_win_rate:.3f})"
+                wins = token_wins[tok]
+                rate = wins / max(1, apps)
+                if rate > baseline_win_rate * 1.5:
+                    p_val = sum(
+                        math.comb(apps, k)
+                        * (baseline_win_rate**k)
+                        * ((1.0 - baseline_win_rate) ** (apps - k))
+                        for k in range(wins, apps + 1)
                     )
+                    if p_val < 0.01:
+                        errors.append(
+                            f"Token balance gate failed: {tok} win rate {rate:.3f} > 1.5x baseline "
+                            f"({baseline_win_rate:.3f}, binomial p={p_val:.4f} < 0.01)"
+                        )
 
 
 def main() -> int:
