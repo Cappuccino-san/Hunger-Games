@@ -22,6 +22,7 @@
 #include "EngineUtils.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
 #include "GAS/TributeTokenComponent.h"
@@ -93,6 +94,7 @@ const TCHAR* CameraModeToString(ETributeCameraMode Mode)
 ATributePlayerController::ATributePlayerController()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	bShouldPerformFullTickWhenPaused = true;
 }
 
 void ATributePlayerController::BeginPlay()
@@ -545,13 +547,28 @@ void ATributePlayerController::SetOverlayCursorMode(bool bShowCursorForUI)
 		return;
 	}
 
+	// Always reset UE's stack-counted ignore counters first so repeated SetOverlayCursorMode(true) calls
+	// never leave IgnoreLookInput/IgnoreMoveInput > 0 after returning to gameplay.
+	ResetIgnoreLookInput();
+	ResetIgnoreMoveInput();
+
 	if (bShowCursorForUI)
 	{
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().ReleaseAllPointerCapture();
+		}
 		FInputModeGameAndUI InputMode;
 		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		InputMode.SetHideCursorDuringCapture(false);
+		if (HUDWidget)
+		{
+			InputMode.SetWidgetToFocus(HUDWidget->TakeWidget());
+		}
 		SetInputMode(InputMode);
 		bShowMouseCursor = true;
+		bEnableClickEvents = true;
+		bEnableMouseOverEvents = true;
 		SetIgnoreLookInput(true);
 		SetIgnoreMoveInput(true);
 	}
@@ -560,24 +577,34 @@ void ATributePlayerController::SetOverlayCursorMode(bool bShowCursorForUI)
 		FInputModeGameOnly GameInputMode;
 		SetInputMode(GameInputMode);
 		bShowMouseCursor = false;
-		SetIgnoreLookInput(false);
-		SetIgnoreMoveInput(false);
+		bEnableClickEvents = false;
+		bEnableMouseOverEvents = false;
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().SetAllUserFocusToGameViewport();
+		}
 	}
 }
 
 void ATributePlayerController::SetPauseMenuOpen(bool bInOpen)
 {
-	if (bIsPauseMenuOpen == bInOpen)
-	{
-		return;
-	}
+	const bool bChanged = (bIsPauseMenuOpen != bInOpen);
 	bIsPauseMenuOpen = bInOpen;
-	SetPause(bIsPauseMenuOpen);
+
 	if (HUDWidget)
 	{
 		HUDWidget->SetPauseMenuOpen(bIsPauseMenuOpen);
 	}
-	SetOverlayCursorMode(bIsPauseMenuOpen);
+
+	if (bChanged || !bInOpen)
+	{
+		SetPause(bIsPauseMenuOpen);
+	}
+
+	if (bChanged)
+	{
+		SetOverlayCursorMode(bIsPauseMenuOpen);
+	}
 }
 
 void ATributePlayerController::TogglePauseMenu()
@@ -586,7 +613,7 @@ void ATributePlayerController::TogglePauseMenu()
 	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
 	const ATributeCharacter* Tribute = GetControlledTribute();
 	if (!GS || GS->GetMatchPhase() == EMatchPhase::MainMenu || GS->GetMatchPhase() == EMatchPhase::MatchEnded ||
-	    (Tribute && Tribute->IsDead()))
+	    GS->IsPlayerEliminated() || (Tribute && Tribute->IsDead()))
 	{
 		return;
 	}
@@ -615,7 +642,8 @@ void ATributePlayerController::Tick(float DeltaSeconds)
 		const ATributeCharacter* Tribute = GetControlledTribute();
 		const bool bShouldUnlockCursor =
 		    bIsPauseMenuOpen ||
-		    (GS && (GS->GetMatchPhase() == EMatchPhase::MainMenu || GS->GetMatchPhase() == EMatchPhase::MatchEnded)) ||
+		    (GS && (GS->GetMatchPhase() == EMatchPhase::MainMenu || GS->GetMatchPhase() == EMatchPhase::MatchEnded ||
+		            GS->IsPlayerEliminated())) ||
 		    (Tribute && Tribute->IsDead());
 		if (bShouldUnlockCursor && !bOverlayCursorActive)
 		{

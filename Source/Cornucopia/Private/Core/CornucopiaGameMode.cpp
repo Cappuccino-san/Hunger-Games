@@ -248,7 +248,7 @@ FString ACornucopiaGameMode::FormatEliminationCauseLabel(const FGameplayTag& Dam
 	}
 	if (DamageSourceTag == CornucopiaTags::Damage_Hazard_Landmine)
 	{
-		return TEXT("PODIUM LANDMINE");
+		return TEXT("PODIUM LANDMINE VIOLATION");
 	}
 	if (DamageSourceTag == CornucopiaTags::Damage_Survival_Bleed)
 	{
@@ -273,6 +273,12 @@ FString ACornucopiaGameMode::FormatEliminationCauseLabel(const FGameplayTag& Dam
 	return DamageSourceTag.IsValid() ? DamageSourceTag.ToString().ToUpper() : TEXT("ARENA ELIMINATION");
 }
 
+void ACornucopiaGameMode::RestartMatch(bool bUseNewRandomSeed)
+{
+	const int32 TargetSeed = bUseNewRandomSeed ? FMath::RandRange(1000, 999999) : FMath::Max(1, MatchConfig.MatchSeed);
+	StartMatchFromMenu(MatchConfig.MatchMode, TargetSeed, MatchConfig.PlayerTokenRowName);
+}
+
 void ACornucopiaGameMode::StartMatchFromMenu(EMatchMode SelectedMode, int32 SelectedSeed, FName SelectedTokenRowName)
 {
 	UWorld* World = GetWorld();
@@ -281,6 +287,14 @@ void ACornucopiaGameMode::StartMatchFromMenu(EMatchMode SelectedMode, int32 Sele
 		return;
 	}
 
+	// Always clear pause state & close Pause overlay first so teardown/rebuild runs cleanly in Shipping & PIE.
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
+		{
+			PC->SetPauseMenuOpen(false);
+		}
+	}
 	UGameplayStatics::SetGamePaused(World, false);
 
 	MatchConfig.MatchMode = SelectedMode;
@@ -305,11 +319,22 @@ void ACornucopiaGameMode::StartMatchFromMenu(EMatchMode SelectedMode, int32 Sele
 		}
 	}
 
+	if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
+	}
+	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
+	{
+		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
+		GS->SetMatchPhaseInitializing();
+	}
+
 	ClearSpawnedAITributes();
 	ClearPodiums();
 	CleanupDynamicMatchActors();
 	if (IsValid(CornucopiaGenerator))
 	{
+		CornucopiaGenerator->OnCornucopiaGenerated.RemoveDynamic(this, &ACornucopiaGameMode::HandleCornucopiaGenerated);
 		CornucopiaGenerator->ClearGeneratedCornucopia();
 	}
 	if (IsValid(BiomeScatterActor))
@@ -331,11 +356,6 @@ void ACornucopiaGameMode::StartMatchFromMenu(EMatchMode SelectedMode, int32 Sele
 			}
 			RestartPlayer(PC);
 		}
-	}
-
-	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
-	{
-		GS->SetMatchPhaseInitializing();
 	}
 
 	if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
@@ -360,17 +380,42 @@ void ACornucopiaGameMode::ReturnToMainMenu()
 		return;
 	}
 
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
+		{
+			PC->SetPauseMenuOpen(false);
+		}
+	}
 	UGameplayStatics::SetGamePaused(World, false);
 	bAwaitingPSOWarmupGate = false;
+	LastEliminatedTributeId = INDEX_NONE;
+
 	if (UCornucopiaGameInstance* CornGI = Cast<UCornucopiaGameInstance>(GetGameInstance()))
 	{
 		CornGI->ResetPSOWarmupGate();
 	}
+	if (UArenaGeneratorSubsystem* ArenaGen = World->GetSubsystem<UArenaGeneratorSubsystem>())
+	{
+		ArenaGen->OnArenaReady.RemoveDynamic(this, &ACornucopiaGameMode::HandleArenaReady);
+	}
+
 	ClearSpawnedAITributes();
+	ClearPodiums();
 	CleanupDynamicMatchActors();
+	if (IsValid(CornucopiaGenerator))
+	{
+		CornucopiaGenerator->OnCornucopiaGenerated.RemoveDynamic(this, &ACornucopiaGameMode::HandleCornucopiaGenerated);
+		CornucopiaGenerator->ClearGeneratedCornucopia();
+	}
+	if (IsValid(BiomeScatterActor))
+	{
+		BiomeScatterActor->ClearBiomeScatter();
+	}
 
 	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
 	{
+		GS->OnPodiumCountdownReleased.RemoveDynamic(this, &ACornucopiaGameMode::HandleCountdownReleased);
 		GS->SetMatchPhaseMainMenu();
 	}
 
@@ -378,6 +423,17 @@ void ACornucopiaGameMode::ReturnToMainMenu()
 	{
 		if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
 		{
+			// If returning from a dead pawn state, respawn a clean suspended pawn so no dead state lingers.
+			if (const ATributeCharacter* OldTribute = Cast<ATributeCharacter>(PC->GetPawn()))
+			{
+				if (OldTribute->IsDead())
+				{
+					APawn* OldPawn = PC->GetPawn();
+					PC->UnPossess();
+					OldPawn->Destroy();
+					RestartPlayer(PC);
+				}
+			}
 			PC->SetPauseMenuOpen(false);
 			PC->SetOverlayCursorMode(true);
 		}
@@ -1654,10 +1710,20 @@ void ACornucopiaGameMode::NotifyTributeEliminated(ATributeCharacter* Victim, AAc
 		}
 		if (Victim->GetTributeId() == 0)
 		{
-			const int32 Rank =
-			    FMath::Max(2, bAlreadyRecordedLandmine ? (GS->GetAliveTributeCount() + 1) : GS->GetAliveTributeCount());
+			// At this point GS->RecordTributeEliminated() has not been called yet for either landmine or combat deaths,
+			// so AliveTributeCount equals the player's exact placement rank (e.g. #24/24 or #48/48 on first death).
+			const int32 Rank = FMath::Clamp(GS->GetAliveTributeCount(), 2, FMath::Max(2, GS->GetTotalTributeCount()));
 			GS->RecordPlayerEliminatedOutcome(Rank, FormatEliminationCauseLabel(DamageSourceTag, AttackerId),
 			                                  FMath::Max(0.0f, GS->GetMatchClockSeconds()));
+			// Close any active Pause overlay and immediately unlock cursor for the TRIBUTE ELIMINATED screen
+			// (covers both PodiumCountdown landmine step-off deaths and ActiveMatch deaths).
+			for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+			{
+				if (ATributePlayerController* PC = Cast<ATributePlayerController>(It->Get()))
+				{
+					PC->SetPauseMenuOpen(false);
+				}
+			}
 			UnlockLocalPlayerCursorForOverlay();
 		}
 	}

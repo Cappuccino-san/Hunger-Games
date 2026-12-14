@@ -23,6 +23,7 @@ void ACornucopiaGameState::InitializeMatchState(const FMatchConfiguration& InCon
 	PlayerFinalRank = 0;
 	PlayerEliminationCause.Reset();
 	MatchEndSurvivalSeconds = 0.0f;
+	bPlayerEliminated = false;
 
 	OnAliveTributeCountChanged.Broadcast(AliveTributeCount, TotalTributeCount);
 
@@ -114,20 +115,40 @@ void ACornucopiaGameState::MarkMatchEnded(int32 InWinnerTributeId)
 
 void ACornucopiaGameState::SetMatchPhaseMainMenu()
 {
+	WinnerTributeId = INDEX_NONE;
+	VictorTributeId = INDEX_NONE;
+	PlayerEliminations = 0;
+	PlayerFinalRank = 0;
+	PlayerEliminationCause.Reset();
+	MatchEndSurvivalSeconds = 0.0f;
+	bPlayerEliminated = false;
+	MatchClockSeconds = -DefaultCountdownSeconds;
+	ActiveZonePhaseIndex = 0;
 	SetMatchPhaseInternal(EMatchPhase::MainMenu);
 }
 
 void ACornucopiaGameState::SetMatchPhaseInitializing()
 {
+	WinnerTributeId = INDEX_NONE;
+	VictorTributeId = INDEX_NONE;
+	PlayerEliminations = 0;
+	PlayerFinalRank = 0;
+	PlayerEliminationCause.Reset();
+	MatchEndSurvivalSeconds = 0.0f;
+	bPlayerEliminated = false;
+	MatchClockSeconds = -DefaultCountdownSeconds;
+	ActiveZonePhaseIndex = 0;
 	SetMatchPhaseInternal(EMatchPhase::Initializing);
 }
 
 void ACornucopiaGameState::RecordPlayerEliminatedOutcome(int32 InFinalRank, const FString& InCause,
                                                          float InSurvivalSeconds)
 {
+	bPlayerEliminated = true;
 	if (PlayerFinalRank <= 0)
 	{
-		PlayerFinalRank = FMath::Max(1, InFinalRank);
+		const int32 MaxRank = FMath::Max(2, TotalTributeCount);
+		PlayerFinalRank = FMath::Clamp(InFinalRank, 2, MaxRank);
 	}
 	if (PlayerEliminationCause.IsEmpty())
 	{

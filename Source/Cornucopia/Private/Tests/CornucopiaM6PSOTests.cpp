@@ -2,6 +2,9 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Arena/PodiumActor.h"
+#include "Character/TributeCharacter.h"
+#include "Character/TributePlayerController.h"
 #include "Core/CornucopiaGameInstance.h"
 #include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaGameState.h"
@@ -9,6 +12,7 @@
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
 #include "HAL/IConsoleManager.h"
+#include "Kismet/GameplayStatics.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
 
@@ -256,6 +260,135 @@ bool FCornucopiaM6GameModePSOWarmupGateTest::RunTest(const FString& Parameters)
 	          static_cast<uint8>(Scope.GameState->GetMatchPhase()), static_cast<uint8>(EMatchPhase::PodiumCountdown));
 
 	Scope.GameInstance->ClearTestPendingPSOOverride();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM6EarlyPodiumDeathAndRestartTest,
+                                 "Cornucopia.M6.EarlyPodiumDeathAndRestartFlow", CornucopiaM6PSOTestFlags)
+
+bool FCornucopiaM6EarlyPodiumDeathAndRestartTest::RunTest(const FString& Parameters)
+{
+	UWorld::InitializationValues IVS = UWorld::InitializationValues()
+	                                       .CreatePhysicsScene(true)
+	                                       .ShouldSimulatePhysics(false)
+	                                       .EnableTraceCollision(true)
+	                                       .CreateNavigation(false)
+	                                       .CreateAISystem(false);
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, /*bInformEngineOfWorld=*/false,
+	                                    FName(TEXT("CornucopiaM6PodiumDeathTestWorld")), nullptr, /*bAddToRoot=*/true,
+	                                    ERHIFeatureLevel::Num, &IVS);
+	TestNotNull(TEXT("Test world created"), World);
+	if (!World)
+	{
+		return false;
+	}
+
+	UCornucopiaGameInstance* GI = NewObject<UCornucopiaGameInstance>(GEngine);
+	GI->AddToRoot();
+	World->SetGameInstance(GI);
+
+	FWorldContext& WorldContext = GEngine->CreateNewWorldContext(EWorldType::Game);
+	WorldContext.SetCurrentWorld(World);
+	WorldContext.OwningGameInstance = GI;
+
+	if (AWorldSettings* WS = World->GetWorldSettings())
+	{
+		WS->DefaultGameMode = ACornucopiaGameMode::StaticClass();
+	}
+	World->SetGameMode(FURL());
+	World->InitializeActorsForPlay(FURL());
+	if (AWorldSettings* WS = World->GetWorldSettings())
+	{
+		WS->NotifyBeginPlay();
+		WS->NotifyMatchStarted();
+	}
+	World->BeginPlay();
+
+	ACornucopiaGameMode* GM = World->GetAuthGameMode<ACornucopiaGameMode>();
+	ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>();
+	TestNotNull(TEXT("Auth ACornucopiaGameMode present"), GM);
+	TestNotNull(TEXT("ACornucopiaGameState present"), GS);
+
+	if (GM && GS)
+	{
+		FMatchConfiguration Cfg;
+		Cfg.MatchSeed = 1001;
+		Cfg.MatchMode = EMatchMode::Standard24;
+		GM->ConfigureMatchForTest(Cfg.MatchSeed, Cfg.MatchMode);
+		GS->InitializeMatchState(Cfg, TEXT("TEST_PODIUM_DEATH"), TEXT("CORN_ClassicHorn"), TEXT("TEST_LOOT"));
+		GS->BeginPodiumCountdown(60.0f);
+
+		TestEqual(TEXT("Match starts in PodiumCountdown"), static_cast<uint8>(GS->GetMatchPhase()),
+		          static_cast<uint8>(EMatchPhase::PodiumCountdown));
+		TestFalse(TEXT("Player not eliminated initially"), GS->IsPlayerEliminated());
+
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+		ATributePlayerController* PC = World->SpawnActor<ATributePlayerController>(
+		    ATributePlayerController::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+		ATributeCharacter* Player = World->SpawnActor<ATributeCharacter>(
+		    ATributeCharacter::StaticClass(), FVector(4500.0f, 0.0f, 200.0f), FRotator::ZeroRotator, SpawnParams);
+		APodiumActor* Podium0 = World->SpawnActor<APodiumActor>(
+		    APodiumActor::StaticClass(), FVector(4500.0f, 0.0f, 0.0f), FRotator::ZeroRotator, SpawnParams);
+
+		TestNotNull(TEXT("PlayerController spawned"), PC);
+		TestNotNull(TEXT("Player tribute spawned"), Player);
+		TestNotNull(TEXT("Podium0 spawned"), Podium0);
+		if (PC && Player && Podium0)
+		{
+			Podium0->InitializePodium(0, 0, 0.0f, 0.0f);
+			PC->Possess(Player);
+			Player->AssignToPodium(Podium0, /*InTributeId=*/0);
+
+			// 1. Step off podium (> 110 cm) during PodiumCountdown -> instant landmine detonation & immediate
+			// eliminated state
+			const FVector StepOffLoc = Podium0->GetActorLocation() + FVector(165.0f, 0.0f, 125.0f);
+			Player->SetActorLocation(StepOffLoc, false, nullptr, ETeleportType::TeleportPhysics);
+			const bool bDetonated = Podium0->CheckStepOffViolation(Player->GetActorLocation());
+
+			TestTrue(TEXT("Podium landmine detonated on early step-off"), bDetonated);
+			TestTrue(TEXT("Podium marked detonated"), Podium0->HasDetonated());
+			TestTrue(TEXT("Human player tribute marked dead"), Player->IsDead());
+			TestTrue(TEXT("GameState immediately marks PlayerEliminated during PodiumCountdown"),
+			         GS->IsPlayerEliminated());
+			TestEqual(TEXT("Player rank is exact #24/24 (not off-by-one #25)"), GS->GetPlayerFinalRank(), 24);
+			TestTrue(TEXT("Elimination cause identifies Podium Landmine"),
+			         GS->GetPlayerEliminationCause().Contains(TEXT("LANDMINE")));
+			TestEqual(TEXT("AliveTributeCount decremented to 23"), GS->GetAliveTributeCount(), 23);
+
+			// 2. RestartMatch from paused + dead state must clear pause, reset eliminated state, and respawn a living
+			// player
+			UGameplayStatics::SetGamePaused(World, true);
+			GM->RestartMatch(/*bUseNewRandomSeed=*/false);
+
+			TestFalse(TEXT("RestartMatch clears world pause"), UGameplayStatics::IsGamePaused(World));
+			TestFalse(TEXT("RestartMatch clears GameState PlayerEliminated flag"), GS->IsPlayerEliminated());
+			TestEqual(TEXT("RestartMatch resets PlayerFinalRank to 0"), GS->GetPlayerFinalRank(), 0);
+			TestFalse(TEXT("RestartMatch closes pause menu state"), PC->IsPauseMenuOpen());
+			ATributeCharacter* RespawnedPlayer = Cast<ATributeCharacter>(PC->GetPawn());
+			TestNotNull(TEXT("RestartMatch possesses a fresh player tribute pawn"), RespawnedPlayer);
+			if (RespawnedPlayer)
+			{
+				TestFalse(TEXT("Freshly respawned player tribute is alive"), RespawnedPlayer->IsDead());
+			}
+
+			// 3. ReturnToMainMenu from paused state must clear pause, transition to MainMenu, and leave clean state
+			UGameplayStatics::SetGamePaused(World, true);
+			GM->ReturnToMainMenu();
+
+			TestFalse(TEXT("ReturnToMainMenu clears world pause"), UGameplayStatics::IsGamePaused(World));
+			TestEqual(TEXT("ReturnToMainMenu transitions GameState to MainMenu"),
+			          static_cast<uint8>(GS->GetMatchPhase()), static_cast<uint8>(EMatchPhase::MainMenu));
+			TestFalse(TEXT("ReturnToMainMenu keeps PlayerEliminated false"), GS->IsPlayerEliminated());
+			TestFalse(TEXT("ReturnToMainMenu closes pause menu"), PC->IsPauseMenuOpen());
+		}
+	}
+
+	World->BeginTearingDown();
+	World->DestroyWorld(/*bInformEngineOfWorld=*/false);
+	GEngine->DestroyWorldContext(World);
+	GI->RemoveFromRoot();
 	return true;
 }
 

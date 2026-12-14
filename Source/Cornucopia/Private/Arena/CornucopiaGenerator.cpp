@@ -1050,8 +1050,8 @@ void ACornucopiaGenerator::ForceNavMeshConnectivityRebuild()
 		return;
 	}
 
-	UPrimitiveComponent* NavComps[3] = {StructureMeshComponent, StairRampCollisionComponent,
-	                                    CoverAndPedestalsMeshComponent};
+	UPrimitiveComponent* NavComps[5] = {StructureMeshComponent, StairRampCollisionComponent,
+	                                    CoverAndPedestalsMeshComponent, CoverISMComponent, PedestalISMComponent};
 	FBox Bounds(ForceInit);
 	for (UPrimitiveComponent* Comp : NavComps)
 	{

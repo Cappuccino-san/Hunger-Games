@@ -63,6 +63,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
 	bool IsPauseMenuOpen() const { return bPauseMenuOpen; }
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	bool IsMainMenuVisible() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	bool IsMatchEndVisible() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|UI")
+	bool IsPlayerVictor() const;
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
@@ -76,10 +85,7 @@ private:
 	void RefreshTokenCatalog();
 	void SyncMenuSelectionFromGameMode();
 	FString FormatSelectedTokenBuffReadout() const;
-	bool IsMainMenuVisible() const;
 	bool IsPSOWarmupVisible() const;
-	bool IsMatchEndVisible() const;
-	bool IsPlayerVictor() const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UFieldCraftRadialWidget> CraftRadialWidget;

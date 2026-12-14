@@ -1171,24 +1171,34 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 		}
 	}
 
-	// De-gridlock: relax crowd avoidance/separation while any bot is on a stair run or the plinth deck so multiple
-	// rushing bots flow smoothly up the steps instead of locking each other out.
-	if (UCrowdFollowingComponent* CrowdComp = Cast<UCrowdFollowingComponent>(GetPathFollowingComponent()))
+	UWorld* NavWorld = GetWorld();
+	const double NowSec = NavWorld ? NavWorld->GetTimeSeconds() : 0.0;
+
+	// If committed to a lateral flank detour around a cover box, follow it decisively until cleared or expired
+	// so the bot never immediately turns back into the same flat obstacle face.
+	if (NavWorld && NowSec < FlankDetourUntilWorldTime)
 	{
-		const bool bRelax = bStairChainActive;
-		if (bRelax != bCrowdAvoidanceRelaxed)
+		if (FVector::Dist2D(CurrentLoc, FlankDetourLocation) <= 105.0f)
 		{
-			CrowdComp->SetCrowdSeparation(!bRelax);
-			CrowdComp->SetCrowdObstacleAvoidance(!bRelax);
-			bCrowdAvoidanceRelaxed = bRelax;
+			FlankDetourUntilWorldTime = -100.0;
+		}
+		else
+		{
+			const FVector RawFlankDir = (FlankDetourLocation - CurrentLoc).GetSafeNormal2D();
+			const FVector SteerDir = ComputeObstacleAvoidanceDirection(Tribute, RawFlankDir, 180.0f);
+			if (!SteerDir.IsNearlyZero())
+			{
+				Tribute->AddMovementInput(SteerDir, 1.0f);
+				SetControlRotation(FRotator(0.0f, SteerDir.Rotation().Yaw, 0.0f));
+			}
+			return false;
 		}
 	}
 
 	// Prefer RecastNavMesh MoveToLocation when NavData covers the bot; fall back cleanly to direct ground-snapped
-	// steering (BottomEntry -> TopLanding -> Loot chain) when MoveToLocation Fails/stalls or NavMesh is absent.
+	// steering (BottomEntry -> TopLanding -> Loot chain + whisker obstacle avoidance) when MoveToLocation fails/stalls.
 	bool bUsedNavMesh = false;
-	UWorld* NavWorld = GetWorld();
-	const bool bForceDirectSteer = NavWorld && (NavWorld->GetTimeSeconds() < DirectSteerUntilWorldTime);
+	const bool bForceDirectSteer = NavWorld && (NowSec < DirectSteerUntilWorldTime);
 	if (NavWorld && !bForceDirectSteer)
 	{
 		if (UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(NavWorld))
@@ -1274,9 +1284,10 @@ bool ATributeAIController::NavigateTowardLocation(const FVector& Destination, fl
 			}
 		}
 
-		const FVector MoveDir = (SteerTarget - CurrentLoc).GetSafeNormal2D();
-		if (!MoveDir.IsNearlyZero())
+		const FVector RawMoveDir = (SteerTarget - CurrentLoc).GetSafeNormal2D();
+		if (!RawMoveDir.IsNearlyZero())
 		{
+			const FVector MoveDir = ComputeObstacleAvoidanceDirection(Tribute, RawMoveDir, 220.0f);
 			Tribute->AddMovementInput(MoveDir, 1.0f);
 			const FRotator DesiredYaw(0.0f, MoveDir.Rotation().Yaw, 0.0f);
 			SetControlRotation(DesiredYaw);
@@ -1420,6 +1431,161 @@ void ATributeAIController::ResetUnstuckWatchdog()
 	UnstuckElapsedSeconds = 0.0f;
 	LongStuckElapsedSeconds = 0.0f;
 	ConsecutiveUnstuckRecoveries = 0;
+	FlankDetourUntilWorldTime = -100.0;
+}
+
+FVector ATributeAIController::ComputeObstacleAvoidanceDirection(const ATributeCharacter* Tribute,
+                                                                const FVector& DesiredDir2D, float ProbeDistanceCm)
+{
+	if (!IsValid(Tribute) || DesiredDir2D.IsNearlyZero())
+	{
+		return DesiredDir2D;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return DesiredDir2D;
+	}
+
+	const FVector ProbeOrigin = Tribute->GetActorLocation() + FVector(0.0f, 0.0f, 12.0f);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaAIWhiskerProbe), /*bTraceComplex=*/false);
+	Params.AddIgnoredActor(Tribute);
+
+	auto ProbeRay = [&](const FVector& Dir2D, float DistCm, FHitResult& OutHit) -> bool
+	{
+		if (World->LineTraceSingleByChannel(OutHit, ProbeOrigin, ProbeOrigin + Dir2D * DistCm, ECC_WorldStatic, Params))
+		{
+			// Ignore walkable floors / ramps / stairs (normal pointing predominantly upward).
+			if (OutHit.ImpactNormal.Z <= 0.65f)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	const FVector Right2D = FVector::CrossProduct(FVector::UpVector, DesiredDir2D).GetSafeNormal2D();
+	const FVector Left30 = DesiredDir2D.RotateAngleAxis(-30.0f, FVector::UpVector).GetSafeNormal2D();
+	const FVector Right30 = DesiredDir2D.RotateAngleAxis(30.0f, FVector::UpVector).GetSafeNormal2D();
+	const FVector Left60 = DesiredDir2D.RotateAngleAxis(-60.0f, FVector::UpVector).GetSafeNormal2D();
+	const FVector Right60 = DesiredDir2D.RotateAngleAxis(60.0f, FVector::UpVector).GetSafeNormal2D();
+
+	FHitResult FwdHit;
+	const bool bFwdBlocked = ProbeRay(DesiredDir2D, ProbeDistanceCm, FwdHit);
+
+	FHitResult L30Hit, R30Hit;
+	const bool bL30Blocked = ProbeRay(Left30, ProbeDistanceCm * 0.85f, L30Hit);
+	const bool bR30Blocked = ProbeRay(Right30, ProbeDistanceCm * 0.85f, R30Hit);
+
+	if (!bFwdBlocked)
+	{
+		// Gentle corner-clearance nudge if grazing an obstacle edge on one side.
+		if (bL30Blocked && !bR30Blocked && L30Hit.Distance < 110.0f)
+		{
+			return (DesiredDir2D + Right2D * 0.55f).GetSafeNormal2D();
+		}
+		if (bR30Blocked && !bL30Blocked && R30Hit.Distance < 110.0f)
+		{
+			return (DesiredDir2D - Right2D * 0.55f).GetSafeNormal2D();
+		}
+		return DesiredDir2D;
+	}
+
+	// Forward ray hit a blocking cover box / wall: evaluate left vs right whisker clearance.
+	FHitResult L60Hit, R60Hit;
+	const bool bL60Blocked = ProbeRay(Left60, ProbeDistanceCm * 0.95f, L60Hit);
+	const bool bR60Blocked = ProbeRay(Right60, ProbeDistanceCm * 0.95f, R60Hit);
+
+	const float LeftScore =
+	    (bL30Blocked ? L30Hit.Distance : ProbeDistanceCm) + (bL60Blocked ? L60Hit.Distance : ProbeDistanceCm);
+	const float RightScore =
+	    (bR30Blocked ? R30Hit.Distance : ProbeDistanceCm) + (bR60Blocked ? R60Hit.Distance : ProbeDistanceCm);
+
+	float ChosenSign = LastFlankSideSign;
+	if (FMath::Abs(RightScore - LeftScore) > 30.0f)
+	{
+		ChosenSign = (RightScore >= LeftScore) ? 1.0f : -1.0f;
+	}
+	LastFlankSideSign = ChosenSign;
+
+	// Slide cleanly along the obstacle face tangent toward the clearer corner.
+	const FVector WallNormal2D = FVector(FwdHit.ImpactNormal.X, FwdHit.ImpactNormal.Y, 0.0f).GetSafeNormal();
+	FVector Tangent2D = FVector::CrossProduct(FVector::UpVector, WallNormal2D).GetSafeNormal2D();
+	if (FVector::DotProduct(Tangent2D, Right2D * ChosenSign) < 0.0f)
+	{
+		Tangent2D = -Tangent2D;
+	}
+	if (Tangent2D.IsNearlyZero())
+	{
+		Tangent2D = Right2D * ChosenSign;
+	}
+
+	if (FwdHit.Distance < 125.0f && World->GetTimeSeconds() >= FlankDetourUntilWorldTime)
+	{
+		CommitLateralFlankAroundObstacle(Tribute, DesiredDir2D, FwdHit, 0.95f);
+	}
+
+	return (Tangent2D * 0.85f + DesiredDir2D * 0.25f).GetSafeNormal2D();
+}
+
+bool ATributeAIController::CommitLateralFlankAroundObstacle(const ATributeCharacter* Tribute,
+                                                            const FVector& DesiredDir2D, const FHitResult& BlockingHit,
+                                                            float CommitDurationSeconds)
+{
+	UWorld* World = GetWorld();
+	if (!World || !IsValid(Tribute) || DesiredDir2D.IsNearlyZero())
+	{
+		return false;
+	}
+
+	const FVector CurrentLoc = Tribute->GetActorLocation();
+	const FVector ProbeOrigin = CurrentLoc + FVector(0.0f, 0.0f, 12.0f);
+	const FVector WallNormal2D =
+	    FVector(BlockingHit.ImpactNormal.X, BlockingHit.ImpactNormal.Y, 0.0f).GetSafeNormal();
+	FVector TangentRight = FVector::CrossProduct(FVector::UpVector, WallNormal2D).GetSafeNormal2D();
+	if (TangentRight.IsNearlyZero())
+	{
+		TangentRight = FVector::CrossProduct(FVector::UpVector, DesiredDir2D).GetSafeNormal2D();
+	}
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaAIFlankProbe), /*bTraceComplex=*/false);
+	Params.AddIgnoredActor(Tribute);
+
+	auto MeasureSideClearance = [&](const FVector& SideDir) -> float
+	{
+		FHitResult SideHit;
+		const float SideClear = World->LineTraceSingleByChannel(SideHit, ProbeOrigin, ProbeOrigin + SideDir * 320.0f,
+		                                                        ECC_WorldStatic, Params) &&
+		                                (SideHit.ImpactNormal.Z <= 0.65f)
+		                            ? SideHit.Distance
+		                            : 320.0f;
+		// Also probe forward from the candidate corner to verify we actually clear the box edge.
+		const FVector CornerPt = ProbeOrigin + SideDir * FMath::Min(SideClear * 0.85f, 240.0f);
+		FHitResult CornerFwdHit;
+		const float FwdClear = World->LineTraceSingleByChannel(CornerFwdHit, CornerPt, CornerPt + DesiredDir2D * 220.0f,
+		                                                       ECC_WorldStatic, Params) &&
+		                               (CornerFwdHit.ImpactNormal.Z <= 0.65f)
+		                           ? CornerFwdHit.Distance
+		                           : 220.0f;
+		return SideClear + FwdClear * 1.25f;
+	};
+
+	const float PosScore = MeasureSideClearance(TangentRight);
+	const float NegScore = MeasureSideClearance(-TangentRight);
+	const FVector Right2D = FVector::CrossProduct(FVector::UpVector, DesiredDir2D).GetSafeNormal2D();
+	const bool bPickPos = (FMath::Abs(PosScore - NegScore) > 35.0f)
+	                          ? (PosScore >= NegScore)
+	                          : (FVector::DotProduct(TangentRight, Right2D * LastFlankSideSign) >= 0.0f);
+	const FVector ChosenTangent = bPickPos ? TangentRight : -TangentRight;
+	LastFlankSideSign = (FVector::DotProduct(ChosenTangent, Right2D) >= 0.0f) ? 1.0f : -1.0f;
+
+	FlankDetourLocation = CurrentLoc + ChosenTangent * 260.0f + DesiredDir2D * 110.0f;
+	const double Now = World->GetTimeSeconds();
+	FlankDetourUntilWorldTime = Now + FMath::Clamp(CommitDurationSeconds, 0.5f, 2.5f);
+	DirectSteerUntilWorldTime = FMath::Max(DirectSteerUntilWorldTime, FlankDetourUntilWorldTime);
+	StopMovement();
+	return true;
 }
 
 void ATributeAIController::TickForwardStepObstacleRecovery(float DeltaSeconds)
@@ -1501,14 +1667,23 @@ void ATributeAIController::TickForwardStepObstacleRecovery(float DeltaSeconds)
 
 	if (bLowBlocked)
 	{
-		bool bRecovered = false;
-		if (!bHighBlocked)
+		if (bHighBlocked && HighHit.ImpactNormal.Z <= 0.65f)
 		{
-			bRecovered = Tribute->TryStartMantle();
+			// Tall blocking cover box or wall ahead: commit to a decisive lateral flank around the box edge
+			// instead of jumping head-first into a flat wall.
+			CommitLateralFlankAroundObstacle(Tribute, DesiredDir2D, HighHit, 1.35f);
 		}
-		if (!bRecovered)
+		else
 		{
-			Tribute->Jump();
+			bool bRecovered = false;
+			if (!bHighBlocked)
+			{
+				bRecovered = Tribute->TryStartMantle();
+			}
+			if (!bRecovered)
+			{
+				Tribute->Jump();
+			}
 		}
 		StepRecoveryCooldownRemaining = 0.85f;
 		ForwardBlockageElapsed = 0.0f;
@@ -1617,10 +1792,38 @@ void ATributeAIController::TriggerUnstuckRecovery()
 		ReleaseCurrentLootReservation();
 	}
 
-	// Deterministic lateral + upward nudge impulse per §1.5 Failure Mode #3
-	const float SideSign = ((TotalUnstuckRecoveries + FMath::Max(0, Tribute->GetTributeId())) % 2 == 0) ? 1.0f : -1.0f;
+	// Deterministic lateral flank + upward nudge impulse per §1.5 Failure Mode #3.
+	// Probe left/right clearance so a bot blocked by a cover box commits decisively around the clearer bounding edge.
 	const FVector RightDir = Tribute->GetActorRightVector().GetSafeNormal2D();
 	const FVector ForwardDir = Tribute->GetActorForwardVector().GetSafeNormal2D();
+	float SideSign = ((TotalUnstuckRecoveries + FMath::Max(0, Tribute->GetTributeId())) % 2 == 0) ? 1.0f : -1.0f;
+	if (UWorld* World = GetWorld())
+	{
+		const FVector ProbeStart = Tribute->GetActorLocation() + FVector(0.0f, 0.0f, 12.0f);
+		FCollisionQueryParams FlankParams(SCENE_QUERY_STAT(CornucopiaAIUnstuckFlank), /*bTraceComplex=*/false);
+		FlankParams.AddIgnoredActor(Tribute);
+		FHitResult RHit, LHit;
+		const float RDist =
+		    World->LineTraceSingleByChannel(RHit, ProbeStart, ProbeStart + RightDir * 300.0f, ECC_WorldStatic,
+		                                    FlankParams) &&
+		            (RHit.ImpactNormal.Z <= 0.65f)
+		        ? RHit.Distance
+		        : 300.0f;
+		const float LDist =
+		    World->LineTraceSingleByChannel(LHit, ProbeStart, ProbeStart - RightDir * 300.0f, ECC_WorldStatic,
+		                                    FlankParams) &&
+		            (LHit.ImpactNormal.Z <= 0.65f)
+		        ? LHit.Distance
+		        : 300.0f;
+		if (FMath::Abs(RDist - LDist) > 30.0f)
+		{
+			SideSign = (RDist >= LDist) ? 1.0f : -1.0f;
+		}
+		LastFlankSideSign = SideSign;
+		FlankDetourLocation = Tribute->GetActorLocation() + RightDir * SideSign * 280.0f + ForwardDir * 90.0f;
+		FlankDetourUntilWorldTime = World->GetTimeSeconds() + 1.45;
+		DirectSteerUntilWorldTime = FMath::Max(DirectSteerUntilWorldTime, FlankDetourUntilWorldTime);
+	}
 	const FVector EscapeDir = (RightDir * SideSign * 0.85f + ForwardDir * 0.35f).GetSafeNormal2D();
 
 	Tribute->LaunchCharacter(EscapeDir * 320.0f + FVector(0.0f, 0.0f, 160.0f), /*bXYOverride=*/true,

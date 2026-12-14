@@ -15,8 +15,10 @@
 #include "Core/CornucopiaTypes.h"
 #include "HAL/IConsoleManager.h"
 #include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "GameFramework/WorldSettings.h"
 #include "Gamemaker/HazardFirestormActor.h"
 #include "Gamemaker/HazardToxicFogActor.h"
@@ -696,6 +698,143 @@ bool FCornucopiaM4GateTenSeedAndRenderTierTest::RunTest(const FString& /*Paramet
 		}
 	}
 
+	return true;
+}
+
+// ============================================================================
+// Test 7: Outer Biome Tree & Rock Solid Collision + Ground Cover Non-Blocking Audit
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM4BiomePropSolidCollisionTest, "Cornucopia.M4.BiomePropSolidCollisionAudit",
+                                 CornucopiaM4VisualTestFlags)
+
+bool FCornucopiaM4BiomePropSolidCollisionTest::RunTest(const FString& /*Parameters*/)
+{
+	FScopedM4VisualTestWorld Env;
+	UArenaGeneratorSubsystem* ArenaGen = Env.World ? Env.World->GetSubsystem<UArenaGeneratorSubsystem>() : nullptr;
+	TestNotNull(TEXT("UArenaGeneratorSubsystem exists"), ArenaGen);
+	if (!ArenaGen)
+	{
+		return false;
+	}
+
+	ArenaGen->GenerateArena(1001, EMatchMode::Standard24);
+	for (int32 Step = 0; Step < 200 && !ArenaGen->IsArenaReadyForSpawns(); ++Step)
+	{
+		FApp::SetDeltaTime(0.02f);
+		++GFrameCounter;
+		Env.World->Tick(LEVELTICK_All, 0.02f);
+	}
+	TestTrue(TEXT("Arena 64/64 collision cook completed"), ArenaGen->IsArenaReadyForSpawns());
+
+	TArray<FVector> PodiumLocs;
+	PodiumLocs.Reserve(24);
+	for (int32 i = 0; i < 24; ++i)
+	{
+		const float Ang = (static_cast<float>(i) / 24.0f) * UE_TWO_PI;
+		PodiumLocs.Add(FVector(FMath::Cos(Ang) * 4500.0f, FMath::Sin(Ang) * 4500.0f, 0.0f));
+	}
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AArenaBiomeScatterActor* ScatterActor = Env.World->SpawnActor<AArenaBiomeScatterActor>(
+	    AArenaBiomeScatterActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("AArenaBiomeScatterActor spawned"), ScatterActor);
+	if (!ScatterActor)
+	{
+		return false;
+	}
+
+	TestTrue(TEXT("GenerateBiomeScatter succeeded"),
+	         ScatterActor->GenerateBiomeScatter(1001, EMatchMode::Standard24, PodiumLocs));
+
+	// Tick one physics step so newly added HISM instance bodies are synced into the Chaos scene.
+	FApp::SetDeltaTime(0.02f);
+	++GFrameCounter;
+	Env.World->Tick(LEVELTICK_All, 0.02f);
+
+	int32 SolidBucketCount = 0;
+	int32 GroundCoverBucketCount = 0;
+	int32 SolidSweepHitBuckets = 0;
+
+	for (const TObjectPtr<UHierarchicalInstancedStaticMeshComponent>& HISM : ScatterActor->GetScatterHISMs())
+	{
+		if (!IsValid(HISM))
+		{
+			continue;
+		}
+		const FString CompName = HISM->GetName();
+		const bool bIsGroundCover = CompName.Contains(TEXT("FernCluster")) || CompName.Contains(TEXT("BankReeds")) ||
+		                            CompName.Contains(TEXT("ScreeRock")) || CompName.Contains(TEXT("AshBoulder")) ||
+		                            CompName.Contains(TEXT("CattailTuft")) || CompName.Contains(TEXT("ToxicFlora"));
+
+		if (bIsGroundCover)
+		{
+			++GroundCoverBucketCount;
+			TestEqual(FString::Printf(TEXT("%s ground-cover HISM is NoCollision"), *CompName),
+			          static_cast<uint8>(HISM->GetCollisionEnabled()),
+			          static_cast<uint8>(ECollisionEnabled::NoCollision));
+			continue;
+		}
+
+		++SolidBucketCount;
+		TestEqual(FString::Printf(TEXT("%s solid HISM has QueryAndPhysics"), *CompName),
+		          static_cast<uint8>(HISM->GetCollisionEnabled()),
+		          static_cast<uint8>(ECollisionEnabled::QueryAndPhysics));
+		TestEqual(FString::Printf(TEXT("%s solid HISM object type is ECC_WorldStatic"), *CompName),
+		          static_cast<uint8>(HISM->GetCollisionObjectType()), static_cast<uint8>(ECC_WorldStatic));
+		TestEqual(FString::Printf(TEXT("%s solid HISM blocks ECC_Pawn"), *CompName),
+		          static_cast<uint8>(HISM->GetCollisionResponseToChannel(ECC_Pawn)), static_cast<uint8>(ECR_Block));
+		TestFalse(FString::Printf(TEXT("%s solid HISM keeps bCanEverAffectNavigation=false"), *CompName),
+		          HISM->CanEverAffectNavigation());
+
+		UStaticMesh* Mesh = HISM->GetStaticMesh();
+		TestNotNull(FString::Printf(TEXT("%s has StaticMesh"), *CompName), Mesh);
+		if (Mesh)
+		{
+			const UBodySetup* BodySetup = Mesh->GetBodySetup();
+			const int32 SimpleShapes = BodySetup ? BodySetup->AggGeom.GetElementCount() : 0;
+			TestTrue(FString::Printf(TEXT("%s StaticMesh has non-empty BodySetup::AggGeom (count=%d)"), *CompName,
+			                         SimpleShapes),
+			         SimpleShapes > 0);
+		}
+
+		if (HISM->GetInstanceCount() > 0)
+		{
+			FTransform InstXf;
+			HISM->GetInstanceTransform(0, InstXf, /*bWorldSpace=*/true);
+			const FVector Center = InstXf.GetLocation();
+			const float ProbeZ = (CompName.Contains(TEXT("Boulder")) || CompName.Contains(TEXT("FallenLog")))
+			                         ? (Center.Z + 45.0f)
+			                         : (Center.Z + 110.0f);
+			const FVector Start(Center.X - 350.0f, Center.Y, ProbeZ);
+			const FVector End(Center.X + 350.0f, Center.Y, ProbeZ);
+
+			FCollisionQueryParams SweepParams(SCENE_QUERY_STAT(CornucopiaM4BiomeSolidSweep), /*bTraceComplex=*/false);
+			TArray<FHitResult> Hits;
+			Env.World->SweepMultiByChannel(Hits, Start, End, FQuat::Identity, ECC_WorldStatic,
+			                               FCollisionShape::MakeSphere(38.0f), SweepParams);
+			bool bHitThisHISM = false;
+			for (const FHitResult& H : Hits)
+			{
+				if (H.GetComponent() == HISM.Get())
+				{
+					bHitThisHISM = true;
+					break;
+				}
+			}
+			TestTrue(FString::Printf(TEXT("%s instance[0] produces blocking ECC_WorldStatic sweep hit"), *CompName),
+			         bHitThisHISM);
+			if (bHitThisHISM)
+			{
+				++SolidSweepHitBuckets;
+			}
+		}
+	}
+
+	TestTrue(TEXT("Verified >= 10 solid tree/rock/ruin HISM buckets"), SolidBucketCount >= 10);
+	TestTrue(TEXT("Verified >= 5 non-blocking ground-cover HISM buckets"), GroundCoverBucketCount >= 5);
+	TestEqual(TEXT("All solid HISM buckets produced blocking ECC_WorldStatic sweep hits"), SolidSweepHitBuckets,
+	          SolidBucketCount);
 	return true;
 }
 

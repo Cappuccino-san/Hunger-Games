@@ -134,6 +134,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
 	float GetMatchEndSurvivalSeconds() const { return MatchEndSurvivalSeconds; }
 
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Match")
+	bool IsPlayerEliminated() const { return bPlayerEliminated; }
+
 	UPROPERTY(BlueprintAssignable, Category = "Cornucopia|Match")
 	FOnMatchPhaseChanged OnMatchPhaseChanged;
 
@@ -193,4 +196,7 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match", meta = (AllowPrivateAccess = "true"))
 	float MatchEndSurvivalSeconds = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Match", meta = (AllowPrivateAccess = "true"))
+	bool bPlayerEliminated = false;
 };

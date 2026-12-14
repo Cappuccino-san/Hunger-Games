@@ -109,6 +109,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	void StartMatchFromMenu(EMatchMode SelectedMode, int32 SelectedSeed, FName SelectedTokenRowName);
 
+	/** Restarts the active/paused/ended match cleanly in both PIE & packaged Shipping (preserving or rolling seed). */
+	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
+	void RestartMatch(bool bUseNewRandomSeed = false);
+
 	/** Returns from active/ended match back to the interactive Main Menu overlay. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Match")
 	void ReturnToMainMenu();

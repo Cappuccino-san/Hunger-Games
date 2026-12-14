@@ -21,6 +21,7 @@
 #include "Gamemaker/HazardToxicFogActor.h"
 #include "Gamemaker/SponsorParachuteActor.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -1945,6 +1946,9 @@ TSharedRef<SWidget> MakeCornucopiaMenuButton(const FText& Label, const FLinearCo
 	    .Padding(
 	        FMargin(1.5f))[SNew(SButton)
 	                           .ButtonStyle(&FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBorder"))
+	                           .ClickMethod(EButtonClickMethod::DownAndUp)
+	                           .TouchMethod(EButtonTouchMethod::DownAndUp)
+	                           .IsFocusable(false)
 	                           .ContentPadding(FMargin(16.0f, 10.0f))
 	                           .OnClicked(OnClickedCallback)
 	                               [SNew(SBorder)
@@ -1965,6 +1969,7 @@ TSharedRef<SWidget> MakeCornucopiaMenuButton(const FText& Label, const FLinearCo
 UCornucopiaHUDWidget::UCornucopiaHUDWidget(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 {
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	SetIsFocusable(true);
 }
 
 void UCornucopiaHUDWidget::BindToTribute(ATributeCharacter* InTribute)
@@ -2055,11 +2060,18 @@ bool UCornucopiaHUDWidget::IsMatchEndVisible() const
 	}
 	const UWorld* World = GetWorld();
 	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
-	if (GS && GS->GetMatchPhase() == EMatchPhase::MatchEnded)
+	if (GS && (GS->GetMatchPhase() == EMatchPhase::MatchEnded || GS->IsPlayerEliminated()))
 	{
 		return true;
 	}
 	const ATributeCharacter* Tribute = BoundTribute.Get();
+	if (!IsValid(Tribute))
+	{
+		if (const APlayerController* PC = GetOwningPlayer())
+		{
+			Tribute = Cast<ATributeCharacter>(PC->GetPawn());
+		}
+	}
 	return IsValid(Tribute) && Tribute->IsDead();
 }
 
@@ -2467,14 +2479,19 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildPauseMenuOverlay()
 	                                        FOnClicked::CreateLambda(
 	                                            [this]()
 	                                            {
+		                                            bPauseMenuOpen = false;
+		                                            if (ATributePlayerController* PC =
+		                                                    Cast<ATributePlayerController>(GetOwningPlayer()))
+		                                            {
+			                                            PC->SetPauseMenuOpen(false);
+		                                            }
 		                                            if (UWorld* World = GetWorld())
 		                                            {
+			                                            UGameplayStatics::SetGamePaused(World, false);
 			                                            if (ACornucopiaGameMode* GM =
 			                                                    World->GetAuthGameMode<ACornucopiaGameMode>())
 			                                            {
-				                                            GM->StartMatchFromMenu(GM->GetMatchConfig().MatchMode,
-				                                                                   GM->GetMatchConfig().MatchSeed,
-				                                                                   GM->GetSelectedPlayerToken());
+				                                            GM->RestartMatch(/*bUseNewRandomSeed=*/false);
 			                                            }
 		                                            }
 		                                            return FReply::Handled();
@@ -2484,9 +2501,16 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildPauseMenuOverlay()
 	                                        FOnClicked::CreateLambda(
 	                                            [this]()
 	                                            {
+		                                            bPauseMenuOpen = false;
+		                                            if (ATributePlayerController* PC =
+		                                                    Cast<ATributePlayerController>(GetOwningPlayer()))
+		                                            {
+			                                            PC->SetPauseMenuOpen(false);
+		                                            }
 		                                            SyncMenuSelectionFromGameMode();
 		                                            if (UWorld* World = GetWorld())
 		                                            {
+			                                            UGameplayStatics::SetGamePaused(World, false);
 			                                            if (ACornucopiaGameMode* GM =
 			                                                    World->GetAuthGameMode<ACornucopiaGameMode>())
 			                                            {
@@ -2701,16 +2725,20 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMatchEndOverlay()
 	                                        FOnClicked::CreateLambda(
 	                                            [this]()
 	                                            {
-		                                            const int32 NewSeed = FMath::RandRange(1000, 999999);
-		                                            SelectedMenuSeed = NewSeed;
+		                                            bPauseMenuOpen = false;
+		                                            if (ATributePlayerController* PC =
+		                                                    Cast<ATributePlayerController>(GetOwningPlayer()))
+		                                            {
+			                                            PC->SetPauseMenuOpen(false);
+		                                            }
 		                                            if (UWorld* World = GetWorld())
 		                                            {
+			                                            UGameplayStatics::SetGamePaused(World, false);
 			                                            if (ACornucopiaGameMode* GM =
 			                                                    World->GetAuthGameMode<ACornucopiaGameMode>())
 			                                            {
-				                                            GM->StartMatchFromMenu(GM->GetMatchConfig().MatchMode,
-				                                                                   NewSeed,
-				                                                                   GM->GetSelectedPlayerToken());
+				                                            GM->RestartMatch(/*bUseNewRandomSeed=*/true);
+				                                            SelectedMenuSeed = GM->GetMatchConfig().MatchSeed;
 			                                            }
 		                                            }
 		                                            return FReply::Handled();
@@ -2721,14 +2749,19 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMatchEndOverlay()
 	                                      FOnClicked::CreateLambda(
 	                                          [this]()
 	                                          {
+		                                          bPauseMenuOpen = false;
+		                                          if (ATributePlayerController* PC =
+		                                                  Cast<ATributePlayerController>(GetOwningPlayer()))
+		                                          {
+			                                          PC->SetPauseMenuOpen(false);
+		                                          }
 		                                          if (UWorld* World = GetWorld())
 		                                          {
+			                                          UGameplayStatics::SetGamePaused(World, false);
 			                                          if (ACornucopiaGameMode* GM =
 			                                                  World->GetAuthGameMode<ACornucopiaGameMode>())
 			                                          {
-				                                          GM->StartMatchFromMenu(GM->GetMatchConfig().MatchMode,
-				                                                                 GM->GetMatchConfig().MatchSeed,
-				                                                                 GM->GetSelectedPlayerToken());
+				                                          GM->RestartMatch(/*bUseNewRandomSeed=*/false);
 			                                          }
 		                                          }
 		                                          return FReply::Handled();
@@ -2739,9 +2772,16 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMatchEndOverlay()
 	                                      FOnClicked::CreateLambda(
 	                                          [this]()
 	                                          {
+		                                          bPauseMenuOpen = false;
+		                                          if (ATributePlayerController* PC =
+		                                                  Cast<ATributePlayerController>(GetOwningPlayer()))
+		                                          {
+			                                          PC->SetPauseMenuOpen(false);
+		                                          }
 		                                          SyncMenuSelectionFromGameMode();
 		                                          if (UWorld* World = GetWorld())
 		                                          {
+			                                          UGameplayStatics::SetGamePaused(World, false);
 			                                          if (ACornucopiaGameMode* GM =
 			                                                  World->GetAuthGameMode<ACornucopiaGameMode>())
 			                                          {

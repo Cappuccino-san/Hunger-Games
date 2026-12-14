@@ -299,6 +299,10 @@ private:
 	void TickPerceptionMemory();
 	void TickUnstuckWatchdog(float DeltaSeconds);
 	void TickForwardStepObstacleRecovery(float DeltaSeconds);
+	FVector ComputeObstacleAvoidanceDirection(const ATributeCharacter* Tribute, const FVector& DesiredDir2D,
+	                                          float ProbeDistanceCm = 220.0f);
+	bool CommitLateralFlankAroundObstacle(const ATributeCharacter* Tribute, const FVector& DesiredDir2D,
+	                                      const FHitResult& BlockingHit, float CommitDurationSeconds = 1.35f);
 	void BindMatchStateDelegates();
 	void UnbindMatchStateDelegates();
 
@@ -387,6 +391,9 @@ private:
 	int32 StairClimbStage = 0;
 	int32 TotalLootPickups = 0;
 	FStairEntrywayInfo CommittedEntryway;
+	FVector FlankDetourLocation = FVector::ZeroVector;
+	double FlankDetourUntilWorldTime = -100.0;
+	float LastFlankSideSign = 1.0f;
 	double DirectSteerUntilWorldTime = -100.0;
 	bool bCrowdAvoidanceRelaxed = false;
 	bool bUnstuckAnchorInitialized = false;
