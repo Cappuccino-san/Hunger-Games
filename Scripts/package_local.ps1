@@ -9,6 +9,8 @@ param(
 
     [string]$EngineRoot = "",
 
+    [string]$ArchiveRoot = "",
+
     [switch]$Clean,
 
     [switch]$CollectPSO
@@ -19,7 +21,13 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $UProjectPath = Join-Path $RepoRoot "Cornucopia.uproject"
-$ArchiveDir = Join-Path $RepoRoot "Saved\StagedBuilds"
+$StagedDir = Join-Path $RepoRoot "Saved\StagedBuilds"
+$ConfigArchiveDir = if ($ArchiveRoot) {
+    $ArchiveRoot
+}
+else {
+    Join-Path $StagedDir "Win64_$Configuration"
+}
 
 function Resolve-UE5Root {
     param([string]$ExplicitRoot)
@@ -75,6 +83,8 @@ $UatArgs = @(
     "-iostore",
     "-compressed",
     "-prereqs",
+    "-archive",
+    "-archivedirectory=`"$ConfigArchiveDir`"",
     "-utf8output",
     "-unattended",
     "-nullrhi"
@@ -88,15 +98,21 @@ if ($CollectPSO) {
     $UatArgs += "-logPSO"
 }
 
+Write-Host "[Cornucopia] ArchiveDir   : $ConfigArchiveDir" -ForegroundColor Cyan
 Write-Host "[Cornucopia] Invoking RunUAT BuildCookRun..." -ForegroundColor Yellow
 & $RunUAT @UatArgs
 if ($LASTEXITCODE -ne 0) {
     throw "RunUAT BuildCookRun failed with exit code $LASTEXITCODE."
 }
 
-$ExePath = Join-Path $ArchiveDir "Windows\Cornucopia.exe"
+$ExePath = Join-Path $StagedDir "Windows\Cornucopia.exe"
+$ArchivedExePath = Join-Path $ConfigArchiveDir "Cornucopia.exe"
 if (-not (Test-Path $ExePath)) {
     throw "Expected packaged executable not found at $ExePath"
 }
+if (-not (Test-Path $ArchivedExePath)) {
+    throw "Expected archived executable not found at $ArchivedExePath"
+}
 
 Write-Host "[Cornucopia] Standalone build succeeded: $ExePath" -ForegroundColor Green
+Write-Host "[Cornucopia] Archived ($Configuration) : $ArchivedExePath" -ForegroundColor Green
