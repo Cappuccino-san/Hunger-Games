@@ -1,7 +1,7 @@
 # Project Cornucopia — Hunger Games Survival Arena
 
 [![CI](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v1.0.2-blue)](https://github.com/Cappuccino-san/Hunger-Games/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.3-blue)](https://github.com/Cappuccino-san/Hunger-Games/releases)
 ![Unreal Engine](https://img.shields.io/badge/Unreal_Engine-5.6.1-0E1128?logo=unrealengine&logoColor=white)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![clang-format](https://img.shields.io/badge/clang--format-21.1.6-262D3A?logo=llvm&logoColor=white)
@@ -58,6 +58,13 @@ All **28/28 Gate 2 checks PASS** (`13,530` sampled frames, **`0` post-load hitch
 
 ---
 
+### v1.0.3 Highlights
+- **Strict Cornucopia Loot Placement & Safe Overhang Drops:** Locked Cornucopia spawns strictly to walkable plinth decks and designated interior pedestals across all 5 archetypes (zero spire/arch/branch spawns) and clamped dropped/aftermath loot strictly to local floor geometry under overhangs (`40/40` headless automation tests PASS).
+- **Orbiting Cornucopia Main Menu:** Replaced the static menu backdrop with a live, lit orbiting camera framing the procedural Cornucopia; defaults to Standard (24 Tributes), a fresh randomized Arena Seed every launch, and Token `1/8` with clean non-ID labels.
+- **Options & Keybindings Overlay:** Accessible from both the Main Menu and `[Esc]` Pause Menu with live Mouse Sensitivity, Invert Y-Axis, Master Volume, Tactical Minimap toggle, Render Tier toggle, and click-to-rebind Enhanced Input controls persisted across `OpenLevel` reloads.
+- **9-Slot Backpack Expansion & Weapon-First Hotbar:** Picking up an Expedition Pack (`GEAR_TacticalPack`) expands the hotbar from `1–5` to `1–9` (`+4` bonus slots, `+8 kg` carry cap), auto-sorting carried gear cleanly as **Melee → Recurve Bow → Sling → Medical → Consumables → Traps**.
+- **Context-Aware Combat HUD:** Dynamic bottom keybind strip adapts automatically to your held weapon (melee vs. ranged vs. unarmed) and live custom keybinds, paired with an auto-widening bottom-left Tribute Token badge.
+
 ## Controls & Quick Start
 
 ### Player Controls
@@ -65,7 +72,7 @@ All **28/28 Gate 2 checks PASS** (`13,530` sampled frames, **`0` post-load hitch
 | Input | Action | Input | Action |
 | :--- | :--- | :--- | :--- |
 | `W` `A` `S` `D` / `Mouse` | Move / 3P OTS Camera | `E` | Loot / Interact |
-| `Space` / `Shift` / `C` (`Ctrl`) | Jump & Mantle / Sprint / Crouch & Slide | `1`–`5` / `0` / `Tab` / `Z` | Quick-Slots / Unarmed / Cycle / Drop |
+| `Space` / `Shift` / `C` (`Ctrl`) | Jump & Mantle / Sprint / Crouch & Slide | `1`–`5` (`1`–`9` with Expedition Pack) / `0` / `Tab` / `Z` | Quick-Slots / Unarmed / Cycle / Drop |
 | `LMB` | Light Melee / Draw & Fire Bow or Sling | `F` / `B` | Non-Pausing Radial Field Crafting |
 | `RMB` | Block (`180 ms` Parry) / Decoupled Ranged ADS | `T` | Propose / Break Alliance Truce |
 | `MMB` / `R` / `Q` / `G` / `X` | Heavy Attack / Parry / Throw / Dodge (`240 ms` i-frames) | `M` | Tactical Zone Map |

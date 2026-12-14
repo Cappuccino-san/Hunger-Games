@@ -1117,11 +1117,20 @@ public:
 			// Equipped Tribute Token Badge strip directly above vitals panel
 			if (TokenComp && TokenComp->HasEquippedToken())
 			{
-				const FVector2D TokenPos(PanelPos.X, PanelPos.Y - 30.0f);
-				const FVector2D TokenSize(PanelW, 24.0f);
+				const FString TokenNameStr = TokenComp->GetEquippedTokenRow().DisplayName.ToUpper();
+				const FString TokenEffectStr =
+				    FormatTokenEffectShort(TokenComp->GetEquippedTokenRow(), TokenComp->GetAppliedModifierScalar());
+				const TSharedRef<FSlateFontMeasure> TokMeasure =
+				    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+				const FVector2D NameSz = TokMeasure->Measure(TokenNameStr, FontMicro);
+				const FVector2D EffectSz = TokMeasure->Measure(TokenEffectStr, FontMicro);
+				const float MinBreathW = 24.0f + NameSz.X + 26.0f + EffectSz.X + 12.0f;
+				const FVector2D TokenSize(FMath::Max(PanelW, MinBreathW), 26.0f);
+				const FVector2D TokenPos(PanelPos.X, PanelPos.Y - TokenSize.Y - 6.0f);
+
 				DrawHudRect(OutDrawElements, LayerId, AllottedGeometry, TokenPos, TokenSize, HudBgVoid, HudGold, 1.0f);
-				// Small gold diamond emblem pip
-				const FVector2D PipC(TokenPos.X + 12.0f, TokenPos.Y + 12.0f);
+
+				const FVector2D PipC = TokenPos + FVector2D(12.0f, TokenSize.Y * 0.5f);
 				TArray<FVector2D> Diamond = {
 				    PipC + FVector2D(0.0f, -5.0f), PipC + FVector2D(5.0f, 0.0f),  PipC + FVector2D(0.0f, 5.0f),
 				    PipC + FVector2D(-5.0f, 0.0f), PipC + FVector2D(0.0f, -5.0f),
@@ -1129,17 +1138,15 @@ public:
 				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 2, AllottedGeometry.ToPaintGeometry(), Diamond,
 				                             ESlateDrawEffect::None, HudGold, true, 1.5f);
 
-				DrawHudText(OutDrawElements, LayerId + 2, AllottedGeometry,
-				            TokenComp->GetEquippedTokenRow().DisplayName.ToUpper(), FontMicro,
-				            TokenPos + FVector2D(22.0f, 6.0f), HudGold);
-				DrawHudTextRight(
-				    OutDrawElements, LayerId + 2, AllottedGeometry,
-				    FormatTokenEffectShort(TokenComp->GetEquippedTokenRow(), TokenComp->GetAppliedModifierScalar()),
-				    FontMicro, TokenPos + FVector2D(TokenSize.X - 8.0f, 6.0f), HudTextBright);
+				const float TextY = (TokenSize.Y - NameSz.Y) * 0.5f;
+				DrawHudText(OutDrawElements, LayerId + 2, AllottedGeometry, TokenNameStr, FontMicro,
+				            TokenPos + FVector2D(24.0f, TextY), HudGold);
+				DrawHudTextRight(OutDrawElements, LayerId + 2, AllottedGeometry, TokenEffectStr, FontMicro,
+				                 TokenPos + FVector2D(TokenSize.X - 10.0f, TextY), HudTextBright);
 			}
 
 			// Active Warning Indicators stacked above the Token Badge (Bleed / Toxicity / Poise / Exhausted)
-			float PillY = (TokenComp && TokenComp->HasEquippedToken()) ? (PanelPos.Y - 56.0f) : (PanelPos.Y - 28.0f);
+			float PillY = (TokenComp && TokenComp->HasEquippedToken()) ? (PanelPos.Y - 60.0f) : (PanelPos.Y - 28.0f);
 			float PillX = PanelPos.X;
 			auto DrawWarningPill = [&](const FString& Label, const FLinearColor& Accent)
 			{

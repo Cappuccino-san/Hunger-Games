@@ -227,6 +227,7 @@ private:
 	FInventoryItemSlot* FindSlotMutable(FName CanonicalId);
 	const FInventoryItemSlot* FindSlotConst(FName CanonicalId) const;
 	void CleanupEmptyQuickSlots();
+	void SortQuickSlotsByPriority();
 	bool SpawnDroppedLootActor(FName CanonicalId, const FItemDataRow& Row, int32 Quantity) const;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Inventory",

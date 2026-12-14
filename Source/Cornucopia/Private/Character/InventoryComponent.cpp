@@ -1156,6 +1156,7 @@ bool UInventoryComponent::AssignItemToQuickSlot(FName ItemId, int32 PreferredSlo
 		if (QuickSlots[Idx].IsNone())
 		{
 			QuickSlots[Idx] = CanonicalId;
+			SortQuickSlotsByPriority();
 			return true;
 		}
 	}
@@ -1319,6 +1320,7 @@ void UInventoryComponent::CleanupEmptyQuickSlots()
 			AssignItemToQuickSlot(Slot.ItemId, INDEX_NONE);
 		}
 	}
+	SortQuickSlotsByPriority();
 }
 
 void UInventoryComponent::RecalculateAndSyncEncumbrance()
@@ -1361,6 +1363,7 @@ void UInventoryComponent::RecalculateAndSyncEncumbrance()
 				}
 			}
 		}
+		SortQuickSlotsByPriority();
 	}
 	else if (PrevQuickSlots > DesiredQuickSlots)
 	{
@@ -1411,4 +1414,86 @@ FString UInventoryComponent::FormatInventorySummary() const
 	    IsOverloaded() ? TEXT("OVERLOADED -35%/NO-SPRINT") : (IsEncumbered() ? TEXT("HEAVY -15%") : TEXT("NORMAL"));
 	return FString::Printf(TEXT("Weight=%.2f/%.1f kg (%.0f%% %s) | Items: %s"), CurrentWeightKg, MaxWeightKg,
 	                       GetEncumbranceRatio() * 100.0f, TierLabel, *ListStr);
+}
+
+void UInventoryComponent::SortQuickSlotsByPriority()
+{
+	const int32 Capacity = GetActiveQuickSlotCapacity();
+	if (QuickSlots.Num() != Capacity)
+	{
+		QuickSlots.SetNum(Capacity);
+	}
+
+	const FName ActiveBeforeSort =
+	    QuickSlots.IsValidIndex(ActiveQuickSlotIndex) ? QuickSlots[ActiveQuickSlotIndex] : NAME_None;
+
+	TArray<FName> Occupied;
+	Occupied.Reserve(Capacity);
+	for (const FName& Id : QuickSlots)
+	{
+		if (!Id.IsNone() && HasItem(Id, 1) && !Occupied.Contains(Id))
+		{
+			Occupied.Add(Id);
+		}
+	}
+
+	auto GetSlotPriority = [](FName Id) -> int32
+	{
+		// 1) Melee weapons first
+		if (Id == FName(TEXT("WPN_CombatKnife")))
+			return 10;
+		if (Id == FName(TEXT("WPN_HuntingSpear")))
+			return 11;
+		if (Id == FName(TEXT("WPN_Hatchet")))
+			return 12;
+		if (Id == FName(TEXT("WPN_Machete")))
+			return 13;
+		// 2) Ranged immediately after melee, prioritizing Recurve Bow over Sling
+		if (Id == FName(TEXT("WPN_RecurveBow")))
+			return 20;
+		if (Id == FName(TEXT("WPN_ImprovisedSling")))
+			return 21;
+
+		FName CanonicalId;
+		FItemDataRow Row;
+		if (ResolveItemRow(Id, CanonicalId, Row))
+		{
+			if (Row.Category == FName(TEXT("Weapon")))
+				return 15;
+			if (Row.Category == FName(TEXT("Medical")))
+				return 30;
+			if (Row.Category == FName(TEXT("Consumable")))
+				return 40;
+			if (Row.Category == FName(TEXT("Trap")))
+				return 50;
+		}
+		return 60;
+	};
+
+	Occupied.StableSort(
+	    [&GetSlotPriority](const FName& A, const FName& B)
+	    {
+		    const int32 PA = GetSlotPriority(A);
+		    const int32 PB = GetSlotPriority(B);
+		    if (PA != PB)
+		    {
+			    return PA < PB;
+		    }
+		    return A.LexicalLess(B);
+	    });
+
+	for (int32 i = 0; i < Capacity; ++i)
+	{
+		QuickSlots[i] = Occupied.IsValidIndex(i) ? Occupied[i] : NAME_None;
+	}
+
+	FName SyncTarget = ActiveBeforeSort;
+	if (const ATributeCharacter* Tribute = GetOwnerTribute())
+	{
+		if (!Tribute->GetEquippedWeaponId().IsNone())
+		{
+			SyncTarget = Tribute->GetEquippedWeaponId();
+		}
+	}
+	ActiveQuickSlotIndex = !SyncTarget.IsNone() ? QuickSlots.IndexOfByKey(SyncTarget) : INDEX_NONE;
 }
