@@ -1,11 +1,11 @@
 # Project Cornucopia — Hunger Games Survival Arena
 
 [![CI](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v1.0.1-blue)](https://github.com/Cappuccino-san/Hunger-Games/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.2-blue)](https://github.com/Cappuccino-san/Hunger-Games/releases)
 ![Unreal Engine](https://img.shields.io/badge/Unreal_Engine-5.6.1-0E1128?logo=unrealengine&logoColor=white)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![clang-format](https://img.shields.io/badge/clang--format-21.1.6-262D3A?logo=llvm&logoColor=white)
-![Git LFS](https://img.shields.io/badge/Git_LFS-49_Assets_(0.87_MiB)-F05032?logo=git&logoColor=white)
+![Git LFS](https://img.shields.io/badge/Git_LFS-70_Assets_(3.58_MiB)-F05032?logo=git&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows_x64-0078D6?logo=windows&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -39,14 +39,22 @@ All **28/28 Gate 2 checks PASS** (`13,530` sampled frames, **`0` post-load hitch
 | **`QuarterQuell48` — `Tier_A_SoftwareLumen`** | **`93.9 FPS`** (`10.65 ms`) | **`76.1 FPS`** (`13.15 ms`) | `17.13 ms` | **`0`** | `2,291 MB` (`2.24 GB`) | `1,235` (`1,090` avg) |
 | **`QuarterQuell48` — `Tier_B_NonRT`** | **`129.1 FPS`** (`7.75 ms`) | **`100.4 FPS`** (`9.96 ms`) | `13.01 ms` | **`0`** | `1,580 MB` (`1.54 GB`) | `1,342` (`1,189` avg) |
 
-> **Packaged `Win64 Shipping` (`699.38 MiB`, Cold-Cache DX12 `1080p`):** `Standard24` Tier A **`102.2 FPS`** avg / **`83.3 FPS`** 1% low (`0` hitches); `QuarterQuell48` Tier A **`104.9 FPS`** avg / **`89.5 FPS`** 1% low (`0` hitches); fresh clean-clone Shipping build **`95.4 FPS`** avg / **`82.1 FPS`** 1% low (`0` hitches, `223` bundled SM6 PSOs, `48/48` assets cooked).
+> **Packaged `Win64 Shipping` (`v1.0.2`, `701.18 MiB`, DX12 `1080p`):** `QuarterQuell48` Tier A **`103.2 FPS`** avg (`9.69 ms`) / **`84.4 FPS`** 1% low (`11.85 ms` P99, `0` post-load hitches `> 33 ms`, `18/32` peak audio voices, `223` bundled SM6 PSOs, `69/69` project assets cooked); prior `v1.0.0` cold-cache baseline: `Standard24` Tier A `102.2 FPS` / `83.3 FPS` 1% low, `QuarterQuell48` Tier A `104.9 FPS` / `89.5 FPS` 1% low (`0` hitches).
 
 ### Reliability, Determinism & Automation Verification
 
 * **21-Match Headless `-NullRHI` Soak (`Seeds 1001–1010` + `2001–2005` `Standard24` + `3001–3005` `QuarterQuell48` + duplicate `1001`):** `0` crashes/asserts, `0` unnavigable spawns, `0` stuck NavMesh bots, `20/20` unique `ArenaLayoutHash`, `5/5` Cornucopia archetypes, `100%` match termination `<= 1080 s` (`214.5–694.8 s`), `0.66–0.75 s` arena generation (`< 5.0 s`), `0.00–2.00 cm` max loot gap, `100%` Gamemaker trigger rate (`0` early `< 300 s` firestorms), and `0` token win-rate skew violations (`p >= 0.165` vs. `alpha = 0.01`).
 * **Bit-Identical Determinism (Seed `1001` Run A vs. Run B):** Exact match on `ArenaLayoutHash` (`32e8a0b38f40ad3b...`), `HeightfieldCRC32` (`2946f894`), `CornucopiaArchetype` (`CORN_RuinedAmphitheater`), `LootManifestHash` (`5bf07cc5f0cea718...`), `42/42` loot, `24/24` podiums, `EquippedTokens` (`ebc9ad2809d6c7ca`), and all `23` `Eliminations` (`f9e82ec753930fdc`).
-* **Headless Automation Suite (`-NullRHI`):** **`35/35` tests PASS (`0` failures)** covering `Cornucopia.M2.*`–`M6.*` plus `v1.0.1` regression coverage.
+* **Headless Automation Suite (`-NullRHI`):** **`39/39` tests PASS (`0` failures)** covering `Cornucopia.M2.*`–`M6.*` plus `v1.0.1` and `v1.0.2` regression coverage.
 * **`v1.0.1` Polish & Stability Fixes:** Resolved early podium landmine death elimination/restart soft-locks, added Cornucopia cover-box AI whisker/flank avoidance, and baked solid trunk/boulder collision directly into `SM_Biome_*` static meshes.
+
+### What's New in `v1.0.2`
+
+* **Clean `OpenLevel` Match Transitions (`UCornucopiaGameInstance`):** Routed Restart Match, Play Again, and Main Menu → Enter Arena through clean `OpenLevel` reloads with a session PSO fast-path and ungrouped numeric seed-input parsing.
+* **District `1–12` Character Pipeline & Blender FBX Workflow:** Cooked project-owned character rig (`Content/Cornucopia/Character/*`), multi-zone tactical uniform PBR materials (`Mat_Skin`, `Mat_Hair`, `Mat_Shirt`, `Mat_PantsBoots`, `Mat_Trim`), District `1–12` (`1M+1F` / `2M+2F`) roster with back/front jersey plates, 8 anatomy-fitted 3D tribute tokens, and a drop-in Blender FBX import/export pipeline ([docs/BLENDER_CHARACTER_GUIDE.md](docs/BLENDER_CHARACTER_GUIDE.md)).
+* **Cooked 44.1 kHz PCM `USoundWave` Audio Suite:** Bundled 8 cooked 44.1 kHz PCM `USoundWave` assets (`SW_MatchStartCannon`, `SW_CannonBoom`, `SW_CountdownTick`, `SW_SponsorChime`, `SW_WeaponImpact`, `SW_BowRelease`, `SW_Footstep`, `SW_BiomeAmbience`) delivering 3-2-1 countdown ticks, T=0 start cannon, and global elimination cannons in `Win64_Shipping`.
+* **Shipping-Safe Ranged Aiming & Ballistics HUD:** Added ranged ADS/draw reticle, charge/ammo readout, and projected Slate ballistic trajectory arc + impact ring for the Recurve Bow and Improvised Sling.
+* **Podium Skip, Snare Trap & Bleeding Feedback:** Added `[Y]` keybind + `[Y] SKIP COUNTDOWN TO 10s` HUD pill, deployable `AWireSnareTrapActor` (`TRAP_Snare`), and pulsing crimson bleeding HUD vignette, alert banner, hit-flash, and cooked `M_BloodDecal` ground blood trails.
 
 ---
 
@@ -60,7 +68,8 @@ All **28/28 Gate 2 checks PASS** (`13,530` sampled frames, **`0` post-load hitch
 | `Space` / `Shift` / `C` (`Ctrl`) | Jump & Mantle / Sprint / Crouch & Slide | `1`–`5` / `0` / `Tab` / `Z` | Quick-Slots / Unarmed / Cycle / Drop |
 | `LMB` | Light Melee / Draw & Fire Bow or Sling | `F` / `B` | Non-Pausing Radial Field Crafting |
 | `RMB` | Block (`180 ms` Parry) / Decoupled Ranged ADS | `T` | Propose / Break Alliance Truce |
-| `MMB` / `R` / `Q` / `G` / `X` | Heavy Attack / Parry / Throw / Dodge (`240 ms` i-frames) | `M` / `Esc` (`P`) | Tactical Zone Map / Pause Menu |
+| `MMB` / `R` / `Q` / `G` / `X` | Heavy Attack / Parry / Throw / Dodge (`240 ms` i-frames) | `M` | Tactical Zone Map |
+| `Y` | Skip Podium Countdown to `10 s` | `Esc` (`P`) | Pause Menu |
 
 ### Run Standalone `Cornucopia.exe` (No Editor Required)
 
@@ -77,7 +86,7 @@ All **28/28 Gate 2 checks PASS** (`13,530` sampled frames, **`0` post-load hitch
 **Prerequisites:** Unreal Engine `5.6.1`, Visual Studio 2022 C++ Build Tools (MSVC v143 + Windows SDK + `.NET 4.8`), Git LFS, Python 3, `clang-format 21.1.6`.
 
 ```powershell
-# 1. Configure UE5_ROOT, pull LFS assets (49 files, 0.87 MiB), and validate Phase 0 schemas
+# 1. Configure UE5_ROOT, pull LFS assets (70 files, 3.58 MiB), and validate Phase 0 schemas
 [Environment]::SetEnvironmentVariable("UE5_ROOT", "D:\SN850X\UE_5.6", "User")
 git lfs pull
 python Scripts/validate_schemas.py --tables-dir Data/Tables --check-manifest Content/External/MANIFEST.json
@@ -101,11 +110,15 @@ pwsh -File Scripts/package_local.ps1 -Configuration Shipping -Clean
 Hunger-Games/
 ├── Source/Cornucopia/           # C++20 gameplay module (AI, Arena, Audio, Character, Core, Data, Gamemaker, GAS, UI, Tests)
 ├── Data/Tables/                 # Source-of-truth Phase 0 CSVs (7 schemas: Biomes, Archetypes, Items, Recipes, Tokens, Zones, Events)
-├── Content/Cornucopia/          # 48 Git LFS .uasset/.umap files (DataTables, PCG, Materials, Procedural Biome Meshes, MetaSounds, Input, Map)
+├── Content/Cornucopia/          # 69 Git LFS .uasset/.umap files (DataTables, PCG, Character Rig & PBR Materials, Procedural Biome Meshes, Audio, Input, Map)
 ├── Build/Windows/PipelineCaches/# Bundled DX12 SM6 PSO cache (Cornucopia_PCD3D_SM6.spc, Git LFS)
 ├── Scripts/                     # Schema validator, soak & perf harnesses, PSO collector, local RunUAT packager, UE Editor Python builders
-└── docs/                        # Engineering blueprint and M5–M6 verification reports
+└── docs/                        # Engineering blueprint, Blender character guide, and M5–M6 verification reports
 ```
+
+### Authoring Guides & Documentation
+
+* **[Blender Character Authoring & Drop-In Guide](docs/BLENDER_CHARACTER_GUIDE.md):** Export the exact UE 5.6 `TutorialTPP` rig/scale template, sculpt Male & Female tribute meshes in Blender with 5-slot PBR materials (`Mat_Skin`, `Mat_Hair`, `Mat_Shirt`, `Mat_PantsBoots`, `Mat_Trim`), and import drop-in FBX replacements with zero manual retargeting.
 
 ### Completed Milestones (`M0`–`M6`) & Verification Reports
 
