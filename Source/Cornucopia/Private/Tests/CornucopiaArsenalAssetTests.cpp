@@ -60,7 +60,8 @@ bool FCornucopiaArsenalTributeMeshesTest::RunTest(const FString& /*Parameters*/)
 			const FString Pkg = FString::Printf(TEXT("/Game/Cornucopia/Character/Tributes/%s"), *Name);
 			if (!FPackageName::DoesPackageExist(Pkg))
 			{
-				AddError(FString::Printf(TEXT("Missing tribute mesh package %s (run import_blender_tributes.py)"), *Pkg));
+				AddError(
+				    FString::Printf(TEXT("Missing tribute mesh package %s (run import_blender_tributes.py)"), *Pkg));
 				continue;
 			}
 			USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *FString::Printf(TEXT("%s.%s"), *Pkg, *Name));
@@ -74,19 +75,18 @@ bool FCornucopiaArsenalTributeMeshesTest::RunTest(const FString& /*Parameters*/)
 			const FBoxSphereBounds Bounds = Mesh->GetBounds();
 			TestTrue(FString::Printf(TEXT("%s bounds height ~192 cm"), *Name),
 			         ((Bounds.BoxExtent.Z * 2.0 > 170.0 && Bounds.BoxExtent.Z * 2.0 < 215.0) ||
-                            (Bounds.BoxExtent.Z * 2.0 > 17000.0 && Bounds.BoxExtent.Z * 2.0 < 21500.0)));
+			          (Bounds.BoxExtent.Z * 2.0 > 17000.0 && Bounds.BoxExtent.Z * 2.0 < 21500.0)));
 
 			const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
 			for (const TCHAR* Bone : {TEXT("hand_r"), TEXT("hand_l"), TEXT("spine_03")})
 			{
 				TestTrue(FString::Printf(TEXT("%s has bone/socket %s"), *Name, Bone),
-				         Ref.FindBoneIndex(FName(Bone)) != INDEX_NONE ||
-				             Mesh->FindSocket(FName(Bone)) != nullptr);
+				         Ref.FindBoneIndex(FName(Bone)) != INDEX_NONE || Mesh->FindSocket(FName(Bone)) != nullptr);
 			}
 			TestEqual(FString::Printf(TEXT("%s bound to 68-bone TutorialTPP skeleton"), *Name), Ref.GetNum(), 68);
 			TestTrue(FString::Printf(TEXT("%s uses TutorialTPP_Skeleton"), *Name),
-			         Mesh->GetSkeleton() &&
-			             Mesh->GetSkeleton()->GetPathName().Contains(TEXT("/Game/Cornucopia/Character/TutorialTPP_Skeleton")));
+			         Mesh->GetSkeleton() && Mesh->GetSkeleton()->GetPathName().Contains(
+			                                    TEXT("/Game/Cornucopia/Character/TutorialTPP_Skeleton")));
 
 			TArray<FName> Present;
 			for (const FSkeletalMaterial& Mat : Mesh->GetMaterials())
@@ -121,11 +121,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaArsenalWeaponMeshesTest, "Cornucopia
 bool FCornucopiaArsenalWeaponMeshesTest::RunTest(const FString& /*Parameters*/)
 {
 	static const TCHAR* Names[] = {
-	    TEXT("WPN_CombatKnife"),    TEXT("WPN_ThrowingKnife"), TEXT("WPN_ArenaSword"),      TEXT("WPN_Machete"),
-	    TEXT("WPN_Sickle"),         TEXT("WPN_Hatchet"),       TEXT("WPN_BattleAxe"),       TEXT("WPN_SpikedMace"),
-	    TEXT("WPN_HuntingSpear"),   TEXT("WPN_ImprovisedSpear"), TEXT("WPN_Trident"),       TEXT("WPN_RecurveBow"),
-	    TEXT("AMMO_Arrow"),         TEXT("WPN_Blowgun"),       TEXT("AMMO_PoisonDart"),     TEXT("WPN_Slingshot"),
-	    TEXT("WPN_ImprovisedSling"), TEXT("AMMO_SlingStone"),  TEXT("TRAP_Snare"),
+	    TEXT("WPN_CombatKnife"),     TEXT("WPN_ThrowingKnife"),   TEXT("WPN_ArenaSword"),  TEXT("WPN_Machete"),
+	    TEXT("WPN_Sickle"),          TEXT("WPN_Hatchet"),         TEXT("WPN_BattleAxe"),   TEXT("WPN_SpikedMace"),
+	    TEXT("WPN_HuntingSpear"),    TEXT("WPN_ImprovisedSpear"), TEXT("WPN_Trident"),     TEXT("WPN_RecurveBow"),
+	    TEXT("AMMO_Arrow"),          TEXT("WPN_Blowgun"),         TEXT("AMMO_PoisonDart"), TEXT("WPN_Slingshot"),
+	    TEXT("WPN_ImprovisedSling"), TEXT("AMMO_SlingStone"),     TEXT("TRAP_Snare"),
 	};
 	static_assert(UE_ARRAY_COUNT(Names) == 19, "Arsenal must contain 19 meshes");
 

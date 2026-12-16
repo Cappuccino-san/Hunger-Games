@@ -1049,8 +1049,7 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 	}
 
 	// 4. Verify bone-attached uniform accessories (suppressed when custom Blender SKM_Tribute_* meshes load)
-	const USkeletalMesh* LoadedTributeMesh =
-	    Tribute->GetMesh() ? Tribute->GetMesh()->GetSkeletalMeshAsset() : nullptr;
+	const USkeletalMesh* LoadedTributeMesh = Tribute->GetMesh() ? Tribute->GetMesh()->GetSkeletalMeshAsset() : nullptr;
 	const bool bUsingBlenderTributeMesh =
 	    LoadedTributeMesh && LoadedTributeMesh->GetName().StartsWith(TEXT("SKM_Tribute_"));
 	if (bUsingBlenderTributeMesh)
@@ -1195,10 +1194,11 @@ bool FCornucopiaM4DistrictJerseyAndMeshPriorityTest::RunTest(const FString& /*Pa
 		const TSet<FString> FallbackOnly = {
 		    TEXT("/Game/Cornucopia/Character/TutorialTPP"),
 		};
-		TestEqual(TEXT("TutorialTPP fallback selected when no custom Blender meshes present"),
-		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, FallbackOnly, 3)
-		              .GetLongPackageName(),
-		          FString(TEXT("/Game/Cornucopia/Character/TutorialTPP")));
+		TestEqual(
+		    TEXT("TutorialTPP fallback selected when no custom Blender meshes present"),
+		    ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, FallbackOnly, 3)
+		        .GetLongPackageName(),
+		    FString(TEXT("/Game/Cornucopia/Character/TutorialTPP")));
 	}
 
 	// 2. Verify deterministic per-tribute skin tone & hair color variation across tributes

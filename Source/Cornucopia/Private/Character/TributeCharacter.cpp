@@ -695,15 +695,15 @@ TArray<FSoftObjectPath> ATributeCharacter::GetCandidateCharacterMeshPaths(int32 
 	const FString VariantString = CornucopiaRoster::BodyVariantToString(InBodyVariant);
 	auto AddTributePath = [&Candidates](const FString& AssetName)
 	{
-		Candidates.Add(
-		    FSoftObjectPath(FString::Printf(TEXT("/Game/Cornucopia/Character/Tributes/%s.%s"), *AssetName, *AssetName)));
+		Candidates.Add(FSoftObjectPath(
+		    FString::Printf(TEXT("/Game/Cornucopia/Character/Tributes/%s.%s"), *AssetName, *AssetName)));
 	};
 
 	// 1. District + variant: SKM_Tribute_D01_Male_A .. SKM_Tribute_D12_Female_B (Standard24 uses A variants,
 	//    QuarterQuell48 additionally uses B variants).
-	const int32 SafeDistrict = InDistrictNumber > 0
-	                               ? FMath::Clamp(InDistrictNumber, 1, CornucopiaRoster::NumDistricts)
-	                               : (InTributeId >= 0 ? CornucopiaRoster::ResolveDistrictNumber(InTributeId) : INDEX_NONE);
+	const int32 SafeDistrict =
+	    InDistrictNumber > 0 ? FMath::Clamp(InDistrictNumber, 1, CornucopiaRoster::NumDistricts)
+	                         : (InTributeId >= 0 ? CornucopiaRoster::ResolveDistrictNumber(InTributeId) : INDEX_NONE);
 	if (SafeDistrict > 0)
 	{
 		AddTributePath(FString::Printf(TEXT("SKM_Tribute_D%02d_%s"), SafeDistrict, *VariantString));
@@ -793,7 +793,8 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 	}
 
 	// Resolve character mesh in strict priority order:
-	//   1. /Game/Cornucopia/Character/Tributes/SKM_Tribute_D{District:02d}_{VariantName} (Male_A..Female_B per District)
+	//   1. /Game/Cornucopia/Character/Tributes/SKM_Tribute_D{District:02d}_{VariantName} (Male_A..Female_B per
+	//   District)
 	//   2. /Game/Cornucopia/Character/Tributes/SKM_Tribute_{TributeId:02d} (optional per-tribute override)
 	//   3. /Game/Cornucopia/Character/Tributes/SKM_Tribute_{VariantName} (Male_A, Male_B, Female_A, Female_B)
 	//   3. Optional locally hydrated GASP mesh (if present on disk and no Blender tribute mesh exists)
@@ -1381,7 +1382,8 @@ void ATributeCharacter::BuildDistrictJerseyPlates()
 
 	// 1. Prominent Back Upper-Torso District Jersey Plate (01..12) on spine_03 rear (-Y)
 	// Seated flush against the MPFB2 torso surface (male ~11.8 cm, female ~10.8 cm) with zero floating gap.
-	const bool bIsFemaleBody = (BodyVariant == ETributeBodyVariant::Female_A || BodyVariant == ETributeBodyVariant::Female_B);
+	const bool bIsFemaleBody =
+	    (BodyVariant == ETributeBodyVariant::Female_A || BodyVariant == ETributeBodyVariant::Female_B);
 	const double BackPlateY = bUsingCustomBlenderMesh ? (bIsFemaleBody ? -11.05 : -11.95) : -15.36;
 	const double BackDigitY = BackPlateY - 0.34;
 	DistrictJerseyBackMesh = CreateJerseyComp(TEXT("DistrictJerseyBackMesh"), 6500.0f);
@@ -4523,7 +4525,8 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 					                             EquippedWeaponId == FName(TEXT("WPN_Slingshot")));
 					if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear || bHeldLikeSpear)
 					{
-						// Two-handed spear / trident shaft seated inside right rear palm, extending forward through left palm.
+						// Two-handed spear / trident shaft seated inside right rear palm, extending forward through
+						// left palm.
 						BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
 						BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-1.0f, 0.0f, 0.0f), FVector(0.0f, 0.0f, 1.0f))
 						                 .Rotator();
@@ -4541,7 +4544,8 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 						}
 						else
 						{
-							// Hatchet / BattleAxe / SpikedMace / ArenaSword handle seated inside palm rising along thumb (+Z)
+							// Hatchet / BattleAxe / SpikedMace / ArenaSword handle seated inside palm rising along
+							// thumb (+Z)
 							BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
 							BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-0.32f, 0.0f, 0.947f),
 							                                         FVector(-0.947f, 0.0f, -0.32f))
@@ -4668,8 +4672,7 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 	{
 		if (!EquippedWeaponStaticMesh)
 		{
-			EquippedWeaponStaticMesh =
-			    NewObject<UStaticMeshComponent>(this, TEXT("EquippedWeaponStaticMesh_Runtime"));
+			EquippedWeaponStaticMesh = NewObject<UStaticMeshComponent>(this, TEXT("EquippedWeaponStaticMesh_Runtime"));
 			EquippedWeaponStaticMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			EquippedWeaponStaticMesh->SetGenerateOverlapEvents(false);
 			EquippedWeaponStaticMesh->SetCanEverAffectNavigation(false);
@@ -4683,19 +4686,17 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 		// Blender weapons build blade edges & axe bits along local +Y, whereas hand_r expects the cutting edge
 		// along parent +Z (forward), so rolling -90 deg around +X aligns every blade edge straight forward.
 		// Every cooked Blender weapon in generate_weapons.py already places its hand grip at local origin (0,0,0).
-		// Only Spears/Trident shift forward (+26 cm) so the right hand holds the rear shaft and left hand holds forward.
+		// Only Spears/Trident shift forward (+26 cm) so the right hand holds the rear shaft and left hand holds
+		// forward.
 		FVector MeshRelLoc = FVector::ZeroVector;
 		FRotator MeshRelRot = FRotator::ZeroRotator;
 		if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
 		{
 			MeshRelLoc = FVector(26.0f, 0.0f, 0.0f);
 		}
-		else if (EquippedWeaponId == FName(TEXT("WPN_Hatchet")) ||
-		         EquippedWeaponId == FName(TEXT("WPN_BattleAxe")) ||
-		         EquippedWeaponId == FName(TEXT("WPN_Machete")) ||
-		         EquippedWeaponId == FName(TEXT("WPN_ArenaSword")) ||
-		         EquippedWeaponId == FName(TEXT("WPN_Sickle")) ||
-		         EquippedWeaponId == FName(TEXT("WPN_CombatKnife")) ||
+		else if (EquippedWeaponId == FName(TEXT("WPN_Hatchet")) || EquippedWeaponId == FName(TEXT("WPN_BattleAxe")) ||
+		         EquippedWeaponId == FName(TEXT("WPN_Machete")) || EquippedWeaponId == FName(TEXT("WPN_ArenaSword")) ||
+		         EquippedWeaponId == FName(TEXT("WPN_Sickle")) || EquippedWeaponId == FName(TEXT("WPN_CombatKnife")) ||
 		         EquippedWeaponId == FName(TEXT("WPN_ThrowingKnife")))
 		{
 			MeshRelRot = FRotator(0.0f, 0.0f, -90.0f);

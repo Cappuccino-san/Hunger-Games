@@ -82,8 +82,8 @@ public:
 		bool bPlayLoudReleaseAudio = true;
 	};
 
-	/** Resolves the ballistic profile for a weapon: RecurveBow, ImprovisedSling, WPN_Slingshot (faster/higher velocity),
-	 *  WPN_Blowgun (silent, flat, fast dart). */
+	/** Resolves the ballistic profile for a weapon: RecurveBow, ImprovisedSling, WPN_Slingshot (faster/higher
+	 * velocity), WPN_Blowgun (silent, flat, fast dart). */
 	static FRangedWeaponProfile ResolveRangedProfile(FName WeaponId, ECornucopiaWeaponArchetype Archetype);
 
 	/** Shipping-safe static launch solver shared by live projectile firing and HUD ballistic trajectory preview. */

@@ -1144,15 +1144,16 @@ bool FCornucopiaArsenalRangedTest::RunTest(const FString& /*Parameters*/)
 	UTributeAbilitySystemComponent* ShooterASC = Shooter->GetTributeAbilitySystemComponent();
 
 	// ---- Profiles: Slingshot faster than Leather Sling; Blowgun silent, flat, fast
-	const UGA_RangedBow::FRangedWeaponProfile Sling =
-	    UGA_RangedBow::ResolveRangedProfile(FName(TEXT("WPN_ImprovisedSling")), ECornucopiaWeaponArchetype::ImprovisedSling);
+	const UGA_RangedBow::FRangedWeaponProfile Sling = UGA_RangedBow::ResolveRangedProfile(
+	    FName(TEXT("WPN_ImprovisedSling")), ECornucopiaWeaponArchetype::ImprovisedSling);
 	const UGA_RangedBow::FRangedWeaponProfile Slingshot =
 	    UGA_RangedBow::ResolveRangedProfile(FName(TEXT("WPN_Slingshot")), ECornucopiaWeaponArchetype::ImprovisedSling);
 	const UGA_RangedBow::FRangedWeaponProfile Blowgun =
 	    UGA_RangedBow::ResolveRangedProfile(FName(TEXT("WPN_Blowgun")), ECornucopiaWeaponArchetype::ImprovisedSling);
 	const UGA_RangedBow::FRangedWeaponProfile Bow =
 	    UGA_RangedBow::ResolveRangedProfile(FName(TEXT("WPN_RecurveBow")), ECornucopiaWeaponArchetype::RecurveBow);
-	TestTrue(TEXT("Slingshot launches faster than Leather Sling"), Slingshot.FullSpeedCmPerSec > Sling.FullSpeedCmPerSec);
+	TestTrue(TEXT("Slingshot launches faster than Leather Sling"),
+	         Slingshot.FullSpeedCmPerSec > Sling.FullSpeedCmPerSec);
 	TestTrue(TEXT("Slingshot charges faster than Leather Sling"), Slingshot.FullDrawSeconds < Sling.FullDrawSeconds);
 	TestTrue(TEXT("Blowgun dart is faster and flatter than arrows"),
 	         Blowgun.FullSpeedCmPerSec > Bow.FullSpeedCmPerSec * 0.85f && Blowgun.GravityScale < 0.25f);

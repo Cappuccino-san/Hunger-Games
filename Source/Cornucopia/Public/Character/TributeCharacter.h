@@ -934,7 +934,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UDynamicMeshComponent> EquippedWeaponMesh;
 
-	/** Cooked Blender /Game/Cornucopia/Weapons/SM_* mesh (child of EquippedWeaponMesh); procedural silhouette is the fallback. */
+	/** Cooked Blender /Game/Cornucopia/Weapons/SM_* mesh (child of EquippedWeaponMesh); procedural silhouette is the
+	 * fallback. */
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> EquippedWeaponStaticMesh;
 

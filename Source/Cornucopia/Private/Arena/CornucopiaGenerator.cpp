@@ -1254,14 +1254,22 @@ void ACornucopiaGenerator::LoadItemEntries(TArray<FNamedItemEntry>& OutEntries) 
 	        0.0f, 0.0f, 0.0f, 0.0f, false, true, 0.0f, 0.0f, 0.0f, 0.0f, 12, 1.40f);
 	AddItem(TEXT("AMMO_SlingStone"), TEXT("River Sling Stone"), TEXT("Ammo"), TEXT("ImprovisedSling"), TEXT("Outer"),
 	        0.12f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, false, 0.0f, 0.0f, 0.0f, 0.0f, 16, 1.60f);
-	AddItem(TEXT("WPN_ArenaSword"), TEXT("Capitol Arena Sword"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 1.20f, 34.00f, 34.00f, 3.00f, 15.00f, 2.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.70f);
-	AddItem(TEXT("WPN_Sickle"), TEXT("Reaping Sickle"), TEXT("Weapon"), TEXT("CombatKnife"), TEXT("Mid"), 0.80f, 24.00f, 16.00f, 5.50f, 10.00f, 1.80f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.90f);
-	AddItem(TEXT("WPN_BattleAxe"), TEXT("Capitol Battle Axe"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 3.20f, 46.00f, 62.00f, 2.40f, 24.00f, 2.20f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.45f);
-	AddItem(TEXT("WPN_SpikedMace"), TEXT("Spiked War Mace"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 3.00f, 40.00f, 80.00f, 0.60f, 26.00f, 2.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.45f);
-	AddItem(TEXT("WPN_Trident"), TEXT("Trident"), TEXT("Weapon"), TEXT("Spear"), TEXT("Center"), 2.40f, 38.00f, 40.00f, 4.20f, 19.00f, 2.90f, true, true, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.50f);
-	AddItem(TEXT("WPN_Slingshot"), TEXT("Hardwood Slingshot"), TEXT("Weapon"), TEXT("ImprovisedSling"), TEXT("Mid"), 0.35f, 20.00f, 30.00f, 0.00f, 8.00f, 48.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 1.10f);
-	AddItem(TEXT("WPN_Blowgun"), TEXT("Bamboo Blowgun"), TEXT("Weapon"), TEXT("Blowgun"), TEXT("Outer"), 0.40f, 6.00f, 4.00f, 0.00f, 5.00f, 30.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.80f);
-	AddItem(TEXT("AMMO_PoisonDart"), TEXT("Tranquilizer Dart"), TEXT("Ammo"), TEXT("Blowgun"), TEXT("Mid"), 0.02f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, false, false, 0.00f, 0.00f, 0.00f, 28.00f, 6, 1.00f);
+	AddItem(TEXT("WPN_ArenaSword"), TEXT("Capitol Arena Sword"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 1.20f,
+	        34.00f, 34.00f, 3.00f, 15.00f, 2.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.70f);
+	AddItem(TEXT("WPN_Sickle"), TEXT("Reaping Sickle"), TEXT("Weapon"), TEXT("CombatKnife"), TEXT("Mid"), 0.80f, 24.00f,
+	        16.00f, 5.50f, 10.00f, 1.80f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.90f);
+	AddItem(TEXT("WPN_BattleAxe"), TEXT("Capitol Battle Axe"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 3.20f,
+	        46.00f, 62.00f, 2.40f, 24.00f, 2.20f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.45f);
+	AddItem(TEXT("WPN_SpikedMace"), TEXT("Spiked War Mace"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 3.00f,
+	        40.00f, 80.00f, 0.60f, 26.00f, 2.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.45f);
+	AddItem(TEXT("WPN_Trident"), TEXT("Trident"), TEXT("Weapon"), TEXT("Spear"), TEXT("Center"), 2.40f, 38.00f, 40.00f,
+	        4.20f, 19.00f, 2.90f, true, true, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.50f);
+	AddItem(TEXT("WPN_Slingshot"), TEXT("Hardwood Slingshot"), TEXT("Weapon"), TEXT("ImprovisedSling"), TEXT("Mid"),
+	        0.35f, 20.00f, 30.00f, 0.00f, 8.00f, 48.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 1.10f);
+	AddItem(TEXT("WPN_Blowgun"), TEXT("Bamboo Blowgun"), TEXT("Weapon"), TEXT("Blowgun"), TEXT("Outer"), 0.40f, 6.00f,
+	        4.00f, 0.00f, 5.00f, 30.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.80f);
+	AddItem(TEXT("AMMO_PoisonDart"), TEXT("Tranquilizer Dart"), TEXT("Ammo"), TEXT("Blowgun"), TEXT("Mid"), 0.02f,
+	        0.00f, 0.00f, 0.00f, 0.00f, 0.00f, false, false, 0.00f, 0.00f, 0.00f, 28.00f, 6, 1.00f);
 	AddItem(TEXT("CONS_WaterPurified"), TEXT("Purified Water Canteen"), TEXT("Consumable"), TEXT("None"), TEXT("Mid"),
 	        0.90f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, 0.0f, 48.0f, 0.0f, -8.0f, 2, 1.10f);
 	AddItem(TEXT("CONS_WaterUntreated"), TEXT("Untreated River Water"), TEXT("Consumable"), TEXT("None"), TEXT("Outer"),
@@ -2139,13 +2147,11 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 	TMap<FName, TArray<const FNamedItemEntry*>> GuaranteedByTier;
 	{
 		static const TCHAR* GuaranteedIds[] = {
-		    TEXT("WPN_RecurveBow"),     TEXT("WPN_Trident"),         TEXT("WPN_ArenaSword"),
-		    TEXT("WPN_BattleAxe"),      TEXT("WPN_SpikedMace"),      TEXT("WPN_Machete"),
-		    TEXT("WPN_HuntingSpear"),   TEXT("WPN_Hatchet"),         TEXT("WPN_Sickle"),
-		    TEXT("WPN_CombatKnife"),    TEXT("WPN_ThrowingKnife"),   TEXT("WPN_ImprovisedSpear"),
-		    TEXT("WPN_Blowgun"),        TEXT("WPN_Slingshot"),       TEXT("WPN_ImprovisedSling"),
-		    TEXT("TRAP_Snare"),         TEXT("AMMO_Arrow"),          TEXT("AMMO_PoisonDart"),
-		    TEXT("AMMO_SlingStone"),
+		    TEXT("WPN_RecurveBow"), TEXT("WPN_Trident"),     TEXT("WPN_ArenaSword"),      TEXT("WPN_BattleAxe"),
+		    TEXT("WPN_SpikedMace"), TEXT("WPN_Machete"),     TEXT("WPN_HuntingSpear"),    TEXT("WPN_Hatchet"),
+		    TEXT("WPN_Sickle"),     TEXT("WPN_CombatKnife"), TEXT("WPN_ThrowingKnife"),   TEXT("WPN_ImprovisedSpear"),
+		    TEXT("WPN_Blowgun"),    TEXT("WPN_Slingshot"),   TEXT("WPN_ImprovisedSling"), TEXT("TRAP_Snare"),
+		    TEXT("AMMO_Arrow"),     TEXT("AMMO_PoisonDart"), TEXT("AMMO_SlingStone"),
 		};
 		for (int32 Copy = 0; Copy < GuaranteedCopies; ++Copy)
 		{
@@ -2156,10 +2162,10 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 				{
 					if (Entry.ItemID == ReqName)
 					{
-						const FName Tier = (Entry.Row.LootTier == FName(TEXT("Center")) ||
-						                    Entry.Row.LootTier == FName(TEXT("Mid")))
-						                       ? Entry.Row.LootTier
-						                       : FName(TEXT("Outer"));
+						const FName Tier =
+						    (Entry.Row.LootTier == FName(TEXT("Center")) || Entry.Row.LootTier == FName(TEXT("Mid")))
+						        ? Entry.Row.LootTier
+						        : FName(TEXT("Outer"));
 						GuaranteedByTier.FindOrAdd(Tier).Add(&Entry);
 						break;
 					}
@@ -2292,7 +2298,7 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 			}
 
 			const float BowPitchDeg = (RolledItem->ItemID == FName(TEXT("WPN_RecurveBow"))) ? 90.0f : 0.0f;
-                const FTransform SpawnTransform(FRotator(BowPitchDeg, DesiredYawDeg, 0.0f), SnappedLocation);
+			const FTransform SpawnTransform(FRotator(BowPitchDeg, DesiredYawDeg, 0.0f), SnappedLocation);
 			ALootPickupActor* Pickup =
 			    World->SpawnActor<ALootPickupActor>(ALootPickupActor::StaticClass(), SpawnTransform, SpawnParams);
 			if (!Pickup)
