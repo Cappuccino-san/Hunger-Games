@@ -495,8 +495,9 @@ bool FCornucopiaM6EarlyPodiumDeathAndRestartTest::RunTest(const FString& Paramet
 			         GI->HasPendingMatchLaunchRequest());
 			TestFalse(TEXT("ReturnToMainMenu sets bSkipMainMenu == false"),
 			          GI->GetPendingMatchLaunchRequest().bSkipMainMenu);
-			TestEqual(TEXT("ReturnToMainMenu preserves current Seed"), GI->GetPendingMatchLaunchRequest().Seed,
-			          RolledNewSeed);
+			const int32 QueuedMenuSeed = GI->GetPendingMatchLaunchRequest().Seed;
+			TestTrue(TEXT("ReturnToMainMenu queues a valid fresh random Seed"),
+			         QueuedMenuSeed >= 1 && QueuedMenuSeed != RolledNewSeed);
 			TestTrue(TEXT("ReturnToMainMenu queues OpenLevel TravelURL to L_ArenaRuntime"),
 			         WorldContext.TravelURL.Contains(TEXT("/Game/Cornucopia/Maps/L_ArenaRuntime")));
 
@@ -525,8 +526,8 @@ bool FCornucopiaM6EarlyPodiumDeathAndRestartTest::RunTest(const FString& Paramet
 						TestFalse(TEXT("MainMenu reload consumed pending payload"), GI->HasPendingMatchLaunchRequest());
 						TestFalse(TEXT("MainMenu reload sets ShouldEnterArenaImmediately == false"),
 						          MenuGM->ShouldEnterArenaImmediately());
-						TestEqual(TEXT("MainMenu reload preserves Seed"), MenuGM->GetMatchConfig().MatchSeed,
-						          RolledNewSeed);
+						TestEqual(TEXT("MainMenu reload applies queued Seed"), MenuGM->GetMatchConfig().MatchSeed,
+						          QueuedMenuSeed);
 						if (MenuGS)
 						{
 							TestEqual(TEXT("MainMenu reload transitions GameState to MainMenu"),

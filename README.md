@@ -1,7 +1,7 @@
 # Project Cornucopia — Hunger Games Survival Arena
 
 [![CI](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v1.0.3-blue)](https://github.com/Cappuccino-san/Hunger-Games/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.4-blue)](https://github.com/Cappuccino-san/Hunger-Games/releases)
 ![Unreal Engine](https://img.shields.io/badge/Unreal_Engine-5.6.1-0E1128?logo=unrealengine&logoColor=white)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![clang-format](https://img.shields.io/badge/clang--format-21.1.6-262D3A?logo=llvm&logoColor=white)
@@ -57,6 +57,12 @@ All **28/28 Gate 2 checks PASS** (`13,530` sampled frames, **`0` post-load hitch
 * **Podium Skip, Snare Trap & Bleeding Feedback:** Added `[Y]` keybind + `[Y] SKIP COUNTDOWN TO 10s` HUD pill, deployable `AWireSnareTrapActor` (`TRAP_Snare`), and pulsing crimson bleeding HUD vignette, alert banner, hit-flash, and cooked `M_BloodDecal` ground blood trails.
 
 ---
+
+### v1.0.4 Highlights
+- **48 MPFB2 Human Tribute Models (`SKM_Tribute_D01–D12`):** Overhauled all 48 District 1–12 Male/Female tributes in Blender 4.5 on the 67-bone `TutorialTPP_Skeleton` with clean shoulder/arm skinning, natural relaxed hands/thumbs, tailored District uniforms (removed flat red enemy overrides), flush front/back jersey number plates, snug wrist token cuffs, unique hairstyles, and 8 deterministic per-Tribute 3D iris colors (`Mat_EyeWhite` + `Mat_EyeIris`).
+- **Palm-Seated Weapon Grips, Two-Handed Spears & Quiver/Arrow Split:** Corrected UE5 left-handed palm anchor offsets (`hand_r`/`hand_l`) and removed stale forward handle shifts across all melee and bow meshes, added a two-handed left-forward/right-back stance for Spears and Trident (renamed from `Barbed Trident`), oriented ground arrow quivers (`SM_AMMO_Arrow`) and leather slings (`SM_WPN_ImprovisedSling`) horizontally, and added a dedicated single broadhead arrow projectile (`SM_PROJ_Arrow`) so bows fire arrows instead of quivers.
+- **Left Arm Bone Axis Fix & Slope-Aware AI Pathing:** Resolved the 90° left elbow/wrist twist in `UTributeAnimInstance` (`lowerarm_l +Y` / `hand_l -Z`) and upgraded `ATributeAIController` with `WalkableFloorZ` ground-slope lookahead, `±90°/±125°` escape bearings, and hill-oscillation unstuck recovery.
+- **Senior-Dev Repo Governance:** Added `.github/dependabot.yml`, PR/issue templates, `SECURITY.md`, `.env*` gitignore hygiene, and one-command `Scripts/reimport_all_blender_assets.ps1`.
 
 ### v1.0.3 Highlights
 - **Strict Cornucopia Loot Placement & Safe Overhang Drops:** Locked Cornucopia spawns strictly to walkable plinth decks and designated interior pedestals across all 5 archetypes (zero spire/arch/branch spawns) and clamped dropped/aftermath loot strictly to local floor geometry under overhangs (`40/40` headless automation tests PASS).

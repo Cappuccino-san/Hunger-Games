@@ -268,23 +268,23 @@ FCharmFallbackAttachment ResolveFallbackAttachmentForToken(FName TokenId, FName 
 	}
 	else if (TokenId == FName(TEXT("TOK_CoalCharm")) || SocketName == FName(TEXT("socket_wrist_left")))
 	{
-		// Braided leather cord + faceted anthracite coal pendant wrapped cleanly around the left wrist
+		// Braided leather cord + faceted anthracite coal pendant wrapped snugly around the left wrist
 		Info.CandidateBones = {FName(TEXT("lowerarm_l")), FName(TEXT("hand_l"))};
-		Info.BoneRelativeOffset = FVector(26.5f, 0.0f, 0.0f);
+		Info.BoneRelativeOffset = FVector(23.2f, -0.4f, -3.2f);
 		Info.FallbackBodyOffset = FVector(2.5f, -25.5f, 92.0f);
 	}
 	else if (TokenId == FName(TEXT("TOK_WovenCord")) || SocketName == FName(TEXT("socket_wrist_right")))
 	{
-		// Braided reed/compass bracelet wrapped cleanly around the right wrist (-X goes toward hand_r on TutorialTPP!)
+		// Braided reed/compass bracelet wrapped snugly around the right wrist (-X goes toward hand_r on TutorialTPP!)
 		Info.CandidateBones = {FName(TEXT("lowerarm_r")), FName(TEXT("hand_r"))};
-		Info.BoneRelativeOffset = FVector(-26.5f, 0.0f, 0.0f);
+		Info.BoneRelativeOffset = FVector(-23.2f, 0.4f, 3.2f);
 		Info.FallbackBodyOffset = FVector(2.5f, 25.5f, 92.0f);
 	}
 	else if (TokenId == FName(TEXT("TOK_IronRing")) || SocketName == FName(TEXT("socket_hand_left")))
 	{
-		// Forged iron signet cuff/band seated cleanly at the left wrist-hand junction (zero finger-pose clipping)
+		// Forged iron signet cuff/band seated snugly on the left wrist (clear of hand/palm)
 		Info.CandidateBones = {FName(TEXT("lowerarm_l")), FName(TEXT("hand_l"))};
-		Info.BoneRelativeOffset = FVector(28.6f, 0.0f, 0.0f);
+		Info.BoneRelativeOffset = FVector(23.5f, -0.4f, -3.2f);
 		Info.FallbackBodyOffset = FVector(4.5f, -25.5f, 85.0f);
 	}
 	else if (TokenId == FName(TEXT("TOK_RiverStone")) || SocketName == FName(TEXT("socket_belt_left")))
@@ -1295,39 +1295,36 @@ void UTributeTokenComponent::BuildProceduralCharmMesh(UDynamicMeshComponent* Tar
 	}
 	else if (TokenId == FName(TEXT("TOK_CoalCharm")))
 	{
-		// Left wrist: Braided dark-leather wrist cuff + faceted District 12 anthracite coal pendant + ember bronze
-		// bezel
+		// Left wrist: Snug braided dark-leather wrist strap + faceted anthracite coal charm
 		bPrimaryMetallic = false;
 		const FVector4f LeatherStrap(0.14f, 0.10f, 0.07f, 1.0f);
-		AppendWristCuffX(Mesh, 1.25, 4.45, 5.15, 14, LeatherStrap, CharmMat_Primary);
-		AppendWristCuffX(Mesh, 0.35, 4.95, 5.35, 14, AccentV4, CharmMat_Accent);
-		// Faceted hexagonal coal crystal seated cleanly outside dorsal wrist (+Z)
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 5.85), FVector3d(1.65, 1.45, 0.85), PrimaryV4, CharmMat_Primary);
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 6.45), FVector3d(1.10, 0.95, 0.55), PrimaryV4, CharmMat_Primary);
-		// Warm bronze seam clasp wrapping the coal crystal
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 5.95), FVector3d(0.38, 1.65, 0.95), AccentV4, CharmMat_Accent);
+		AppendWristCuffX(Mesh, 0.95, 2.65, 3.12, 14, LeatherStrap, CharmMat_Primary);
+		AppendWristCuffX(Mesh, 0.24, 3.02, 3.28, 14, AccentV4, CharmMat_Accent);
+		// Faceted coal crystal seated flush on dorsal wrist (+Z)
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 3.42), FVector3d(1.10, 1.00, 0.45), PrimaryV4, CharmMat_Primary);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 3.76), FVector3d(0.75, 0.65, 0.30), PrimaryV4, CharmMat_Primary);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 3.48), FVector3d(0.26, 1.10, 0.50), AccentV4, CharmMat_Accent);
 	}
 	else if (TokenId == FName(TEXT("TOK_WovenCord")))
 	{
-		// Right wrist: Braided reed/leather compass bracelet wrapping cleanly around lowerarm_r + brass compass dial
+		// Right wrist: Snug braided reed/leather compass bracelet + compact brass dial
 		bPrimaryMetallic = false;
-		AppendWristCuffX(Mesh, 1.55, 4.45, 5.18, 14, PrimaryV4, CharmMat_Primary);
-		// Raised braided accent ridges
-		AppendWristCuffX(Mesh, 0.30, 5.00, 5.38, 14, AccentV4, CharmMat_Accent);
-		// Compact brass compass bezel + dial needle resting on outer wrist (-Z on lowerarm_r)
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, -5.65), FVector3d(1.55, 1.55, 0.55), AccentV4, CharmMat_Accent);
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, -6.10), FVector3d(1.05, 1.05, 0.25), PrimaryV4, CharmMat_Primary);
-		AppendCharmSegment(Mesh, FVector3d(-0.9, 0.0, -6.32), FVector3d(0.9, 0.0, -6.32), 0.16, AccentV4,
+		AppendWristCuffX(Mesh, 1.05, 2.65, 3.12, 14, PrimaryV4, CharmMat_Primary);
+		AppendWristCuffX(Mesh, 0.24, 3.02, 3.28, 14, AccentV4, CharmMat_Accent);
+		// Compact brass compass bezel + dial needle resting flush on outer wrist (-Z on lowerarm_r)
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, -3.40), FVector3d(1.10, 1.10, 0.36), AccentV4, CharmMat_Accent);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, -3.68), FVector3d(0.75, 0.75, 0.18), PrimaryV4, CharmMat_Primary);
+		AppendCharmSegment(Mesh, FVector3d(-0.6, 0.0, -3.82), FVector3d(0.6, 0.0, -3.82), 0.12, AccentV4,
 		                   CharmMat_Accent);
 	}
 	else if (TokenId == FName(TEXT("TOK_IronRing")))
 	{
-		// Left wrist-hand cuff: Heavy Forged Iron Signet Band with beveled octagonal signet crest
-		AppendWristCuffX(Mesh, 1.05, 4.35, 5.15, 12, PrimaryV4, CharmMat_Primary);
-		AppendWristCuffX(Mesh, 0.35, 4.95, 5.38, 12, AccentV4, CharmMat_Accent);
-		// Raised forged octagonal signet plate on dorsal face (+Z)
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 5.75), FVector3d(1.45, 1.65, 0.65), AccentV4, CharmMat_Accent);
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 6.28), FVector3d(0.85, 0.95, 0.28), PrimaryV4, CharmMat_Primary);
+		// Left wrist cuff: Snug Forged Iron Signet Band seated cleanly on wrist
+		AppendWristCuffX(Mesh, 0.85, 2.65, 3.10, 12, PrimaryV4, CharmMat_Primary);
+		AppendWristCuffX(Mesh, 0.24, 3.02, 3.26, 12, AccentV4, CharmMat_Accent);
+		// Raised forged octagonal signet plate flush on dorsal face (+Z)
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 3.42), FVector3d(1.00, 1.10, 0.38), AccentV4, CharmMat_Accent);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 3.72), FVector3d(0.62, 0.65, 0.18), PrimaryV4, CharmMat_Primary);
 	}
 	else if (TokenId == FName(TEXT("TOK_RiverStone")))
 	{

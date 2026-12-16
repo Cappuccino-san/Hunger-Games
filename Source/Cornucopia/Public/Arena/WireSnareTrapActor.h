@@ -6,6 +6,7 @@
 
 class ATributeCharacter;
 class UDynamicMeshComponent;
+class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UPrimitiveComponent;
 class USphereComponent;
@@ -72,6 +73,13 @@ public:
 
 private:
 	void BuildSnareVisualMesh(bool bSprungTight);
+	bool TryApplyCookedSnareMesh(bool bSprungTight);
+
+public:
+	/** True when SM_TRAP_Snare is displayed instead of the procedural wire coil. */
+	bool IsUsingCookedMesh() const;
+
+private:
 	void OnTrapArmed();
 	void PollArmedOverlap();
 	bool SpringTrapOnVictim(AActor* Victim);
@@ -86,6 +94,10 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Trap", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UDynamicMeshComponent> SnareVisualMesh;
+
+	/** Cooked Blender /Game/Cornucopia/Weapons/SM_TRAP_Snare (preferred over the procedural coil when staged). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Trap", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UStaticMeshComponent> SnareCookedMesh;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> SnareMaterials;

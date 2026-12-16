@@ -1,6 +1,8 @@
 #include "Arena/LootPickupActor.h"
 #include "Components/BoxComponent.h"
 #include "Components/DynamicMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Core/CornucopiaWeaponAssets.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -208,6 +210,17 @@ ALootPickupActor::ALootPickupActor()
 	VisualMeshComponent->bCastContactShadow = false;
 	VisualMeshComponent->PrimaryComponentTick.bCanEverTick = false;
 	VisualMeshComponent->PrimaryComponentTick.bStartWithTickEnabled = false;
+
+	CookedMeshComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CookedMeshComponent"));
+	CookedMeshComponent->SetupAttachment(PickupBounds);
+	CookedMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CookedMeshComponent->SetGenerateOverlapEvents(false);
+	CookedMeshComponent->SetCanEverAffectNavigation(false);
+	CookedMeshComponent->SetCastShadow(true);
+	CookedMeshComponent->bCastContactShadow = false;
+	CookedMeshComponent->PrimaryComponentTick.bCanEverTick = false;
+	CookedMeshComponent->PrimaryComponentTick.bStartWithTickEnabled = false;
+	CookedMeshComponent->SetVisibility(false);
 }
 
 FVector ALootPickupActor::ComputeHalfExtentForItem(const FItemDataRow& ItemRow)
@@ -342,9 +355,53 @@ void ALootPickupActor::ApplyLootMaterials(UMaterialInterface* InVisualMaterial)
 	}
 }
 
+bool ALootPickupActor::IsUsingCookedMesh() const
+{
+	return CookedMeshComponent && CookedMeshComponent->GetStaticMesh() != nullptr;
+}
+
+bool ALootPickupActor::TryApplyCookedItemVisual()
+{
+	if (!CookedMeshComponent)
+	{
+		return false;
+	}
+
+	UStaticMesh* CookedMesh = CornucopiaWeaponAssets::TryLoadCookedStaticMesh(ItemID);
+	if (!CookedMesh)
+	{
+		CookedMeshComponent->SetStaticMesh(nullptr);
+		CookedMeshComponent->SetVisibility(false);
+		if (VisualMeshComponent)
+		{
+			VisualMeshComponent->SetVisibility(true);
+		}
+		return false;
+	}
+
+	// Lay the real-scale mesh flat inside the pickup box: bounds centred in XY, resting on the box floor.
+	const FBoxSphereBounds Bounds = CookedMesh->GetBounds();
+	CookedMeshComponent->SetStaticMesh(CookedMesh);
+	CookedMeshComponent->SetRelativeLocationAndRotation(
+	    FVector(-Bounds.Origin.X, -Bounds.Origin.Y, -ItemHalfExtentCm.Z - (Bounds.Origin.Z - Bounds.BoxExtent.Z)),
+	    FRotator::ZeroRotator);
+	CookedMeshComponent->SetVisibility(true);
+	if (VisualMeshComponent)
+	{
+		VisualMeshComponent->SetVisibility(false);
+	}
+	return true;
+}
+
 void ALootPickupActor::BuildProceduralItemVisual(UMaterialInterface* InVisualMaterial)
 {
 	if (!VisualMeshComponent)
+	{
+		return;
+	}
+
+	// Cooked /Game/Cornucopia/Weapons/SM_* meshes take priority; the procedural silhouette below is the fallback.
+	if (TryApplyCookedItemVisual())
 	{
 		return;
 	}

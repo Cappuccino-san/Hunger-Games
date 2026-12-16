@@ -1048,10 +1048,24 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 		          Tribute->GetFallbackBodyMesh()->IsVisible());
 	}
 
-	// 4. Verify bone-attached tribute uniform accessories (vest/collar, belt, 2 bracers, headgear)
-	TestTrue(TEXT("ATributeCharacter mounts all 5 bone-attached tactical uniform accessories"),
-	         Tribute->HasTributeUniformAccessories());
-	TestEqual(TEXT("Uniform accessory count == 5"), Tribute->GetUniformAccessoryCount(), 5);
+	// 4. Verify bone-attached uniform accessories (suppressed when custom Blender SKM_Tribute_* meshes load)
+	const USkeletalMesh* LoadedTributeMesh =
+	    Tribute->GetMesh() ? Tribute->GetMesh()->GetSkeletalMeshAsset() : nullptr;
+	const bool bUsingBlenderTributeMesh =
+	    LoadedTributeMesh && LoadedTributeMesh->GetName().StartsWith(TEXT("SKM_Tribute_"));
+	if (bUsingBlenderTributeMesh)
+	{
+		TestFalse(TEXT("Custom Blender tribute mesh suppresses procedural mannequin uniform accessories"),
+		          Tribute->HasTributeUniformAccessories());
+		TestEqual(TEXT("Custom Blender tribute mesh has 0 procedural uniform overlays"),
+		          Tribute->GetUniformAccessoryCount(), 0);
+	}
+	else
+	{
+		TestTrue(TEXT("ATributeCharacter mounts all 5 bone-attached tactical uniform accessories"),
+		         Tribute->HasTributeUniformAccessories());
+		TestEqual(TEXT("Uniform accessory count == 5"), Tribute->GetUniformAccessoryCount(), 5);
+	}
 
 	// 5. Verify all 8 sculpted 3D tokens attach cleanly outside torso/wrist/belt surface with distinct geometry
 	if (UTributeTokenComponent* TokenComp = Tribute->GetTokenComponent())
@@ -1116,29 +1130,56 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaM4DistrictJerseyAndMeshPriorityTest,
 
 bool FCornucopiaM4DistrictJerseyAndMeshPriorityTest::RunTest(const FString& /*Parameters*/)
 {
-	// 1. Verify strict 3-tier Blender skeletal mesh resolution priority:
-	//    (1) Per-tribute override -> (2) Gender/BodyVariant -> (3) TutorialTPP cooked fallback
+	// 1. Verify strict 4-tier Blender skeletal mesh resolution priority:
+	//    (1) District+Variant SKM_Tribute_D03_Female_B -> (2) Per-tribute override -> (3) Gender/BodyVariant ->
+	//    (4) TutorialTPP cooked fallback
 	{
 		const TArray<FSoftObjectPath> Candidates =
-		    ATributeCharacter::GetCandidateCharacterMeshPaths(5, ETributeBodyVariant::Female_B);
-		TestEqual(TEXT("Exactly 3 candidate character mesh paths returned"), Candidates.Num(), 3);
-		if (Candidates.Num() == 3)
+		    ATributeCharacter::GetCandidateCharacterMeshPaths(5, ETributeBodyVariant::Female_B, 3);
+		TestEqual(TEXT("Exactly 4 candidate character mesh paths returned"), Candidates.Num(), 4);
+		if (Candidates.Num() == 4)
 		{
-			TestEqual(TEXT("Priority 1 is per-tribute override SKM_Tribute_05"), Candidates[0].GetLongPackageName(),
+			TestEqual(TEXT("Priority 1 is District+variant SKM_Tribute_D03_Female_B"),
+			          Candidates[0].GetLongPackageName(),
+			          FString(TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_D03_Female_B")));
+			TestEqual(TEXT("Priority 2 is per-tribute override SKM_Tribute_05"), Candidates[1].GetLongPackageName(),
 			          FString(TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_05")));
-			TestEqual(TEXT("Priority 2 is body-variant mesh SKM_Tribute_Female_B"), Candidates[1].GetLongPackageName(),
+			TestEqual(TEXT("Priority 3 is body-variant mesh SKM_Tribute_Female_B"), Candidates[2].GetLongPackageName(),
 			          FString(TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_Female_B")));
-			TestEqual(TEXT("Priority 3 is cooked TutorialTPP fallback"), Candidates[2].GetLongPackageName(),
+			TestEqual(TEXT("Priority 4 is cooked TutorialTPP fallback"), Candidates[3].GetLongPackageName(),
 			          FString(TEXT("/Game/Cornucopia/Character/TutorialTPP")));
 		}
 
+		// Every District / variant combination resolves its own unique mesh name (24 Standard + 48 Quarter Quell)
+		TSet<FString> UniqueD;
+		for (int32 District = 1; District <= CornucopiaRoster::NumDistricts; ++District)
+		{
+			for (ETributeBodyVariant V : {ETributeBodyVariant::Male_A, ETributeBodyVariant::Male_B,
+			                              ETributeBodyVariant::Female_A, ETributeBodyVariant::Female_B})
+			{
+				UniqueD.Add(ATributeCharacter::GetCandidateCharacterMeshPaths(0, V, District)[0].GetLongPackageName());
+			}
+		}
+		TestEqual(TEXT("48 unique D{01-12}_{Variant} mesh paths"), UniqueD.Num(), 48);
+
 		const TSet<FString> AllPresent = {
+		    TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_D03_Female_B"),
 		    TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_05"),
 		    TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_Female_B"),
 		    TEXT("/Game/Cornucopia/Character/TutorialTPP"),
 		};
-		TestEqual(TEXT("Per-tribute override wins when present"),
-		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, AllPresent)
+		TestEqual(TEXT("District+variant mesh wins when present"),
+		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, AllPresent, 3)
+		              .GetLongPackageName(),
+		          FString(TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_D03_Female_B")));
+
+		const TSet<FString> NoDistrict = {
+		    TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_05"),
+		    TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_Female_B"),
+		    TEXT("/Game/Cornucopia/Character/TutorialTPP"),
+		};
+		TestEqual(TEXT("Per-tribute override wins when District mesh absent"),
+		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, NoDistrict, 3)
 		              .GetLongPackageName(),
 		          FString(TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_05")));
 
@@ -1146,8 +1187,8 @@ bool FCornucopiaM4DistrictJerseyAndMeshPriorityTest::RunTest(const FString& /*Pa
 		    TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_Female_B"),
 		    TEXT("/Game/Cornucopia/Character/TutorialTPP"),
 		};
-		TestEqual(TEXT("Body-variant mesh wins when per-tribute override absent"),
-		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, VariantOnly)
+		TestEqual(TEXT("Body-variant mesh wins when District + per-tribute meshes absent"),
+		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, VariantOnly, 3)
 		              .GetLongPackageName(),
 		          FString(TEXT("/Game/Cornucopia/Character/Tributes/SKM_Tribute_Female_B")));
 
@@ -1155,7 +1196,7 @@ bool FCornucopiaM4DistrictJerseyAndMeshPriorityTest::RunTest(const FString& /*Pa
 		    TEXT("/Game/Cornucopia/Character/TutorialTPP"),
 		};
 		TestEqual(TEXT("TutorialTPP fallback selected when no custom Blender meshes present"),
-		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, FallbackOnly)
+		          ATributeCharacter::ResolvePreferredCharacterMeshPath(5, ETributeBodyVariant::Female_B, FallbackOnly, 3)
 		              .GetLongPackageName(),
 		          FString(TEXT("/Game/Cornucopia/Character/TutorialTPP")));
 	}

@@ -472,13 +472,15 @@ def build_skeletal_slot_material(
 
 
 def build_multislot_tribute_materials() -> list:
-    """Builds the 5 canonical Blender drop-in skeletal material slots under /Game/Cornucopia/Character/."""
+    """Builds the 7 canonical Blender drop-in skeletal material slots under /Game/Cornucopia/Character/."""
     specs = [
         ("Mat_Skin", "BaseColor", unreal.LinearColor(0.45, 0.32, 0.25, 1.0), 0.00, 0.56, 0.05),
         ("Mat_Hair", "BaseColor", unreal.LinearColor(0.065, 0.052, 0.044, 1.0), 0.04, 0.68, 0.04),
         ("Mat_Shirt", "BodyColor", unreal.LinearColor(0.20, 0.25, 0.30, 1.0), 0.06, 0.58, 0.09),
         ("Mat_PantsBoots", "BaseColor", unreal.LinearColor(0.052, 0.058, 0.066, 1.0), 0.08, 0.74, 0.05),
         ("Mat_Trim", "BodyColor", unreal.LinearColor(0.68, 0.54, 0.26, 1.0), 0.22, 0.44, 0.12),
+        ("Mat_EyeWhite", "BaseColor", unreal.LinearColor(0.92, 0.90, 0.87, 1.0), 0.00, 0.14, 0.02),
+        ("Mat_EyeIris", "BaseColor", unreal.LinearColor(0.22, 0.44, 0.28, 1.0), 0.05, 0.12, 0.04),
     ]
     return [build_skeletal_slot_material(*spec) for spec in specs]
 

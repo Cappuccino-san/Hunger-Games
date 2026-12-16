@@ -580,7 +580,7 @@ void UBTTask_CombatEngage::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* No
 	// 2. Ranged Bow / Sling execution via UGA_RangedBow
 	if (Tribute->IsRangedWeaponEquipped() && DistCm >= 750.0f && DistCm <= 4500.0f)
 	{
-		const FName AmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(Tribute->GetEquippedWeaponArchetype());
+		const FName AmmoId = Tribute->GetRequiredAmmoId();
 		if (Tribute->GetAmmoCount(AmmoId) > 0)
 		{
 			if (Tribute->IsBowDrawing())

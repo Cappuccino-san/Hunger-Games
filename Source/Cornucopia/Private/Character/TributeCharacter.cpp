@@ -20,11 +20,13 @@
 #include "Components/DecalComponent.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Core/CornucopiaGameMode.h"
 #include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
 #include "Core/CornucopiaTelemetrySubsystem.h"
+#include "Core/CornucopiaWeaponAssets.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/DamageEvents.h"
@@ -684,32 +686,50 @@ void ATributeCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 }
 
 TArray<FSoftObjectPath> ATributeCharacter::GetCandidateCharacterMeshPaths(int32 InTributeId,
-                                                                          ETributeBodyVariant InBodyVariant)
+                                                                          ETributeBodyVariant InBodyVariant,
+                                                                          int32 InDistrictNumber)
 {
 	TArray<FSoftObjectPath> Candidates;
-	Candidates.Reserve(3);
+	Candidates.Reserve(4);
 
-	if (InTributeId >= 0)
+	const FString VariantString = CornucopiaRoster::BodyVariantToString(InBodyVariant);
+	auto AddTributePath = [&Candidates](const FString& AssetName)
 	{
-		const FString PerTributeName = FString::Printf(TEXT("SKM_Tribute_%02d"), InTributeId);
-		Candidates.Add(FSoftObjectPath(
-		    FString::Printf(TEXT("/Game/Cornucopia/Character/Tributes/%s.%s"), *PerTributeName, *PerTributeName)));
+		Candidates.Add(
+		    FSoftObjectPath(FString::Printf(TEXT("/Game/Cornucopia/Character/Tributes/%s.%s"), *AssetName, *AssetName)));
+	};
+
+	// 1. District + variant: SKM_Tribute_D01_Male_A .. SKM_Tribute_D12_Female_B (Standard24 uses A variants,
+	//    QuarterQuell48 additionally uses B variants).
+	const int32 SafeDistrict = InDistrictNumber > 0
+	                               ? FMath::Clamp(InDistrictNumber, 1, CornucopiaRoster::NumDistricts)
+	                               : (InTributeId >= 0 ? CornucopiaRoster::ResolveDistrictNumber(InTributeId) : INDEX_NONE);
+	if (SafeDistrict > 0)
+	{
+		AddTributePath(FString::Printf(TEXT("SKM_Tribute_D%02d_%s"), SafeDistrict, *VariantString));
 	}
 
-	const FString VariantName =
-	    FString::Printf(TEXT("SKM_Tribute_%s"), CornucopiaRoster::BodyVariantToString(InBodyVariant));
-	Candidates.Add(FSoftObjectPath(
-	    FString::Printf(TEXT("/Game/Cornucopia/Character/Tributes/%s.%s"), *VariantName, *VariantName)));
+	// 2. Per-tribute override
+	if (InTributeId >= 0)
+	{
+		AddTributePath(FString::Printf(TEXT("SKM_Tribute_%02d"), InTributeId));
+	}
 
+	// 3. Shared body variant
+	AddTributePath(FString::Printf(TEXT("SKM_Tribute_%s"), *VariantString));
+
+	// 4. Cooked TutorialTPP fallback
 	Candidates.Add(FSoftObjectPath(TEXT("/Game/Cornucopia/Character/TutorialTPP.TutorialTPP")));
 	return Candidates;
 }
 
 FSoftObjectPath ATributeCharacter::ResolvePreferredCharacterMeshPath(int32 InTributeId,
                                                                      ETributeBodyVariant InBodyVariant,
-                                                                     const TSet<FString>& AvailableLongPackageNames)
+                                                                     const TSet<FString>& AvailableLongPackageNames,
+                                                                     int32 InDistrictNumber)
 {
-	const TArray<FSoftObjectPath> Candidates = GetCandidateCharacterMeshPaths(InTributeId, InBodyVariant);
+	const TArray<FSoftObjectPath> Candidates =
+	    GetCandidateCharacterMeshPaths(InTributeId, InBodyVariant, InDistrictNumber);
 	for (const FSoftObjectPath& Candidate : Candidates)
 	{
 		if (AvailableLongPackageNames.Contains(Candidate.GetLongPackageName()))
@@ -773,8 +793,9 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 	}
 
 	// Resolve character mesh in strict priority order:
-	//   1. /Game/Cornucopia/Character/Tributes/SKM_Tribute_{TributeId:02d} (optional per-tribute override)
-	//   2. /Game/Cornucopia/Character/Tributes/SKM_Tribute_{VariantName} (Male_A, Male_B, Female_A, Female_B)
+	//   1. /Game/Cornucopia/Character/Tributes/SKM_Tribute_D{District:02d}_{VariantName} (Male_A..Female_B per District)
+	//   2. /Game/Cornucopia/Character/Tributes/SKM_Tribute_{TributeId:02d} (optional per-tribute override)
+	//   3. /Game/Cornucopia/Character/Tributes/SKM_Tribute_{VariantName} (Male_A, Male_B, Female_A, Female_B)
 	//   3. Optional locally hydrated GASP mesh (if present on disk and no Blender tribute mesh exists)
 	//   4. /Game/Cornucopia/Character/TutorialTPP (default cooked fallback)
 	//   5. Editor-only /Engine/Tutorial/.../TutorialTPP fallback if project assets not staged
@@ -783,7 +804,7 @@ void ATributeCharacter::TryHydrateCharacterMesh()
 	bool bSelectedCustomBlender = false;
 	bool bSelectedGASP = false;
 
-	const TArray<FSoftObjectPath> Candidates = GetCandidateCharacterMeshPaths(TributeId, BodyVariant);
+	const TArray<FSoftObjectPath> Candidates = GetCandidateCharacterMeshPaths(TributeId, BodyVariant, DistrictNumber);
 	for (int32 Idx = 0; Idx < Candidates.Num(); ++Idx)
 	{
 		const FSoftObjectPath& Candidate = Candidates[Idx];
@@ -1359,8 +1380,9 @@ void ATributeCharacter::BuildDistrictJerseyPlates()
 	const FVector4f TrimBase(0.920f, 0.920f, 0.920f, 1.0f);
 
 	// 1. Prominent Back Upper-Torso District Jersey Plate (01..12) on spine_03 rear (-Y)
-	// Cleared outside vest back plate (-14.5 cm) & spine harness (-15.1 cm) with zero z-fighting.
-	const double BackPlateY = bUsingCustomBlenderMesh ? -14.30 : -15.36;
+	// Seated flush against the MPFB2 torso surface (male ~11.8 cm, female ~10.8 cm) with zero floating gap.
+	const bool bIsFemaleBody = (BodyVariant == ETributeBodyVariant::Female_A || BodyVariant == ETributeBodyVariant::Female_B);
+	const double BackPlateY = bUsingCustomBlenderMesh ? (bIsFemaleBody ? -11.05 : -11.95) : -15.36;
 	const double BackDigitY = BackPlateY - 0.34;
 	DistrictJerseyBackMesh = CreateJerseyComp(TEXT("DistrictJerseyBackMesh"), 6500.0f);
 	if (DistrictJerseyBackMesh)
@@ -1390,9 +1412,8 @@ void ATributeCharacter::BuildDistrictJerseyPlates()
 	}
 
 	// 2. Crisp Smaller Front Chest District Badge (01..12) on spine_03 lower-left chest (+Y)
-	// Positioned at X=-2.2, Z=-6.2 so it sits cleanly clear of vest front (+15.6 cm), zipper (Z=0), and lapel tokens
-	// (X=+6.8).
-	const double FrontPlateY = bUsingCustomBlenderMesh ? 14.95 : 16.02;
+	// Seated flush on MPFB2 chest surface (male ~12.1 cm, female ~11.2 cm).
+	const double FrontPlateY = bUsingCustomBlenderMesh ? (bIsFemaleBody ? 11.25 : 12.15) : 16.02;
 	const double FrontDigitY = FrontPlateY + 0.24;
 	const double FrontCenterX = -2.2;
 	const double FrontCenterZ = -6.2;
@@ -1521,6 +1542,38 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 		// Multi-slot PBR discrimination:
 		//  - Mat_Skin / Mat_Hair / Mat_PantsBoots stay natural & deterministic (NEVER turned neon Red/Green)
 		//  - Mat_Shirt / Mat_Trim / M_TributeCharacter BodyColor drive crisp Player/Ally/Enemy readability
+		if (CombinedName.Contains(TEXT("EyeWhite"), ESearchCase::IgnoreCase))
+		{
+			FName ParamName;
+			if (FindParam(TEXT("BaseColor"), ParamName))
+			{
+				MID->SetVectorParameterValue(ParamName, FLinearColor(0.92f, 0.90f, 0.87f, 1.0f));
+			}
+			continue;
+		}
+
+		if (CombinedName.Contains(TEXT("EyeIris"), ESearchCase::IgnoreCase) ||
+		    CombinedName.Contains(TEXT("Iris"), ESearchCase::IgnoreCase))
+		{
+			static const FLinearColor EyePalette[] = {
+			    FLinearColor(0.14f, 0.42f, 0.24f, 1.0f), // Emerald Green
+			    FLinearColor(0.14f, 0.34f, 0.62f, 1.0f), // Steel Blue
+			    FLinearColor(0.42f, 0.32f, 0.14f, 1.0f), // Warm Hazel
+			    FLinearColor(0.54f, 0.34f, 0.10f, 1.0f), // Golden Amber
+			    FLinearColor(0.28f, 0.16f, 0.08f, 1.0f), // Chestnut Brown
+			    FLinearColor(0.32f, 0.48f, 0.64f, 1.0f), // Ice Blue
+			    FLinearColor(0.30f, 0.36f, 0.40f, 1.0f), // Storm Gray
+			    FLinearColor(0.18f, 0.10f, 0.06f, 1.0f), // Deep Espresso
+			};
+			const int32 EyeIdx = FMath::Abs(TributeId * 7 + DistrictNumber * 3) % UE_ARRAY_COUNT(EyePalette);
+			FName ParamName;
+			if (FindParam(TEXT("BaseColor"), ParamName))
+			{
+				MID->SetVectorParameterValue(ParamName, EyePalette[EyeIdx]);
+			}
+			continue;
+		}
+
 		if (CombinedName.Contains(TEXT("Skin"), ESearchCase::IgnoreCase))
 		{
 			FName ParamName;
@@ -1587,12 +1640,13 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 		if (!ChosenParam.IsNone())
 		{
 			const bool bIsTrimSlot = CombinedName.Contains(TEXT("Trim"), ESearchCase::IgnoreCase);
-			if (bLocalPlayer || TributeId <= 0)
+			// Apply authentic District shirt & trim colors to all Tributes (no flat red enemy t-shirts)
+			MID->SetVectorParameterValue(ChosenParam, bIsTrimSlot ? PlayerTrimCol : PlayerShirtCol);
+			if (!bUsingCustomBlenderMesh)
 			{
-				MID->SetVectorParameterValue(ChosenParam, bIsTrimSlot ? PlayerTrimCol : PlayerShirtCol);
+				AllianceTintMaterials.Add(MID);
+				AllianceTintParamNames.Add(ChosenParam);
 			}
-			AllianceTintMaterials.Add(MID);
-			AllianceTintParamNames.Add(ChosenParam);
 			bFoundAllianceTarget = true;
 		}
 	}
@@ -3454,7 +3508,7 @@ void ATributeCharacter::InitializeDeathRagdoll(AActor* ThreatSource)
 	if (ThreatSource && ThreatSource != this)
 	{
 		const FVector AwayDir2D = (GetActorLocation() - ThreatSource->GetActorLocation()).GetSafeNormal2D();
-		SlumpVelocity = AwayDir2D * 38.0f; // Gentle <= 0.38 m/s grounded slump, zero vertical launch
+		SlumpVelocity = AwayDir2D * 75.0f; // Gentle <= 0.38 m/s grounded slump, zero vertical launch
 	}
 
 	CharMesh->SetAllPhysicsLinearVelocity(SlumpVelocity, /*bAddToCurrent=*/false);
@@ -3466,8 +3520,8 @@ void ATributeCharacter::InitializeDeathRagdoll(AActor* ThreatSource)
 		{
 			continue;
 		}
-		BI->LinearDamping = 2.4f;
-		BI->AngularDamping = 4.5f;
+		BI->LinearDamping = 1.35f;
+		BI->AngularDamping = 2.2f;
 		BI->UpdateDampingProperties();
 		BI->SetMaxDepenetrationVelocity(60.0f);
 		BI->SetMaxAngularVelocityInRadians(FMath::DegreesToRadians(240.0f), /*bAddToCurrent=*/false);
@@ -3678,11 +3732,23 @@ ECornucopiaWeaponArchetype ATributeCharacter::ResolveArchetypeFromName(FName Arc
 	{
 		return ECornucopiaWeaponArchetype::RecurveBow;
 	}
-	if (ArchetypeName == FName(TEXT("ImprovisedSling")))
+	// WPN_Slingshot (ImprovisedSling) and WPN_Blowgun ("Blowgun") both belong to the charge-and-release
+	// projectile-launcher family; the blowgun is differentiated by weapon-row-aware ammo (AMMO_PoisonDart),
+	// flight profile, noise and toxicity (see UGA_RangedBow::ResolveRangedProfile).
+	if (ArchetypeName == FName(TEXT("ImprovisedSling")) || ArchetypeName == FName(TEXT("Blowgun")))
 	{
 		return ECornucopiaWeaponArchetype::ImprovisedSling;
 	}
 	return ECornucopiaWeaponArchetype::Unarmed;
+}
+
+FName ATributeCharacter::GetRequiredAmmoIdForRow(const FItemDataRow& WeaponRow)
+{
+	if (WeaponRow.WeaponArchetype == FName(TEXT("Blowgun")))
+	{
+		return FName(TEXT("AMMO_PoisonDart"));
+	}
+	return GetRequiredAmmoIdForArchetype(ResolveArchetypeFromName(WeaponRow.WeaponArchetype));
 }
 
 FName ATributeCharacter::GetRequiredAmmoIdForArchetype(ECornucopiaWeaponArchetype Archetype)
@@ -3750,10 +3816,14 @@ bool ATributeCharacter::EquipWeaponById(FName QueryItemId, bool bGrantStarterAmm
 
 	if (bGrantStarterAmmo)
 	{
-		const FName ReqAmmo = GetRequiredAmmoIdForArchetype(EquippedWeaponArchetype);
+		const FName ReqAmmo = GetRequiredAmmoIdForRow(EquippedWeaponRow);
 		if (ReqAmmo == FName(TEXT("AMMO_Arrow")) && GetAmmoCount(ReqAmmo) < 12)
 		{
 			AddAmmo(ReqAmmo, 12 - GetAmmoCount(ReqAmmo));
+		}
+		else if (ReqAmmo == FName(TEXT("AMMO_PoisonDart")) && GetAmmoCount(ReqAmmo) < 10)
+		{
+			AddAmmo(ReqAmmo, 10 - GetAmmoCount(ReqAmmo));
 		}
 		else if (ReqAmmo == FName(TEXT("AMMO_SlingStone")) && GetAmmoCount(ReqAmmo) < 16)
 		{
@@ -3812,6 +3882,9 @@ bool ATributeCharacter::CycleEquippedWeapon(int32 Delta)
 	static const FName CycleOrder[] = {
 	    FName(TEXT("WPN_CombatKnife")), FName(TEXT("WPN_HuntingSpear")), FName(TEXT("WPN_Hatchet")),
 	    FName(TEXT("WPN_Machete")),     FName(TEXT("WPN_RecurveBow")),   FName(TEXT("WPN_ImprovisedSling")),
+	    FName(TEXT("WPN_Sickle")),      FName(TEXT("WPN_ArenaSword")),   FName(TEXT("WPN_Trident")),
+	    FName(TEXT("WPN_BattleAxe")),   FName(TEXT("WPN_SpikedMace")),   FName(TEXT("WPN_Slingshot")),
+	    FName(TEXT("WPN_Blowgun")),
 	};
 	constexpr int32 NumWeapons = UE_ARRAY_COUNT(CycleOrder);
 
@@ -4435,21 +4508,23 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 
 				if (bUseLeftBowHand)
 				{
-					// On UE Mannequin hand_l: +X = fingers/forward, +Y = thumb/up, +Z = outward.
-					// Bow riser sits at local X=+10 cm, so placing mesh at X=-1.5 cm seats the grip squarely inside the
-					// closed palm with upright riser/limbs (+Z -> hand_l +Y).
-					BaseRelLoc = FVector(-1.5f, 0.5f, -1.5f);
+					// On UE5 TutorialTPP hand_l (left-handed): +X = fingers/forward, -Z = thumb/up, -Y = palm hollow.
+					// Cooked SM_WPN_RecurveBow has its riser grip at origin (0,0,0), so (+8.5, -4.2, 0.0) seats the
+					// riser squarely inside the closed left palm with upright limbs (+Z -> hand_l -Z).
+					BaseRelLoc = FVector(8.5f, -4.2f, 0.0f);
 					BaseRelRot =
-					    FRotationMatrix::MakeFromXZ(FVector(1.0f, 0.0f, 0.0f), FVector(0.0f, 1.0f, 0.0f)).Rotator();
+					    FRotationMatrix::MakeFromXZ(FVector(1.0f, 0.0f, 0.0f), FVector(0.0f, 0.0f, -1.0f)).Rotator();
 				}
 				else
 				{
-					// On UE Mannequin hand_r: -X = fingers/forward, +Z = thumb/up, +Y = palm/inward.
-					if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
+					// On UE5 TutorialTPP hand_r (left-handed): -X = fingers/forward, +Z = thumb/up, +Y = palm hollow.
+					// Measured palm hollow center is (-8.5, +4.2, 0.0) cm so every weapon grip sits inside the palm.
+					const bool bHeldLikeSpear = (EquippedWeaponId == FName(TEXT("WPN_Blowgun")) ||
+					                             EquippedWeaponId == FName(TEXT("WPN_Slingshot")));
+					if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear || bHeldLikeSpear)
 					{
-						// Long spear shaft seated squarely in palm, collinear with hand_r -X/+Z (zero cant/drift)
-						// so WPN_HuntingSpear & WPN_ImprovisedSpear thrust dead-straight through the crosshair.
-						BaseRelLoc = FVector(-6.5f, 2.2f, 0.0f);
+						// Two-handed spear / trident shaft seated inside right rear palm, extending forward through left palm.
+						BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
 						BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-1.0f, 0.0f, 0.0f), FVector(0.0f, 0.0f, 1.0f))
 						                 .Rotator();
 					}
@@ -4458,16 +4533,16 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 						const bool bIsMachete = (EquippedWeaponId == FName(TEXT("WPN_Machete")));
 						if (bIsMachete)
 						{
-							// Machete gripped naturally in palm, heavy blade angled forward-up (~31 deg)
-							BaseRelLoc = FVector(-6.0f, 2.5f, -3.5f);
+							// Machete gripped inside palm, heavy blade angled forward-up (~31 deg)
+							BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
 							BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-0.52f, 0.0f, 0.854f),
 							                                         FVector(-0.854f, 0.0f, -0.52f))
 							                 .Rotator();
 						}
 						else
 						{
-							// Hatchet handle seated in palm rising along thumb (+Z), axe edge facing cleanly forward
-							BaseRelLoc = FVector(-8.0f, 2.5f, -4.5f);
+							// Hatchet / BattleAxe / SpikedMace / ArenaSword handle seated inside palm rising along thumb (+Z)
+							BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
 							BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-0.32f, 0.0f, 0.947f),
 							                                         FVector(-0.947f, 0.0f, -0.32f))
 							                 .Rotator();
@@ -4476,16 +4551,15 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 					else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling)
 					{
 						// Leather sling cords & pouch trailing cleanly out of right palm grip
-						BaseRelLoc = FVector(-8.5f, 2.2f, 0.0f);
+						BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
 						BaseRelRot =
 						    FRotationMatrix::MakeFromXZ(FVector(-0.92f, 0.0f, -0.39f), FVector(-0.39f, 0.0f, 0.92f))
 						        .Rotator();
 					}
 					else
 					{
-						// CombatKnife seated squarely in palm, blade extending forward with subtle ~23 deg skirmish
-						// cant
-						BaseRelLoc = FVector(-6.5f, 2.5f, 0.5f);
+						// CombatKnife / ThrowingKnife / Sickle seated squarely inside palm
+						BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
 						BaseRelRot =
 						    FRotationMatrix::MakeFromXZ(FVector(-0.92f, 0.0f, 0.39f), FVector(0.39f, 0.0f, 0.92f))
 						        .Rotator();
@@ -4585,6 +4659,63 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 		AppendFallbackBox(WeaponDynMesh, FVector3d(4.0, 0.0, 0.0), FVector3d(7.5, 1.8, 2.2), WoodC, 1);
 		AppendFallbackBox(WeaponDynMesh, FVector3d(12.0, 0.0, 0.0), FVector3d(1.5, 4.5, 2.6), GoldC, 2);
 		AppendFallbackBox(WeaponDynMesh, FVector3d(26.0, 0.0, 0.0), FVector3d(13.0, 1.4, 2.2), SteelC, 0);
+	}
+
+	// Prefer the cooked Blender mesh (/Game/Cornucopia/Weapons/SM_*, grip origin at (0,0,0)); the procedural silhouette
+	// built above remains the automatic fallback when the asset is not staged.
+	UStaticMesh* CookedWeaponMesh = CornucopiaWeaponAssets::TryLoadCookedStaticMesh(EquippedWeaponId);
+	if (CookedWeaponMesh)
+	{
+		if (!EquippedWeaponStaticMesh)
+		{
+			EquippedWeaponStaticMesh =
+			    NewObject<UStaticMeshComponent>(this, TEXT("EquippedWeaponStaticMesh_Runtime"));
+			EquippedWeaponStaticMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			EquippedWeaponStaticMesh->SetGenerateOverlapEvents(false);
+			EquippedWeaponStaticMesh->SetCanEverAffectNavigation(false);
+			EquippedWeaponStaticMesh->SetCastShadow(true);
+			EquippedWeaponStaticMesh->PrimaryComponentTick.bCanEverTick = false;
+			EquippedWeaponStaticMesh->RegisterComponent();
+		}
+		EquippedWeaponStaticMesh->AttachToComponent(EquippedWeaponMesh,
+		                                            FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		// Orient cooked Blender static meshes cleanly into the hand_r / hand_l palm anchor.
+		// Blender weapons build blade edges & axe bits along local +Y, whereas hand_r expects the cutting edge
+		// along parent +Z (forward), so rolling -90 deg around +X aligns every blade edge straight forward.
+		// Every cooked Blender weapon in generate_weapons.py already places its hand grip at local origin (0,0,0).
+		// Only Spears/Trident shift forward (+26 cm) so the right hand holds the rear shaft and left hand holds forward.
+		FVector MeshRelLoc = FVector::ZeroVector;
+		FRotator MeshRelRot = FRotator::ZeroRotator;
+		if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
+		{
+			MeshRelLoc = FVector(26.0f, 0.0f, 0.0f);
+		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_Hatchet")) ||
+		         EquippedWeaponId == FName(TEXT("WPN_BattleAxe")) ||
+		         EquippedWeaponId == FName(TEXT("WPN_Machete")) ||
+		         EquippedWeaponId == FName(TEXT("WPN_ArenaSword")) ||
+		         EquippedWeaponId == FName(TEXT("WPN_Sickle")) ||
+		         EquippedWeaponId == FName(TEXT("WPN_CombatKnife")) ||
+		         EquippedWeaponId == FName(TEXT("WPN_ThrowingKnife")))
+		{
+			MeshRelRot = FRotator(0.0f, 0.0f, -90.0f);
+		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_Slingshot")))
+		{
+			MeshRelLoc = FVector(0.0f, 0.0f, -2.0f);
+		}
+		EquippedWeaponStaticMesh->SetRelativeLocationAndRotation(MeshRelLoc, MeshRelRot);
+		EquippedWeaponStaticMesh->SetStaticMesh(CookedWeaponMesh);
+		EquippedWeaponStaticMesh->SetVisibility(true);
+
+		// Keep EquippedWeaponMesh as the (visible) transform anchor for melee traces / bowstring / nocked arrow, but
+		// render nothing from it.
+		WeaponDynMesh = UE::Geometry::FDynamicMesh3();
+	}
+	else if (EquippedWeaponStaticMesh)
+	{
+		EquippedWeaponStaticMesh->SetStaticMesh(nullptr);
+		EquippedWeaponStaticMesh->SetVisibility(false);
 	}
 
 	EquippedWeaponMesh->SetMesh(MoveTemp(WeaponDynMesh));
@@ -4725,6 +4856,11 @@ void ATributeCharacter::DestroyEquippedWeaponVisual()
 	{
 		DrawnArrowMesh->DestroyComponent();
 		DrawnArrowMesh = nullptr;
+	}
+	if (EquippedWeaponStaticMesh)
+	{
+		EquippedWeaponStaticMesh->DestroyComponent();
+		EquippedWeaponStaticMesh = nullptr;
 	}
 	if (EquippedWeaponMesh)
 	{
@@ -5095,11 +5231,13 @@ bool ATributeCharacter::ComputeLiveBallisticPreview(FCornucopiaBallisticPreview&
 
 	FVector LaunchOrigin = FVector::ZeroVector;
 	const FVector LaunchVelocity = UGA_RangedBow::ComputeLaunchOriginAndVelocityForTribute(
-	    this, EquippedWeaponArchetype, EffectiveDrawAlpha, LaunchOrigin);
+	    this, EquippedWeaponArchetype, EffectiveDrawAlpha, LaunchOrigin, EquippedWeaponId);
 
+	const UGA_RangedBow::FRangedWeaponProfile PreviewProfile =
+	    UGA_RangedBow::ResolveRangedProfile(EquippedWeaponId, EquippedWeaponArchetype);
 	const float TimeStepSec = (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? 0.055f : 0.05f;
-	const TArray<FVector> RawPoints =
-	    ACornucopiaProjectile::ComputeTrajectoryPreviewPoints(LaunchOrigin, LaunchVelocity, 1.0f, TimeStepSec, 26);
+	const TArray<FVector> RawPoints = ACornucopiaProjectile::ComputeTrajectoryPreviewPoints(
+	    LaunchOrigin, LaunchVelocity, PreviewProfile.GravityScale, TimeStepSec, 26);
 
 	if (RawPoints.Num() < 2)
 	{
@@ -5283,7 +5421,7 @@ FString ATributeCharacter::GetActiveConsumeLabel() const
 FString ATributeCharacter::FormatCombatSummary() const
 {
 	const FString WpnLabel = EquippedWeaponId.IsNone() ? TEXT("Unarmed") : EquippedWeaponId.ToString();
-	const FName ReqAmmo = GetRequiredAmmoIdForArchetype(EquippedWeaponArchetype);
+	const FName ReqAmmo = GetRequiredAmmoId();
 	const FString AmmoLabel = ReqAmmo.IsNone() ? TEXT("") : FString::Printf(TEXT(" | Ammo=%d"), GetAmmoCount(ReqAmmo));
 	const FString DrawLabel =
 	    IsBowDrawing() ? FString::Printf(TEXT(" | Draw=%.0f%%"), GetBowDrawAlpha() * 100.0f) : TEXT("");

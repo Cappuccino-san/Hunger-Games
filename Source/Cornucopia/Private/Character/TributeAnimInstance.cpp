@@ -158,12 +158,12 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 		break;
 
 	case ECornucopiaWeaponArchetype::Hatchet:
-		// Grounded weighted chopper carry squared forward — elbow tucked naturally at side
-		Target.SpinePitchDeg = 4.5f + (bCachedIsSprinting ? 7.5f : 0.0f) + BreathSin * 0.80f;
-		Target.SpineYawDeg = SwingSin * 4.5f;
-		Target.UpperArmRDir = FVector(0.16f + SwingSin * 0.22f, 0.25f, -0.95f);
-		Target.LowerArmRDir = FVector(0.88f, -0.05f, -0.12f + BreathSin * 0.025f);
-		Target.HandRThumbUp = FVector(0.10f, -0.10f, 0.99f);
+		// Upright combat carry: forearm forward-up with thumb/handle aligned so axe/sword edge faces straight ahead
+		Target.SpinePitchDeg = 5.5f + (bCachedIsSprinting ? 7.5f : 0.0f) + BreathSin * 0.80f;
+		Target.SpineYawDeg = SwingSin * 4.0f;
+		Target.UpperArmRDir = FVector(0.24f + SwingSin * 0.16f, 0.28f, -0.92f);
+		Target.LowerArmRDir = FVector(0.86f, -0.14f, 0.22f + BreathSin * 0.025f);
+		Target.HandRThumbUp = FVector(0.12f, -0.08f, 0.99f);
 		Target.UpperArmLDir = FVector(0.20f - SwingSin * 0.24f, -0.26f, -0.94f);
 		Target.LowerArmLDir = FVector(0.72f, 0.20f, -0.24f);
 		Target.HandLThumbUp = FVector(0.25f, 0.30f, 0.92f);
@@ -171,19 +171,22 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 
 	case ECornucopiaWeaponArchetype::Spear:
 	{
-		// Classic two-handed polearm guard squared straight down the forward aim line (zero rightward yaw bias)
+		// Two-handed polearm guard: right hand back near right hip/ribs gripping rear shaft,
+		// left hand extended forward across torso guiding the forward shaft.
 		const float SpearPitchRad = FMath::DegreesToRadians(FMath::Clamp(CachedAimPitch, -24.0f, 24.0f) * 0.35f);
 		const float PitchCos = FMath::Cos(SpearPitchRad);
 		const float PitchSin = FMath::Sin(SpearPitchRad);
-		Target.SpinePitchDeg = 4.5f + (bCachedIsSprinting ? 7.0f : 0.0f) + BreathSin * 0.60f;
-		Target.SpineYawDeg = SwingSin * 2.5f;
-		Target.UpperArmRDir = FVector(-0.22f + SwingSin * 0.08f, 0.22f, -0.95f);
-		Target.LowerArmRDir = FVector(0.996f * PitchCos, -0.045f, 0.02f + PitchSin + BreathSin * 0.012f);
-		Target.HandRForwardDir = FVector(0.998f * PitchCos, -0.048f, PitchSin);
+		Target.SpinePitchDeg = 5.5f + (bCachedIsSprinting ? 7.0f : 0.0f) + BreathSin * 0.60f;
+		Target.SpineYawDeg = -14.0f + SwingSin * 2.5f;
+		Target.HeadYawDeg = 12.0f;
+		Target.UpperArmRDir = FVector(-0.34f + SwingSin * 0.06f, 0.28f, -0.89f);
+		Target.LowerArmRDir = FVector(0.75f * PitchCos, -0.54f, 0.32f + PitchSin * 0.6f + BreathSin * 0.012f);
+		// Aim shaft directly from right rear palm through the forward left palm.
+		Target.HandRForwardDir = FVector(0.95f * PitchCos, -0.28f, PitchSin - 0.06f);
 		Target.HandRThumbUp = FVector(0.0f, 0.0f, 1.0f);
-		Target.UpperArmLDir = FVector(0.64f - SwingSin * 0.06f, 0.04f, -0.76f);
-		Target.LowerArmLDir = FVector(0.74f, 0.64f, 0.14f + BreathSin * 0.012f);
-		Target.HandLThumbUp = FVector(0.10f, 0.16f, 0.98f);
+		Target.UpperArmLDir = FVector(0.58f - SwingSin * 0.05f, 0.22f, -0.78f);
+		Target.LowerArmLDir = FVector(0.76f * PitchCos, 0.62f, 0.16f + PitchSin * 0.5f + BreathSin * 0.012f);
+		Target.HandLThumbUp = FVector(0.10f, 0.22f, 0.97f);
 		break;
 	}
 
@@ -480,22 +483,22 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 		}
 
 		case EMeleeSwingDirection::Overhead:
-			// Heavy overhead chop / cleave (Hatchet, Machete, Knife Heavy, Unarmed Hammer)
-			WindupPose.SpinePitchDeg = -13.0f * HeavyScale;
-			WindupPose.SpineYawDeg = 18.0f * HeavyScale;
+			// Heavy overhead chop / cleave with edge leading cleanly forward-down (no inverted wrist flip)
+			WindupPose.SpinePitchDeg = -12.0f * HeavyScale;
+			WindupPose.SpineYawDeg = 16.0f * HeavyScale;
 			WindupPose.ClavicleRReachDeg = 14.0f;
-			WindupPose.UpperArmRDir = FVector(0.18f, 0.42f, 0.88f);
-			WindupPose.LowerArmRDir = FVector(-0.30f, 0.16f, 0.92f);
-			WindupPose.HandRThumbUp = FVector(-0.92f, 0.0f, -0.35f);
-			WindupPose.UpperArmLDir = FVector(0.45f, -0.38f, 0.62f);
-			WindupPose.LowerArmLDir = FVector(0.30f, 0.42f, 0.82f);
+			WindupPose.UpperArmRDir = FVector(0.28f, 0.36f, 0.88f);
+			WindupPose.LowerArmRDir = FVector(-0.18f, 0.10f, 0.96f);
+			WindupPose.HandRThumbUp = FVector(0.86f, -0.08f, 0.50f);
+			WindupPose.UpperArmLDir = FVector(0.45f, -0.34f, 0.52f);
+			WindupPose.LowerArmLDir = FVector(0.36f, 0.44f, 0.72f);
 
-			FollowPose.SpinePitchDeg = 20.0f * HeavyScale;
-			FollowPose.SpineYawDeg = -18.0f * HeavyScale;
-			FollowPose.ClavicleRReachDeg = 14.0f;
-			FollowPose.UpperArmRDir = FVector(0.84f, -0.16f, -0.46f);
-			FollowPose.LowerArmRDir = FVector(0.62f, -0.34f, -0.72f);
-			FollowPose.HandRThumbUp = FVector(0.65f, -0.25f, 0.70f);
+			FollowPose.SpinePitchDeg = 18.0f * HeavyScale;
+			FollowPose.SpineYawDeg = -16.0f * HeavyScale;
+			FollowPose.ClavicleRReachDeg = 16.0f;
+			FollowPose.UpperArmRDir = FVector(0.86f, -0.14f, -0.42f);
+			FollowPose.LowerArmRDir = FVector(0.76f, -0.24f, -0.58f);
+			FollowPose.HandRThumbUp = FVector(0.42f, -0.12f, 0.90f);
 			FollowPose.UpperArmLDir = FVector(-0.18f, -0.52f, -0.80f);
 			FollowPose.LowerArmLDir = FVector(0.22f, -0.48f, -0.82f);
 			break;
@@ -988,17 +991,17 @@ void FTributeAnimInstanceProxy::ApplyProceduralPoseOverrides(FPoseContext& Outpu
 	}
 
 	// Step G: Align Left Arm (upperarm_l -> lowerarm_l -> hand_l) in Component Space
-	// On UE Mannequin left arm, lowerarm_l +Z matches hand_l +Y (thumb/bow-riser-top); align forearm & hand cleanly!
+	// On UE Mannequin left arm (exact mirror of right arm): lowerarm_l +Y and hand_l -Z point toward thumb/grip-top.
 	const FVector UpperL_CS = CharToMeshCS(CurrentPoseState.UpperArmLDir);
 	const FVector LowerL_CS = CharToMeshCS(CurrentPoseState.LowerArmLDir);
 	const FVector ThumbL_CS = CharToMeshCS(CurrentPoseState.HandLThumbUp);
 	AlignLimbSegmentCS(CSPose, UpperArmLIdx, LowerArmLIdx, UpperL_CS);
-	AlignLimbSegmentCS(CSPose, LowerArmLIdx, HandLIdx, LowerL_CS, &ThumbL_CS, EAxis::Z);
+	AlignLimbSegmentCS(CSPose, LowerArmLIdx, HandLIdx, LowerL_CS, &ThumbL_CS, EAxis::Y);
 
 	{
 		FTransform HandLCS = CSPose.GetComponentSpaceTransform(HandLIdx);
 		const FVector FingersDir = HandLCS.GetUnitAxis(EAxis::X).GetSafeNormal();
-		const FVector CurrentThumb = HandLCS.GetUnitAxis(EAxis::Y);
+		const FVector CurrentThumb = (-HandLCS.GetUnitAxis(EAxis::Z)).GetSafeNormal();
 		const FVector DesiredThumbProj =
 		    (ThumbL_CS - FingersDir * FVector::DotProduct(ThumbL_CS, FingersDir)).GetSafeNormal();
 		const FVector CurrentThumbProj =

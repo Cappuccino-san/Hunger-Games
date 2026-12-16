@@ -7,6 +7,7 @@
 
 class UBoxComponent;
 class UDynamicMeshComponent;
+class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class ALootPickupActor;
@@ -84,6 +85,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Loot")
 	UDynamicMeshComponent* GetVisualMeshComponent() const { return VisualMeshComponent; }
 
+	/** True when a cooked /Game/Cornucopia/Weapons/SM_* mesh is displayed instead of the procedural silhouette. */
+	bool IsUsingCookedMesh() const;
+
 	/** Computes deterministic bounding half-extents (cm) for a DT_Items row prior to ground-snap validation. */
 	static FVector ComputeHalfExtentForItem(const FItemDataRow& ItemRow);
 
@@ -92,6 +96,8 @@ public:
 
 private:
 	void BuildProceduralItemVisual(UMaterialInterface* InVisualMaterial);
+	/** Loads /Game/Cornucopia/Weapons/SM_<ItemID>; returns false (procedural fallback) when not staged. */
+	bool TryApplyCookedItemVisual();
 	void ApplyLootMaterials(UMaterialInterface* InVisualMaterial);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot", meta = (AllowPrivateAccess = "true"))
@@ -99,6 +105,10 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UDynamicMeshComponent> VisualMeshComponent;
+
+	/** Cooked Blender weapon/ammo/trap mesh; preferred over VisualMeshComponent when staged. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Loot", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UStaticMeshComponent> CookedMeshComponent;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> ProceduralMaterials;

@@ -28,6 +28,7 @@ class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UNavigationInvokerComponent;
 class UPhysicsAsset;
+class UStaticMeshComponent;
 class USkeletalMesh;
 class USkeleton;
 class USpringArmComponent;
@@ -280,13 +281,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Visuals")
 	bool IsUsingCustomBlenderMesh() const { return bUsingCustomBlenderMesh; }
 
-	/** Returns candidate skeletal mesh paths in exact priority order: Per-Tribute -> Variant -> TutorialTPP fallback.
-	 */
-	static TArray<FSoftObjectPath> GetCandidateCharacterMeshPaths(int32 InTributeId, ETributeBodyVariant InBodyVariant);
+	/** Returns candidate skeletal mesh paths in exact priority order:
+	 *  SKM_Tribute_D{District:02d}_{Variant} -> SKM_Tribute_{TributeId:02d} -> SKM_Tribute_{Variant} -> TutorialTPP.
+	 *  InDistrictNumber <= 0 derives the District from the roster mapping of InTributeId. */
+	static TArray<FSoftObjectPath> GetCandidateCharacterMeshPaths(int32 InTributeId, ETributeBodyVariant InBodyVariant,
+	                                                              int32 InDistrictNumber = INDEX_NONE);
 
 	/** Resolves the highest-priority character mesh path against an explicit set of available long package names. */
 	static FSoftObjectPath ResolvePreferredCharacterMeshPath(int32 InTributeId, ETributeBodyVariant InBodyVariant,
-	                                                         const TSet<FString>& AvailableLongPackageNames);
+	                                                         const TSet<FString>& AvailableLongPackageNames,
+	                                                         int32 InDistrictNumber = INDEX_NONE);
 
 	/** Deterministic per-tribute skin tone, hair color, and neutral player District shirt tone. */
 	static FLinearColor GetDeterministicSkinColor(int32 InTributeId);
@@ -347,6 +351,12 @@ public:
 
 	/** Returns the required ammo DT_Items ID for ranged archetypes (AMMO_Arrow / AMMO_SlingStone / NAME_None). */
 	static FName GetRequiredAmmoIdForArchetype(ECornucopiaWeaponArchetype Archetype);
+
+	/** Row-aware ammo resolution (WeaponArchetype "Blowgun" -> AMMO_PoisonDart, otherwise archetype based). */
+	static FName GetRequiredAmmoIdForRow(const FItemDataRow& WeaponRow);
+
+	/** Required ammo for the currently equipped weapon (row-aware; NAME_None for melee / unarmed). */
+	FName GetRequiredAmmoId() const { return GetRequiredAmmoIdForRow(EquippedWeaponRow); }
 
 	/** Equips a weapon from DT_Items (or Unarmed if NAME_None/"Unarmed") and updates visual mesh & combat state. */
 	UFUNCTION(BlueprintCallable, Category = "Cornucopia|Combat")
@@ -923,6 +933,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UDynamicMeshComponent> EquippedWeaponMesh;
+
+	/** Cooked Blender /Game/Cornucopia/Weapons/SM_* mesh (child of EquippedWeaponMesh); procedural silhouette is the fallback. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> EquippedWeaponStaticMesh;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UDynamicMeshComponent> BowStringMesh;

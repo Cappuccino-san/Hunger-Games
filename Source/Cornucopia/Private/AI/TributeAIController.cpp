@@ -735,7 +735,7 @@ bool ATributeAIController::EnsureBestWeaponEquippedForDistance(float DistanceToE
 		    (Arch == ECornucopiaWeaponArchetype::RecurveBow || Arch == ECornucopiaWeaponArchetype::ImprovisedSling);
 		if (bIsRanged)
 		{
-			const FName AmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(Arch);
+			const FName AmmoId = ATributeCharacter::GetRequiredAmmoIdForRow(Row);
 			if (Tribute->GetAmmoCount(AmmoId) <= 0)
 			{
 				return -1.0f; // Out of ammo — switch to melee!
@@ -1448,7 +1448,12 @@ FVector ATributeAIController::ComputeObstacleAvoidanceDirection(const ATributeCh
 		return DesiredDir2D;
 	}
 
-	const FVector ProbeOrigin = Tribute->GetActorLocation() + FVector(0.0f, 0.0f, 12.0f);
+	const FVector ActorLoc = Tribute->GetActorLocation();
+	const FVector ProbeOrigin = ActorLoc + FVector(0.0f, 0.0f, 12.0f);
+	const float FootZ = static_cast<float>(ActorLoc.Z) - ATributeCharacter::DefaultCapsuleHalfHeightCm;
+	const UCharacterMovementComponent* MoveComp = Tribute->GetCharacterMovement();
+	const float WalkableFloorZ = MoveComp ? FMath::Max(0.72f, MoveComp->GetWalkableFloorZ()) : 0.72f;
+
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(CornucopiaAIWhiskerProbe), /*bTraceComplex=*/false);
 	Params.AddIgnoredActor(Tribute);
 
@@ -1456,9 +1461,25 @@ FVector ATributeAIController::ComputeObstacleAvoidanceDirection(const ATributeCh
 	{
 		if (World->LineTraceSingleByChannel(OutHit, ProbeOrigin, ProbeOrigin + Dir2D * DistCm, ECC_WorldStatic, Params))
 		{
-			// Ignore walkable floors / ramps / stairs (normal pointing predominantly upward).
-			if (OutHit.ImpactNormal.Z <= 0.65f)
+			// Treat walls and unclimbable steep hills (normal Z < WalkableFloorZ) as blocked.
+			if (OutHit.ImpactNormal.Z < WalkableFloorZ)
 			{
+				return true;
+			}
+		}
+		// Ground-slope lookahead: detect steep unclimbable hills or cliff rises before running up/down them.
+		const float AheadDist = FMath::Min(DistCm, 180.0f);
+		const FVector AheadXY = ActorLoc + Dir2D * AheadDist;
+		FHitResult GroundHit;
+		if (World->LineTraceSingleByChannel(GroundHit, FVector(AheadXY.X, AheadXY.Y, ActorLoc.Z + 220.0f),
+		                                    FVector(AheadXY.X, AheadXY.Y, ActorLoc.Z - 260.0f), ECC_WorldStatic,
+		                                    Params))
+		{
+			const float RiseCm = static_cast<float>(GroundHit.ImpactPoint.Z) - FootZ;
+			if (GroundHit.ImpactNormal.Z < WalkableFloorZ || RiseCm > 130.0f)
+			{
+				OutHit = GroundHit;
+				OutHit.Distance = AheadDist * 0.55f;
 				return true;
 			}
 		}
@@ -1480,22 +1501,45 @@ FVector ATributeAIController::ComputeObstacleAvoidanceDirection(const ATributeCh
 
 	if (!bFwdBlocked)
 	{
-		// Gentle corner-clearance nudge if grazing an obstacle edge on one side.
-		if (bL30Blocked && !bR30Blocked && L30Hit.Distance < 110.0f)
+		// Gentle corner-clearance nudge if grazing an obstacle edge or steep bank on one side.
+		if (bL30Blocked && !bR30Blocked && L30Hit.Distance < 120.0f)
 		{
-			return (DesiredDir2D + Right2D * 0.55f).GetSafeNormal2D();
+			return (DesiredDir2D + Right2D * 0.60f).GetSafeNormal2D();
 		}
-		if (bR30Blocked && !bL30Blocked && R30Hit.Distance < 110.0f)
+		if (bR30Blocked && !bL30Blocked && R30Hit.Distance < 120.0f)
 		{
-			return (DesiredDir2D - Right2D * 0.55f).GetSafeNormal2D();
+			return (DesiredDir2D - Right2D * 0.60f).GetSafeNormal2D();
 		}
 		return DesiredDir2D;
 	}
 
-	// Forward ray hit a blocking cover box / wall: evaluate left vs right whisker clearance.
+	// Forward ray hit a blocking cover box, wall, or unclimbable hill: evaluate wide whisker clearance.
 	FHitResult L60Hit, R60Hit;
 	const bool bL60Blocked = ProbeRay(Left60, ProbeDistanceCm * 0.95f, L60Hit);
 	const bool bR60Blocked = ProbeRay(Right60, ProbeDistanceCm * 0.95f, R60Hit);
+
+	if (bL60Blocked && bR60Blocked)
+	{
+		// Wide concave wall / hill bowl: probe 90 and 120 deg escape bearings so we turn out decisively.
+		const float EscapeAngles[4] = {-90.0f, 90.0f, -125.0f, 125.0f};
+		for (float Ang : EscapeAngles)
+		{
+			const FVector CandDir = DesiredDir2D.RotateAngleAxis(Ang, FVector::UpVector).GetSafeNormal2D();
+			FHitResult CandHit;
+			if (!ProbeRay(CandDir, ProbeDistanceCm, CandHit))
+			{
+				LastFlankSideSign = (Ang >= 0.0f) ? 1.0f : -1.0f;
+				if (World->GetTimeSeconds() >= FlankDetourUntilWorldTime)
+				{
+					FlankDetourLocation = ActorLoc + CandDir * 520.0f;
+					FlankDetourUntilWorldTime = World->GetTimeSeconds() + 2.2;
+					DirectSteerUntilWorldTime = FMath::Max(DirectSteerUntilWorldTime, FlankDetourUntilWorldTime);
+					StopMovement();
+				}
+				return CandDir;
+			}
+		}
+	}
 
 	const float LeftScore =
 	    (bL30Blocked ? L30Hit.Distance : ProbeDistanceCm) + (bL60Blocked ? L60Hit.Distance : ProbeDistanceCm);
@@ -1509,7 +1553,7 @@ FVector ATributeAIController::ComputeObstacleAvoidanceDirection(const ATributeCh
 	}
 	LastFlankSideSign = ChosenSign;
 
-	// Slide cleanly along the obstacle face tangent toward the clearer corner.
+	// Slide cleanly along the obstacle / hill contour tangent toward the clearer side.
 	const FVector WallNormal2D = FVector(FwdHit.ImpactNormal.X, FwdHit.ImpactNormal.Y, 0.0f).GetSafeNormal();
 	FVector Tangent2D = FVector::CrossProduct(FVector::UpVector, WallNormal2D).GetSafeNormal2D();
 	if (FVector::DotProduct(Tangent2D, Right2D * ChosenSign) < 0.0f)
@@ -1521,12 +1565,12 @@ FVector ATributeAIController::ComputeObstacleAvoidanceDirection(const ATributeCh
 		Tangent2D = Right2D * ChosenSign;
 	}
 
-	if (FwdHit.Distance < 125.0f && World->GetTimeSeconds() >= FlankDetourUntilWorldTime)
+	if (FwdHit.Distance < 140.0f && World->GetTimeSeconds() >= FlankDetourUntilWorldTime)
 	{
-		CommitLateralFlankAroundObstacle(Tribute, DesiredDir2D, FwdHit, 0.95f);
+		CommitLateralFlankAroundObstacle(Tribute, DesiredDir2D, FwdHit, 1.35f);
 	}
 
-	return (Tangent2D * 0.85f + DesiredDir2D * 0.25f).GetSafeNormal2D();
+	return (Tangent2D * 0.90f + DesiredDir2D * 0.15f).GetSafeNormal2D();
 }
 
 bool ATributeAIController::CommitLateralFlankAroundObstacle(const ATributeCharacter* Tribute,
@@ -1720,8 +1764,14 @@ void ATributeAIController::TickUnstuckWatchdog(float DeltaSeconds)
 		return;
 	}
 
-	// Reset timers immediately whenever the bot progresses >= 1.0 m (100 cm)
-	if (FVector::Dist2D(CurrentLoc, UnstuckAnchorLocation) >= UnstuckProgressThresholdCm)
+	// Detect up-and-down hill oscillation: sliding on an unclimbable slope must NOT reset the stuck watchdog.
+	const UCharacterMovementComponent* MoveComp = Tribute->GetCharacterMovement();
+	const float WalkableZ = MoveComp ? FMath::Max(0.72f, MoveComp->GetWalkableFloorZ()) : 0.72f;
+	const bool bOnSteepSlope = (MoveComp && MoveComp->CurrentFloor.bBlockingHit &&
+	                            MoveComp->CurrentFloor.HitResult.ImpactNormal.Z < WalkableZ);
+
+	// Reset timers whenever the bot makes real walkable progress >= 1.0 m (100 cm)
+	if (!bOnSteepSlope && FVector::Dist2D(CurrentLoc, UnstuckAnchorLocation) >= UnstuckProgressThresholdCm)
 	{
 		UnstuckAnchorLocation = CurrentLoc;
 		UnstuckElapsedSeconds = 0.0f;
@@ -1729,7 +1779,7 @@ void ATributeAIController::TickUnstuckWatchdog(float DeltaSeconds)
 	}
 	else
 	{
-		UnstuckElapsedSeconds += DeltaSeconds;
+		UnstuckElapsedSeconds += bOnSteepSlope ? (DeltaSeconds * 2.0f) : DeltaSeconds;
 		if (UnstuckElapsedSeconds >= UnstuckRecoveryWindowSeconds)
 		{
 			TriggerUnstuckRecovery();
@@ -1796,28 +1846,55 @@ void ATributeAIController::TriggerUnstuckRecovery()
 	const FVector RightDir = Tribute->GetActorRightVector().GetSafeNormal2D();
 	const FVector ForwardDir = Tribute->GetActorForwardVector().GetSafeNormal2D();
 	float SideSign = ((TotalUnstuckRecoveries + FMath::Max(0, Tribute->GetTributeId())) % 2 == 0) ? 1.0f : -1.0f;
+	FVector EscapeDir = (RightDir * SideSign * 0.85f - ForwardDir * 0.35f).GetSafeNormal2D();
 	if (UWorld* World = GetWorld())
 	{
-		const FVector ProbeStart = Tribute->GetActorLocation() + FVector(0.0f, 0.0f, 12.0f);
+		const FVector ActorLoc = Tribute->GetActorLocation();
+		const FVector ProbeStart = ActorLoc + FVector(0.0f, 0.0f, 12.0f);
+		const UCharacterMovementComponent* MoveComp = Tribute->GetCharacterMovement();
+		const float WalkableZ = MoveComp ? FMath::Max(0.72f, MoveComp->GetWalkableFloorZ()) : 0.72f;
 		FCollisionQueryParams FlankParams(SCENE_QUERY_STAT(CornucopiaAIUnstuckFlank), /*bTraceComplex=*/false);
 		FlankParams.AddIgnoredActor(Tribute);
-		FHitResult RHit, LHit;
-		const bool bRHit = World->LineTraceSingleByChannel(RHit, ProbeStart, ProbeStart + RightDir * 300.0f,
-		                                                   ECC_WorldStatic, FlankParams);
-		const float RDist = (bRHit && RHit.ImpactNormal.Z <= 0.65f) ? RHit.Distance : 300.0f;
-		const bool bLHit = World->LineTraceSingleByChannel(LHit, ProbeStart, ProbeStart - RightDir * 300.0f,
-		                                                   ECC_WorldStatic, FlankParams);
-		const float LDist = (bLHit && LHit.ImpactNormal.Z <= 0.65f) ? LHit.Distance : 300.0f;
-		if (FMath::Abs(RDist - LDist) > 30.0f)
+
+		// Probe 8 bearings (preferring lateral & downhill walkable ground) so a bot stuck on a hill or wall
+		// commits decisively to a genuinely climbable/clear direction instead of running back into the slope.
+		const float CandidateAngles[8] = {90.0f, -90.0f, 135.0f, -135.0f, 60.0f, -60.0f, 180.0f, 30.0f};
+		float BestScore = -1e6f;
+		for (float Ang : CandidateAngles)
 		{
-			SideSign = (RDist >= LDist) ? 1.0f : -1.0f;
+			const FVector Dir = ForwardDir.RotateAngleAxis(Ang, FVector::UpVector).GetSafeNormal2D();
+			FHitResult WallHit;
+			const bool bWallHit = World->LineTraceSingleByChannel(WallHit, ProbeStart, ProbeStart + Dir * 420.0f,
+			                                                      ECC_WorldStatic, FlankParams) &&
+			                      (WallHit.ImpactNormal.Z < WalkableZ);
+			const float ClearDist = bWallHit ? WallHit.Distance : 420.0f;
+			FHitResult FloorHit;
+			const FVector SampleXY = ActorLoc + Dir * FMath::Min(ClearDist * 0.75f, 260.0f);
+			float FloorBonus = 0.0f;
+			if (World->LineTraceSingleByChannel(FloorHit, FVector(SampleXY.X, SampleXY.Y, ActorLoc.Z + 220.0f),
+			                                    FVector(SampleXY.X, SampleXY.Y, ActorLoc.Z - 320.0f), ECC_WorldStatic,
+			                                    FlankParams))
+			{
+				const bool bWalkable = (FloorHit.ImpactNormal.Z >= WalkableZ);
+				const float DeltaZ = static_cast<float>(FloorHit.ImpactPoint.Z - ActorLoc.Z);
+				// Strongly prefer walkable flat/downhill ground over steep uphill slopes.
+				FloorBonus = bWalkable ? (300.0f - FMath::Max(0.0f, DeltaZ) * 1.5f) : -400.0f;
+			}
+			const float Score = ClearDist + FloorBonus;
+			if (Score > BestScore)
+			{
+				BestScore = Score;
+				EscapeDir = Dir;
+				SideSign = (FVector::DotProduct(Dir, RightDir) >= 0.0f) ? 1.0f : -1.0f;
+			}
 		}
 		LastFlankSideSign = SideSign;
-		FlankDetourLocation = Tribute->GetActorLocation() + RightDir * SideSign * 280.0f + ForwardDir * 90.0f;
-		FlankDetourUntilWorldTime = World->GetTimeSeconds() + 1.45;
+		FlankDetourLocation = ActorLoc + EscapeDir * 560.0f;
+		FlankDetourUntilWorldTime = World->GetTimeSeconds() + 2.35;
 		DirectSteerUntilWorldTime = FMath::Max(DirectSteerUntilWorldTime, FlankDetourUntilWorldTime);
+		// Drop the blocked destination so the bot picks a fresh reachable route once it clears the hill/wall.
+		bHasActiveMoveDestination = false;
 	}
-	const FVector EscapeDir = (RightDir * SideSign * 0.85f + ForwardDir * 0.35f).GetSafeNormal2D();
 
 	Tribute->LaunchCharacter(EscapeDir * 320.0f + FVector(0.0f, 0.0f, 160.0f), /*bXYOverride=*/true,
 	                         /*bZOverride=*/false);

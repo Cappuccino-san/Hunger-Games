@@ -5,6 +5,7 @@
 #include "Camera/CameraComponent.h"
 #include "Character/BallisticProjectile.h"
 #include "Character/TributeCharacter.h"
+#include "Character/InventoryComponent.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
 #include "Engine/World.h"
@@ -48,7 +49,7 @@ bool UGA_RangedBow::CanActivateAbility(const FGameplayAbilitySpecHandle Handle,
 		return false;
 	}
 
-	const FName AmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(Tribute->GetEquippedWeaponArchetype());
+	const FName AmmoId = Tribute->GetRequiredAmmoId();
 	if (!AmmoId.IsNone() && Tribute->GetAmmoCount(AmmoId) <= 0)
 	{
 		return false;
@@ -73,11 +74,10 @@ void UGA_RangedBow::ActivateAbility(const FGameplayAbilitySpecHandle Handle, con
 	ActiveWeaponId = Tribute->GetEquippedWeaponId();
 	ActiveWeaponRow = Tribute->GetEquippedWeaponRow();
 	ActiveArchetype = Tribute->GetEquippedWeaponArchetype();
-	RequiredAmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(ActiveArchetype);
+	RequiredAmmoId = ATributeCharacter::GetRequiredAmmoIdForRow(ActiveWeaponRow);
+	ActiveProfile = ResolveRangedProfile(ActiveWeaponId, ActiveArchetype);
 
-	const float BaseFullDraw = (ActiveArchetype == ECornucopiaWeaponArchetype::ImprovisedSling)
-	                               ? SlingFullDrawTimeSeconds
-	                               : BowFullDrawTimeSeconds;
+	const float BaseFullDraw = ActiveProfile.FullDrawSeconds;
 	// §2.2 Hypothermia penalty (< 35.0 C): -20% bow/sling draw speed
 	EffectiveFullDrawSeconds = Attrs->IsHypothermic() ? (BaseFullDraw / HypothermiaDrawSpeedFactor) : BaseFullDraw;
 
@@ -136,8 +136,8 @@ void UGA_RangedBow::TickBowDraw(float DeltaSeconds)
 	// Compute deterministic shipping-safe ballistic trajectory preview (rendered via Slate HUD in all builds)
 	FVector LaunchOrigin = FVector::ZeroVector;
 	const FVector LaunchVel = ComputeLaunchOriginAndVelocity(Tribute, CurrentDrawAlpha, LaunchOrigin);
-	CachedTrajectoryPreview =
-	    ACornucopiaProjectile::ComputeTrajectoryPreviewPoints(LaunchOrigin, LaunchVel, 1.0f, 0.055f, 24);
+	CachedTrajectoryPreview = ACornucopiaProjectile::ComputeTrajectoryPreviewPoints(
+	    LaunchOrigin, LaunchVel, ActiveProfile.GravityScale, 0.055f, 24);
 
 	// Auto-release (or cancel) if stamina is exhausted while holding draw
 	if (Attrs->GetStamina() <= KINDA_SMALL_NUMBER || ASC->HasMatchingGameplayTag(CornucopiaTags::State_Exhausted))
@@ -146,9 +146,43 @@ void UGA_RangedBow::TickBowDraw(float DeltaSeconds)
 	}
 }
 
+UGA_RangedBow::FRangedWeaponProfile UGA_RangedBow::ResolveRangedProfile(FName WeaponId,
+                                                                        ECornucopiaWeaponArchetype Archetype)
+{
+	FRangedWeaponProfile Profile;
+	if (WeaponId == FName(TEXT("WPN_Blowgun")))
+	{
+		// Stealth: near-silent breath puff, fast flat dart, short wind-up.
+		Profile.FullDrawSeconds = 0.45f;
+		Profile.MinSpeedCmPerSec = 5200.0f;
+		Profile.FullSpeedCmPerSec = 6800.0f;
+		Profile.GravityScale = 0.12f;
+		Profile.NoiseRadiusCm = 150.0f;
+		Profile.NoiseLoudness = 0.15f;
+		Profile.bRecoverable = false;
+		Profile.bPlayLoudReleaseAudio = false;
+	}
+	else if (WeaponId == FName(TEXT("WPN_Slingshot")))
+	{
+		// Hardwood forked slingshot: faster charge + higher velocity than the braided WPN_ImprovisedSling.
+		Profile.FullDrawSeconds = 0.55f;
+		Profile.MinSpeedCmPerSec = 2200.0f;
+		Profile.FullSpeedCmPerSec = 4200.0f;
+		Profile.bRecoverable = false;
+	}
+	else if (Archetype == ECornucopiaWeaponArchetype::ImprovisedSling)
+	{
+		Profile.FullDrawSeconds = SlingFullDrawTimeSeconds;
+		Profile.MinSpeedCmPerSec = SlingMinSpeedCmPerSec;
+		Profile.FullSpeedCmPerSec = SlingFullSpeedCmPerSec;
+		Profile.bRecoverable = false;
+	}
+	return Profile;
+}
+
 FVector UGA_RangedBow::ComputeLaunchOriginAndVelocityForTribute(const ATributeCharacter* Tribute,
                                                                 ECornucopiaWeaponArchetype Archetype, float DrawAlpha,
-                                                                FVector& OutLaunchOrigin)
+                                                                FVector& OutLaunchOrigin, FName WeaponId)
 {
 	if (!Tribute)
 	{
@@ -156,10 +190,9 @@ FVector UGA_RangedBow::ComputeLaunchOriginAndVelocityForTribute(const ATributeCh
 		return FVector::ForwardVector * BowMinSpeedCmPerSec;
 	}
 
-	const float MinSpeed =
-	    (Archetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? SlingMinSpeedCmPerSec : BowMinSpeedCmPerSec;
-	const float FullSpeed =
-	    (Archetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? SlingFullSpeedCmPerSec : BowFullSpeedCmPerSec;
+	const FRangedWeaponProfile Profile = ResolveRangedProfile(WeaponId, Archetype);
+	const float MinSpeed = Profile.MinSpeedCmPerSec;
+	const float FullSpeed = Profile.FullSpeedCmPerSec;
 	const float LaunchSpeed = FMath::Lerp(MinSpeed, FullSpeed, FMath::Clamp(DrawAlpha, 0.0f, 1.0f));
 
 	const FRotator AimRot = Tribute->GetBaseAimRotation();
@@ -223,7 +256,8 @@ FVector UGA_RangedBow::ComputeLaunchOriginAndVelocityForTribute(const ATributeCh
 FVector UGA_RangedBow::ComputeLaunchOriginAndVelocity(const ATributeCharacter* Tribute, float DrawAlpha,
                                                       FVector& OutLaunchOrigin) const
 {
-	return ComputeLaunchOriginAndVelocityForTribute(Tribute, ActiveArchetype, DrawAlpha, OutLaunchOrigin);
+	return ComputeLaunchOriginAndVelocityForTribute(Tribute, ActiveArchetype, DrawAlpha, OutLaunchOrigin,
+	                                                ActiveWeaponId);
 }
 
 void UGA_RangedBow::FireBallisticProjectile(ATributeCharacter* Tribute)
@@ -250,11 +284,23 @@ void UGA_RangedBow::FireBallisticProjectile(ATributeCharacter* Tribute)
 	Params.WeaponArchetype = ActiveArchetype;
 	Params.DamageTag = bIsBow ? CornucopiaTags::Damage_Ballistic_Arrow : CornucopiaTags::Damage_Ballistic_Thrown;
 	Params.LaunchVelocity = LaunchVelocity;
-	Params.GravityScale = 1.0f;
+	Params.GravityScale = ActiveProfile.GravityScale;
 	Params.BaseDamage = ActiveWeaponRow.BaseDamage * DamageScale;
 	Params.PoiseDamage = ActiveWeaponRow.PoiseDamage * DamageScale;
 	Params.BleedApplyRate = ActiveWeaponRow.BleedApplyRate * DamageScale;
-	Params.bRecoverable = bIsBow; // Arrows 100% recoverable; sling stones non-recoverable per DT_Items.csv
+	Params.bRecoverable = bIsBow && ActiveProfile.bRecoverable; // Arrows recoverable; stones/darts are not
+
+	// Poison darts (AMMO_PoisonDart) apply GAS Toxicity buildup on hit; MED_AntidoteVial is the counterplay.
+	if (!RequiredAmmoId.IsNone())
+	{
+		FName CanonicalAmmoId;
+		FItemDataRow AmmoRow;
+		if (UInventoryComponent::ResolveItemRow(RequiredAmmoId, CanonicalAmmoId, AmmoRow) &&
+		    AmmoRow.Category == FName(TEXT("Ammo")) && AmmoRow.ToxicityDelta > 0.0f)
+		{
+			Params.ToxicityApply = AmmoRow.ToxicityDelta;
+		}
+	}
 	Params.InstigatorActor = Tribute;
 	Params.DamageCauserActor = Tribute;
 
@@ -270,12 +316,17 @@ void UGA_RangedBow::FireBallisticProjectile(ATributeCharacter* Tribute)
 
 	Tribute->PlayWeaponDrawMontage(ActiveArchetype, /*bRelease=*/true);
 	Tribute->NotifyBowShotReleased();
-	if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+	if (ActiveProfile.bPlayLoudReleaseAudio)
 	{
-		AudioSub->PlayBowRelease(LaunchOrigin, Tribute, ActiveArchetype);
+		if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
+		{
+			AudioSub->PlayBowRelease(LaunchOrigin, Tribute, ActiveArchetype);
+		}
 	}
-	ATributeAIController::ReportTributeNoiseEvent(Tribute, FName(TEXT("BowShot")),
-	                                              ATributeAIController::RangedActionNoiseRadiusCm, 1.0f);
+	// UAISense_Hearing report (stealth blowgun emits a tiny radius / loudness)
+	ATributeAIController::ReportTributeNoiseEvent(
+	    Tribute, ActiveWeaponId == FName(TEXT("WPN_Blowgun")) ? FName(TEXT("BlowgunShot")) : FName(TEXT("BowShot")),
+	    ActiveProfile.NoiseRadiusCm, ActiveProfile.NoiseLoudness);
 	if (UTributeAbilitySystemComponent* ASC = Tribute->GetTributeAbilitySystemComponent())
 	{
 		ASC->NotifyCombatEngagement();

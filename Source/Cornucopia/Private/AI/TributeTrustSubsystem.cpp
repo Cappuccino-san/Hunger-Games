@@ -258,7 +258,7 @@ float UTributeTrustSubsystem::ComputeTributeCombatStrength(int32 TributeId) cons
 		WeaponScore = FMath::Clamp(WpnRow.BaseDamage / 40.0f, 0.35f, 1.40f);
 		if (Char->IsRangedWeaponEquipped())
 		{
-			const FName AmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(Arch);
+			const FName AmmoId = Char->GetRequiredAmmoId();
 			if (Char->GetAmmoCount(AmmoId) <= 0)
 			{
 				WeaponScore = 0.25f;

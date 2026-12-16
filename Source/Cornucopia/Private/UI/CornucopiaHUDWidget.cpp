@@ -1381,7 +1381,7 @@ public:
 					{
 						const ECornucopiaWeaponArchetype Arch =
 						    ATributeCharacter::ResolveArchetypeFromName(SlotData.ItemRow.WeaponArchetype);
-						const FName ReqAmmo = ATributeCharacter::GetRequiredAmmoIdForArchetype(Arch);
+						const FName ReqAmmo = ATributeCharacter::GetRequiredAmmoIdForRow(SlotData.ItemRow);
 						if (!ReqAmmo.IsNone())
 						{
 							CountLabel = FString::Printf(TEXT("x%d"), Tribute->GetAmmoCount(ReqAmmo));
@@ -1812,7 +1812,7 @@ public:
 				}
 
 				// Live ammo count (ARROWS: N / STONES: N) + charge/draw state right next to the reticle
-				const FName ReqAmmo = ATributeCharacter::GetRequiredAmmoIdForArchetype(WpnArch);
+				const FName ReqAmmo = Tribute->GetRequiredAmmoId();
 				if (!ReqAmmo.IsNone())
 				{
 					const int32 AmmoCount = Tribute->GetAmmoCount(ReqAmmo);

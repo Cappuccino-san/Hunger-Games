@@ -44,6 +44,11 @@ __pycache__/
 venv/
 .pytest_cache/
 
+# Secrets & Local Environment Files
+.env
+.env.*
+!.env.example
+
 # OS Artifacts
 .DS_Store
 Thumbs.db

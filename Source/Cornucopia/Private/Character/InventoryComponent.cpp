@@ -40,7 +40,7 @@ struct FFallbackFullItemDef
 	float SpawnWeight;
 };
 
-// Verbatim mirror of all 21 rows in Data/Tables/DT_Items.csv for deterministic headless/fallback safety
+// Verbatim mirror of all 29 rows in Data/Tables/DT_Items.csv for deterministic headless/fallback safety
 const FFallbackFullItemDef GFallbackAllItems[] = {
     {TEXT("WPN_CombatKnife"), TEXT("Combat Knife"), TEXT("Weapon"), TEXT("CombatKnife"), TEXT("Mid"), 0.45f, 22.0f,
      18.0f, 2.5f, 11.0f, 1.7f, true, true, 0.0f, 0.0f, 0.0f, 0.0f, 1, 1.35f},
@@ -60,6 +60,14 @@ const FFallbackFullItemDef GFallbackAllItems[] = {
      0.0f, 0.0f, 0.0f, false, true, 0.0f, 0.0f, 0.0f, 0.0f, 12, 1.40f},
     {TEXT("AMMO_SlingStone"), TEXT("River Sling Stone"), TEXT("Ammo"), TEXT("ImprovisedSling"), TEXT("Outer"), 0.12f,
      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, false, 0.0f, 0.0f, 0.0f, 0.0f, 16, 1.60f},
+    {TEXT("WPN_ArenaSword"), TEXT("Capitol Arena Sword"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 1.20f, 34.00f, 34.00f, 3.00f, 15.00f, 2.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.70f},
+    {TEXT("WPN_Sickle"), TEXT("Reaping Sickle"), TEXT("Weapon"), TEXT("CombatKnife"), TEXT("Mid"), 0.80f, 24.00f, 16.00f, 5.50f, 10.00f, 1.80f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.90f},
+    {TEXT("WPN_BattleAxe"), TEXT("Capitol Battle Axe"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 3.20f, 46.00f, 62.00f, 2.40f, 24.00f, 2.20f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.45f},
+    {TEXT("WPN_SpikedMace"), TEXT("Spiked War Mace"), TEXT("Weapon"), TEXT("Hatchet"), TEXT("Center"), 3.00f, 40.00f, 80.00f, 0.60f, 26.00f, 2.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.45f},
+    {TEXT("WPN_Trident"), TEXT("Trident"), TEXT("Weapon"), TEXT("Spear"), TEXT("Center"), 2.40f, 38.00f, 40.00f, 4.20f, 19.00f, 2.90f, true, true, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.50f},
+    {TEXT("WPN_Slingshot"), TEXT("Hardwood Slingshot"), TEXT("Weapon"), TEXT("ImprovisedSling"), TEXT("Mid"), 0.35f, 20.00f, 30.00f, 0.00f, 8.00f, 48.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 1.10f},
+    {TEXT("WPN_Blowgun"), TEXT("Bamboo Blowgun"), TEXT("Weapon"), TEXT("Blowgun"), TEXT("Outer"), 0.40f, 6.00f, 4.00f, 0.00f, 5.00f, 30.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.80f},
+    {TEXT("AMMO_PoisonDart"), TEXT("Poison Dart"), TEXT("Ammo"), TEXT("Blowgun"), TEXT("Mid"), 0.02f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, false, false, 0.00f, 0.00f, 0.00f, 28.00f, 10, 1.00f},
     {TEXT("CONS_WaterPurified"), TEXT("Purified Water Canteen"), TEXT("Consumable"), TEXT("None"), TEXT("Mid"), 0.90f,
      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, 0.0f, 48.0f, 0.0f, -8.0f, 2, 1.10f},
     {TEXT("CONS_WaterUntreated"), TEXT("Untreated River Water"), TEXT("Consumable"), TEXT("None"), TEXT("Outer"), 0.90f,
@@ -140,6 +148,38 @@ FName NormalizeItemAlias(FName QueryId)
 	if (Lower == TEXT("sling") || Lower == TEXT("improvisedsling"))
 	{
 		return FName(TEXT("WPN_ImprovisedSling"));
+	}
+	if (Lower == TEXT("sword") || Lower == TEXT("arenasword") || Lower == TEXT("capitolsword"))
+	{
+		return FName(TEXT("WPN_ArenaSword"));
+	}
+	if (Lower == TEXT("sickle"))
+	{
+		return FName(TEXT("WPN_Sickle"));
+	}
+	if (Lower == TEXT("battleaxe") || Lower == TEXT("doubleaxe"))
+	{
+		return FName(TEXT("WPN_BattleAxe"));
+	}
+	if (Lower == TEXT("mace") || Lower == TEXT("spikedmace") || Lower == TEXT("warmace"))
+	{
+		return FName(TEXT("WPN_SpikedMace"));
+	}
+	if (Lower == TEXT("trident"))
+	{
+		return FName(TEXT("WPN_Trident"));
+	}
+	if (Lower == TEXT("slingshot"))
+	{
+		return FName(TEXT("WPN_Slingshot"));
+	}
+	if (Lower == TEXT("blowgun") || Lower == TEXT("blowpipe"))
+	{
+		return FName(TEXT("WPN_Blowgun"));
+	}
+	if (Lower == TEXT("dart") || Lower == TEXT("darts") || Lower == TEXT("poisondart"))
+	{
+		return FName(TEXT("AMMO_PoisonDart"));
 	}
 	if (Lower == TEXT("arrow") || Lower == TEXT("arrows"))
 	{
@@ -813,7 +853,7 @@ bool UInventoryComponent::ExtractAftermathLootDrops(int32 MaxDroppedActors, TArr
 	if (const ATributeCharacter* OwnerTribute = GetOwnerTribute())
 	{
 		EquippedWeaponId = OwnerTribute->GetEquippedWeaponId();
-		MatchingAmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(OwnerTribute->GetEquippedWeaponArchetype());
+		MatchingAmmoId = OwnerTribute->GetRequiredAmmoId();
 
 		auto EnsureCandidatePresent = [&](FName QueryId, int32 MinQty)
 		{
@@ -1448,18 +1488,32 @@ void UInventoryComponent::SortQuickSlotsByPriority()
 			return 12;
 		if (Id == FName(TEXT("WPN_Machete")))
 			return 13;
+		if (Id == FName(TEXT("WPN_Sickle")))
+			return 14;
+		if (Id == FName(TEXT("WPN_ArenaSword")))
+			return 15;
+		if (Id == FName(TEXT("WPN_Trident")))
+			return 16;
+		if (Id == FName(TEXT("WPN_BattleAxe")))
+			return 17;
+		if (Id == FName(TEXT("WPN_SpikedMace")))
+			return 18;
 		// 2) Ranged immediately after melee, prioritizing Recurve Bow over Sling
 		if (Id == FName(TEXT("WPN_RecurveBow")))
 			return 20;
 		if (Id == FName(TEXT("WPN_ImprovisedSling")))
 			return 21;
+		if (Id == FName(TEXT("WPN_Slingshot")))
+			return 22;
+		if (Id == FName(TEXT("WPN_Blowgun")))
+			return 23;
 
 		FName CanonicalId;
 		FItemDataRow Row;
 		if (ResolveItemRow(Id, CanonicalId, Row))
 		{
 			if (Row.Category == FName(TEXT("Weapon")))
-				return 15;
+				return 19;
 			if (Row.Category == FName(TEXT("Medical")))
 				return 30;
 			if (Row.Category == FName(TEXT("Consumable")))

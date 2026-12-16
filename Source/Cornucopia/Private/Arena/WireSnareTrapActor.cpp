@@ -4,8 +4,10 @@
 #include "Character/TributeCharacter.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SphereComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
+#include "Core/CornucopiaWeaponAssets.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/World.h"
@@ -178,6 +180,55 @@ AWireSnareTrapActor::AWireSnareTrapActor()
 	SnareVisualMesh->SetCastShadow(false);
 	SnareVisualMesh->PrimaryComponentTick.bCanEverTick = false;
 	SnareVisualMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
+
+	SnareCookedMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SnareCookedMesh"));
+	SnareCookedMesh->SetupAttachment(TriggerSphere);
+	SnareCookedMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SnareCookedMesh->SetGenerateOverlapEvents(false);
+	SnareCookedMesh->SetCanEverAffectNavigation(false);
+	SnareCookedMesh->SetCastShadow(false);
+	SnareCookedMesh->PrimaryComponentTick.bCanEverTick = false;
+	SnareCookedMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
+	SnareCookedMesh->SetVisibility(false);
+}
+
+bool AWireSnareTrapActor::IsUsingCookedMesh() const
+{
+	return SnareCookedMesh && SnareCookedMesh->GetStaticMesh() != nullptr;
+}
+
+bool AWireSnareTrapActor::TryApplyCookedSnareMesh(bool bSprungTight)
+{
+	if (!SnareCookedMesh)
+	{
+		return false;
+	}
+	UStaticMesh* CookedMesh = CornucopiaWeaponAssets::TryLoadCookedStaticMesh(FName(TEXT("TRAP_Snare")));
+	if (!CookedMesh)
+	{
+		SnareCookedMesh->SetStaticMesh(nullptr);
+		SnareCookedMesh->SetVisibility(false);
+		if (SnareVisualMesh)
+		{
+			SnareVisualMesh->SetVisibility(true);
+		}
+		return false;
+	}
+
+	// Fit the loop to the procedural footprint (R=42 cm loose); the sprung state cinches it to ~1/3.
+	const FBoxSphereBounds Bounds = CookedMesh->GetBounds();
+	const float LoopExtent = FMath::Max(1.0f, FMath::Max(Bounds.BoxExtent.X, Bounds.BoxExtent.Y));
+	const float FitScale = FMath::Clamp(44.0f / LoopExtent, 0.5f, 3.0f);
+	const float Scale = FitScale * (bSprungTight ? 0.34f : 1.0f);
+	SnareCookedMesh->SetStaticMesh(CookedMesh);
+	SnareCookedMesh->SetRelativeScale3D(FVector(Scale, Scale, bSprungTight ? FitScale : Scale));
+	SnareCookedMesh->SetRelativeLocation(FVector::ZeroVector);
+	SnareCookedMesh->SetVisibility(true);
+	if (SnareVisualMesh)
+	{
+		SnareVisualMesh->SetVisibility(false);
+	}
+	return true;
 }
 
 void AWireSnareTrapActor::BeginPlay()
@@ -238,6 +289,12 @@ void AWireSnareTrapActor::InitializeTrap(ATributeCharacter* InPlacer, float InAr
 void AWireSnareTrapActor::BuildSnareVisualMesh(bool bSprungTight)
 {
 	if (!SnareVisualMesh)
+	{
+		return;
+	}
+
+	// Cooked SM_TRAP_Snare first; procedural UDynamicMeshComponent coil is the fallback.
+	if (TryApplyCookedSnareMesh(bSprungTight))
 	{
 		return;
 	}

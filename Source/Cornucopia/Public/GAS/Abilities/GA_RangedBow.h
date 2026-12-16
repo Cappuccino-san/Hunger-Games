@@ -69,10 +69,27 @@ public:
 	float GetDrawElapsedSeconds() const { return DrawElapsedSeconds; }
 	const TArray<FVector>& GetTrajectoryPreviewPoints() const { return CachedTrajectoryPreview; }
 
+	/** Per-weapon ballistic tuning (draw time, launch speed, gravity, firing noise, recoverability). */
+	struct FRangedWeaponProfile
+	{
+		float FullDrawSeconds = BowFullDrawTimeSeconds;
+		float MinSpeedCmPerSec = BowMinSpeedCmPerSec;
+		float FullSpeedCmPerSec = BowFullSpeedCmPerSec;
+		float GravityScale = 1.0f;
+		float NoiseRadiusCm = 1800.0f;
+		float NoiseLoudness = 1.0f;
+		bool bRecoverable = true;
+		bool bPlayLoudReleaseAudio = true;
+	};
+
+	/** Resolves the ballistic profile for a weapon: RecurveBow, ImprovisedSling, WPN_Slingshot (faster/higher velocity),
+	 *  WPN_Blowgun (silent, flat, fast dart). */
+	static FRangedWeaponProfile ResolveRangedProfile(FName WeaponId, ECornucopiaWeaponArchetype Archetype);
+
 	/** Shipping-safe static launch solver shared by live projectile firing and HUD ballistic trajectory preview. */
 	static FVector ComputeLaunchOriginAndVelocityForTribute(const ATributeCharacter* Tribute,
 	                                                        ECornucopiaWeaponArchetype Archetype, float DrawAlpha,
-	                                                        FVector& OutLaunchOrigin);
+	                                                        FVector& OutLaunchOrigin, FName WeaponId = NAME_None);
 
 private:
 	void FireBallisticProjectile(ATributeCharacter* Tribute);
@@ -87,6 +104,7 @@ private:
 	float DrawElapsedSeconds = 0.0f;
 	float CurrentDrawAlpha = 0.0f;
 	float EffectiveFullDrawSeconds = BowFullDrawTimeSeconds;
+	FRangedWeaponProfile ActiveProfile;
 	float PendingStaminaDrainAccumulator = 0.0f;
 	bool bShotReleased = false;
 

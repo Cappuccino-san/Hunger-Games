@@ -31,7 +31,14 @@ MULTISLOT_MAT_NAMES = (
     "Mat_Shirt",
     "Mat_PantsBoots",
     "Mat_Trim",
+    "Mat_EyeWhite",
+    "Mat_EyeIris",
 )
+
+EYE_MAT_DEFAULTS = {
+    "Mat_EyeWhite": (unreal.LinearColor(0.92, 0.90, 0.87, 1.0), 0.00, 0.14),
+    "Mat_EyeIris":  (unreal.LinearColor(0.22, 0.44, 0.28, 1.0), 0.05, 0.12),
+}
 
 
 def _ensure_directory(package_path: str) -> None:
@@ -95,8 +102,33 @@ def import_blender_tributes() -> None:
     default_mat = _load_required_asset(DEFAULT_MAT_PATH, unreal.MaterialInterface)
 
     slot_mat_map = {}
+    mel = unreal.MaterialEditingLibrary
+    asset_tools_init = unreal.AssetToolsHelpers.get_asset_tools()
     for mat_name in MULTISLOT_MAT_NAMES:
-        mat_asset = _load_required_asset(f"{CHAR_DIR}/{mat_name}", unreal.MaterialInterface)
+        mat_pkg = f"{CHAR_DIR}/{mat_name}"
+        if mat_name in EYE_MAT_DEFAULTS and not unreal.EditorAssetLibrary.does_asset_exist(mat_pkg):
+            def_col, def_met, def_rgh = EYE_MAT_DEFAULTS[mat_name]
+            eye_mat = asset_tools_init.create_asset(mat_name, CHAR_DIR, unreal.Material, unreal.MaterialFactoryNew())
+            eye_mat.set_editor_property("material_domain", unreal.MaterialDomain.MD_SURFACE)
+            eye_mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+            eye_mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+            eye_mat.set_editor_property("used_with_skeletal_mesh", True)
+            c_base = mel.create_material_expression(eye_mat, unreal.MaterialExpressionVectorParameter, -360, -120)
+            c_base.set_editor_property("parameter_name", "BaseColor")
+            c_base.set_editor_property("default_value", def_col)
+            mel.connect_material_property(c_base, "", unreal.MaterialProperty.MP_BASE_COLOR)
+            c_met = mel.create_material_expression(eye_mat, unreal.MaterialExpressionScalarParameter, -360, 40)
+            c_met.set_editor_property("parameter_name", "Metallic")
+            c_met.set_editor_property("default_value", def_met)
+            mel.connect_material_property(c_met, "", unreal.MaterialProperty.MP_METALLIC)
+            c_rgh = mel.create_material_expression(eye_mat, unreal.MaterialExpressionScalarParameter, -360, 160)
+            c_rgh.set_editor_property("parameter_name", "Roughness")
+            c_rgh.set_editor_property("default_value", def_rgh)
+            mel.connect_material_property(c_rgh, "", unreal.MaterialProperty.MP_ROUGHNESS)
+            mel.recompile_material(eye_mat)
+            unreal.EditorAssetLibrary.save_loaded_asset(eye_mat, only_if_is_dirty=False)
+            unreal.log(f"[ImportBlenderTributes] Created cooked eye material {mat_pkg}")
+        mat_asset = _load_required_asset(mat_pkg, unreal.MaterialInterface)
         slot_mat_map[unreal.Name(mat_name)] = mat_asset
 
     asset_tools = unreal.AssetToolsHelpers.get_asset_tools()

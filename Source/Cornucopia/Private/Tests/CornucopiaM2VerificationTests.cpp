@@ -822,10 +822,10 @@ bool FCornucopiaM2InventoryTest::RunTest(const FString& /*Parameters*/)
 		return false;
 	}
 
-	// Verify full 21-row DT_Items catalog loads cleanly
+	// Verify full 29-row DT_Items catalog loads cleanly
 	TMap<FName, FItemDataRow> AllItems;
 	UInventoryComponent::LoadAllItemRows(AllItems);
-	TestEqual(TEXT("All 21 DT_Items rows loaded"), AllItems.Num(), 21);
+	TestEqual(TEXT("All 29 DT_Items rows loaded"), AllItems.Num(), 29);
 
 	// 1. Baseline Unencumbered (0 / 30 kg -> Jog = 430 cm/s, Sprint = 640 cm/s)
 	TestEqual(TEXT("Baseline MaxWeightKg == 30.0"), Inv->GetMaxWeightKg(), 30.0f, 0.01f);
@@ -1035,6 +1035,179 @@ bool FCornucopiaM2CraftingTest::RunTest(const FString& /*Parameters*/)
 	TestEqual(TEXT("Dodge cancel preserved MAT_MedicinalHerb x1"), Inv->GetItemCount(FName(TEXT("MAT_MedicinalHerb"))),
 	          1);
 
+	return true;
+}
+
+// ============================================================================
+// 8. Full Arsenal: 5 new melee weapons + Slingshot + Blowgun/Poison Dart toxicity (GAS combat)
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaArsenalMeleeTest, "Cornucopia.Arsenal.NewMeleeWeaponsEquipAndHit",
+                                 CornucopiaM2TestFlags)
+
+bool FCornucopiaArsenalMeleeTest::RunTest(const FString& /*Parameters*/)
+{
+	FScopedM2TestWorld Harness;
+	ATributeCharacter* Attacker = Harness.SpawnTribute(FVector(0.0f, 0.0f, 96.0f), FRotator::ZeroRotator, false);
+	ATributeCharacter* Dummy = Harness.SpawnTribute(FVector(135.0f, 0.0f, 96.0f), FRotator(0.0f, 180.0f, 0.0f), true);
+	TestNotNull(TEXT("Attacker spawned"), Attacker);
+	TestNotNull(TEXT("Dummy spawned"), Dummy);
+	if (!Attacker || !Dummy)
+	{
+		return false;
+	}
+	UTributeAbilitySystemComponent* AttackerASC = Attacker->GetTributeAbilitySystemComponent();
+	UTributeAbilitySystemComponent* DummyASC = Dummy->GetTributeAbilitySystemComponent();
+	UTributeAttributeSet* DummyAttrs = Dummy->GetTributeAttributeSet();
+	DummyAttrs->SetMaxHealth(250.0f);
+
+	struct FMeleeCheck
+	{
+		const TCHAR* ItemId;
+		ECornucopiaWeaponArchetype Archetype;
+		float DummyX;
+	};
+	const FMeleeCheck Checks[] = {
+	    {TEXT("WPN_ArenaSword"), ECornucopiaWeaponArchetype::Hatchet, 135.0f},
+	    {TEXT("WPN_Sickle"), ECornucopiaWeaponArchetype::CombatKnife, 135.0f},
+	    {TEXT("WPN_BattleAxe"), ECornucopiaWeaponArchetype::Hatchet, 135.0f},
+	    {TEXT("WPN_SpikedMace"), ECornucopiaWeaponArchetype::Hatchet, 135.0f},
+	    {TEXT("WPN_Trident"), ECornucopiaWeaponArchetype::Spear, 200.0f},
+	};
+
+	for (const FMeleeCheck& Check : Checks)
+	{
+		const FName Id(Check.ItemId);
+		TestTrue(FString::Printf(TEXT("Equip %s"), Check.ItemId), Attacker->EquipWeaponById(Id, false));
+		TestEqual(FString::Printf(TEXT("%s equipped id"), Check.ItemId), Attacker->GetEquippedWeaponId(), Id);
+		TestEqual(FString::Printf(TEXT("%s archetype"), Check.ItemId), Attacker->GetEquippedWeaponArchetype(),
+		          Check.Archetype);
+		TestTrue(FString::Printf(TEXT("%s is in inventory/hotbar"), Check.ItemId),
+		         Attacker->GetInventoryComponent() && Attacker->GetInventoryComponent()->HasItem(Id, 1));
+
+		Dummy->SetActorLocation(FVector(Check.DummyX, 0.0f, 96.0f));
+		DummyASC->DebugSetVitalByName(FName(TEXT("Health")), 250.0f);
+		DummyASC->DebugSetVitalByName(FName(TEXT("Poise")), 100.0f);
+		DummyASC->DebugSetVitalByName(FName(TEXT("BleedRate")), 0.0f);
+		AttackerASC->DebugSetVitalByName(FName(TEXT("Stamina")), 100.0f);
+		Harness.TickWorld(1.0f);
+
+		const float HpBefore = DummyAttrs->GetHealth();
+		TestTrue(FString::Printf(TEXT("%s light attack activated"), Check.ItemId), Attacker->RequestMeleeAttack(false));
+		Harness.TickWorld(0.9f, 0.015f);
+		TestTrue(FString::Printf(TEXT("%s dealt HP damage"), Check.ItemId), DummyAttrs->GetHealth() < HpBefore);
+		if (Attacker->GetEquippedWeaponRow().BleedApplyRate >= 2.0f)
+		{
+			TestTrue(FString::Printf(TEXT("%s applied bleed"), Check.ItemId), DummyAttrs->GetBleedRate() > 0.0f);
+		}
+		Harness.TickWorld(1.0f);
+	}
+
+	// Data-driven balance identity checks
+	FName CanonId;
+	FItemDataRow Sickle, Knife, Mace, Axe, Sword, Machete, Trident, Spear;
+	UInventoryComponent::ResolveItemRow(FName(TEXT("WPN_Sickle")), CanonId, Sickle);
+	UInventoryComponent::ResolveItemRow(FName(TEXT("WPN_CombatKnife")), CanonId, Knife);
+	UInventoryComponent::ResolveItemRow(FName(TEXT("WPN_SpikedMace")), CanonId, Mace);
+	UInventoryComponent::ResolveItemRow(FName(TEXT("WPN_BattleAxe")), CanonId, Axe);
+	UInventoryComponent::ResolveItemRow(FName(TEXT("WPN_ArenaSword")), CanonId, Sword);
+	UInventoryComponent::ResolveItemRow(FName(TEXT("WPN_Machete")), CanonId, Machete);
+	UInventoryComponent::ResolveItemRow(FName(TEXT("WPN_Trident")), CanonId, Trident);
+	UInventoryComponent::ResolveItemRow(FName(TEXT("WPN_HuntingSpear")), CanonId, Spear);
+	TestTrue(TEXT("Sickle has higher bleed than Combat Knife"), Sickle.BleedApplyRate > Knife.BleedApplyRate);
+	TestTrue(TEXT("Sickle swings faster (lower stamina) than Machete"), Sickle.StaminaCost < Machete.StaminaCost);
+	TestTrue(TEXT("Spiked Mace has the highest poise damage"),
+	         Mace.PoiseDamage > Axe.PoiseDamage && Mace.PoiseDamage > Sword.PoiseDamage);
+	TestTrue(TEXT("Spiked Mace has minimal bleed"), Mace.BleedApplyRate < 1.0f);
+	TestTrue(TEXT("Battle Axe has the highest melee damage"), Axe.BaseDamage > Machete.BaseDamage);
+	TestTrue(TEXT("Trident has long reach, bleed and poise above the Hunting Spear"),
+	         Trident.RangeMeters > Spear.RangeMeters && Trident.BleedApplyRate > Spear.BleedApplyRate &&
+	             Trident.PoiseDamage > Spear.PoiseDamage);
+	TestTrue(TEXT("Trident is throwable and recoverable"), Trident.bThrowable && Trident.bRecoverable);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCornucopiaArsenalRangedTest, "Cornucopia.Arsenal.SlingshotBlowgunAndToxicity",
+                                 CornucopiaM2TestFlags)
+
+bool FCornucopiaArsenalRangedTest::RunTest(const FString& /*Parameters*/)
+{
+	FScopedM2TestWorld Harness;
+	ATributeCharacter* Shooter = Harness.SpawnTribute(FVector(0.0f, 0.0f, 96.0f), FRotator::ZeroRotator, false);
+	ATributeCharacter* Dummy = Harness.SpawnTribute(FVector(800.0f, 0.0f, 96.0f), FRotator(0.0f, 180.0f, 0.0f), true);
+	TestNotNull(TEXT("Shooter spawned"), Shooter);
+	TestNotNull(TEXT("Dummy spawned"), Dummy);
+	if (!Shooter || !Dummy)
+	{
+		return false;
+	}
+	UTributeAttributeSet* DummyAttrs = Dummy->GetTributeAttributeSet();
+	UTributeAbilitySystemComponent* ShooterASC = Shooter->GetTributeAbilitySystemComponent();
+
+	// ---- Profiles: Slingshot faster than Leather Sling; Blowgun silent, flat, fast
+	const UGA_RangedBow::FRangedWeaponProfile Sling =
+	    UGA_RangedBow::ResolveRangedProfile(FName(TEXT("WPN_ImprovisedSling")), ECornucopiaWeaponArchetype::ImprovisedSling);
+	const UGA_RangedBow::FRangedWeaponProfile Slingshot =
+	    UGA_RangedBow::ResolveRangedProfile(FName(TEXT("WPN_Slingshot")), ECornucopiaWeaponArchetype::ImprovisedSling);
+	const UGA_RangedBow::FRangedWeaponProfile Blowgun =
+	    UGA_RangedBow::ResolveRangedProfile(FName(TEXT("WPN_Blowgun")), ECornucopiaWeaponArchetype::ImprovisedSling);
+	const UGA_RangedBow::FRangedWeaponProfile Bow =
+	    UGA_RangedBow::ResolveRangedProfile(FName(TEXT("WPN_RecurveBow")), ECornucopiaWeaponArchetype::RecurveBow);
+	TestTrue(TEXT("Slingshot launches faster than Leather Sling"), Slingshot.FullSpeedCmPerSec > Sling.FullSpeedCmPerSec);
+	TestTrue(TEXT("Slingshot charges faster than Leather Sling"), Slingshot.FullDrawSeconds < Sling.FullDrawSeconds);
+	TestTrue(TEXT("Blowgun dart is faster and flatter than arrows"),
+	         Blowgun.FullSpeedCmPerSec > Bow.FullSpeedCmPerSec * 0.85f && Blowgun.GravityScale < 0.25f);
+	TestTrue(TEXT("Blowgun hearing noise is a fraction of bow noise"),
+	         Blowgun.NoiseRadiusCm < Bow.NoiseRadiusCm * 0.15f && Blowgun.NoiseLoudness < 0.3f);
+
+	// ---- Slingshot equips, grants stones, fires
+	TestTrue(TEXT("Equip WPN_Slingshot"), Shooter->EquipWeaponById(FName(TEXT("WPN_Slingshot")), true));
+	TestEqual(TEXT("Slingshot uses AMMO_SlingStone"), Shooter->GetRequiredAmmoId(), FName(TEXT("AMMO_SlingStone")));
+	const int32 Stones = Shooter->GetAmmoCount(FName(TEXT("AMMO_SlingStone")));
+	TestTrue(TEXT("Slingshot starter stones granted"), Stones > 0);
+	Shooter->HandlePrimaryAttackPressed();
+	Harness.TickWorld(0.7f, 0.02f);
+	Shooter->HandlePrimaryAttackReleased();
+	TestEqual(TEXT("Slingshot consumed one stone"), Shooter->GetAmmoCount(FName(TEXT("AMMO_SlingStone"))), Stones - 1);
+	TestTrue(TEXT("Slingshot spawned a projectile"), CountActiveProjectiles(Harness.World) >= 1);
+	Harness.TickWorld(1.0f, 0.02f);
+	for (TActorIterator<ACornucopiaProjectile> It(Harness.World); It; ++It)
+	{
+		It->Destroy();
+	}
+
+	// ---- Blowgun + poison dart
+	ShooterASC->DebugSetVitalByName(FName(TEXT("Stamina")), 100.0f);
+	TestTrue(TEXT("Equip WPN_Blowgun"), Shooter->EquipWeaponById(FName(TEXT("WPN_Blowgun")), true));
+	TestEqual(TEXT("Blowgun uses AMMO_PoisonDart"), Shooter->GetRequiredAmmoId(), FName(TEXT("AMMO_PoisonDart")));
+	const int32 Darts = Shooter->GetAmmoCount(FName(TEXT("AMMO_PoisonDart")));
+	TestTrue(TEXT("Blowgun starter darts granted"), Darts > 0);
+
+	DummyAttrs->SetToxicity(0.0f);
+	const float HpBefore = DummyAttrs->GetHealth();
+	Shooter->HandlePrimaryAttackPressed();
+	Harness.TickWorld(0.6f, 0.02f);
+	Shooter->HandlePrimaryAttackReleased();
+	TestEqual(TEXT("Blowgun consumed one dart"), Shooter->GetAmmoCount(FName(TEXT("AMMO_PoisonDart"))), Darts - 1);
+
+	ACornucopiaProjectile* Dart = FindFirstProjectile(Harness.World);
+	TestNotNull(TEXT("Blowgun spawned a dart projectile"), Dart);
+	if (Dart)
+	{
+		TestEqual(TEXT("Dart source item id"), Dart->GetSourceItemId(), FName(TEXT("AMMO_PoisonDart")));
+		TestTrue(TEXT("Dart carries Toxicity payload"), Dart->GetToxicityApply() > 0.0f);
+	}
+	Harness.TickWorld(0.6f, 0.01f);
+	const float DartHpLoss = HpBefore - DummyAttrs->GetHealth();
+	TestTrue(TEXT("Dart direct HP hit is low (<= 12)"), DartHpLoss > 0.0f && DartHpLoss <= 12.0f);
+	TestTrue(TEXT("Dart hit applied GAS Toxicity buildup"), DummyAttrs->GetToxicity() > 0.0f);
+
+	// ---- Antidote counterplay
+	FName CanonId;
+	FItemDataRow Antidote, DartRow;
+	UInventoryComponent::ResolveItemRow(FName(TEXT("MED_AntidoteVial")), CanonId, Antidote);
+	UInventoryComponent::ResolveItemRow(FName(TEXT("AMMO_PoisonDart")), CanonId, DartRow);
+	TestTrue(TEXT("Antidote cures more toxicity than a single dart delivers"),
+	         -Antidote.ToxicityDelta > DartRow.ToxicityDelta);
 	return true;
 }
 

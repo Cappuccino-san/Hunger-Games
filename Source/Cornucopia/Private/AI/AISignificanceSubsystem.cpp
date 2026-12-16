@@ -1096,7 +1096,7 @@ float UAISignificanceSubsystem::ComputeOffscreenCombatRating(const ATributeChara
 		WeaponPower = FMath::Max(12.0f, WpnRow.BaseDamage + WpnRow.BleedApplyRate * 2.5f + WpnRow.PoiseDamage * 0.15f);
 		if (Tribute->IsRangedWeaponEquipped())
 		{
-			const FName AmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(Arch);
+			const FName AmmoId = Tribute->GetRequiredAmmoId();
 			if (Tribute->GetAmmoCount(AmmoId) > 0)
 			{
 				WeaponPower *= 1.15f;
@@ -1409,7 +1409,7 @@ void UAISignificanceSubsystem::ExecuteOffscreenStrike(ATributeCharacter* Attacke
 
 		if (Attacker->IsRangedWeaponEquipped())
 		{
-			const FName AmmoId = ATributeCharacter::GetRequiredAmmoIdForArchetype(Arch);
+			const FName AmmoId = Attacker->GetRequiredAmmoId();
 			if (Attacker->ConsumeAmmo(AmmoId, 1))
 			{
 				DamageTag = CornucopiaTags::Damage_Ballistic_Arrow;

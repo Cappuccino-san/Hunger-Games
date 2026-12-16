@@ -92,7 +92,7 @@ def validate_tables(tables_dir: Path, errors: list[str]) -> None:
 
     # 1. Cross-check DT_Items & DT_CraftRecipes foreign keys
     item_ids = {r["---"] for r in tables["DT_Items.csv"]}
-    required_archetypes = {"CombatKnife", "Spear", "Hatchet", "RecurveBow", "ImprovisedSling"}
+    required_archetypes = {"CombatKnife", "Spear", "Hatchet", "RecurveBow", "ImprovisedSling", "Blowgun"}
     present_archetypes = {r["WeaponArchetype"] for r in tables["DT_Items.csv"]}
     missing_weapons = required_archetypes - present_archetypes
     if missing_weapons:

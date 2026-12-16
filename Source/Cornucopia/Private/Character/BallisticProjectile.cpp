@@ -9,8 +9,10 @@
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "Core/CornucopiaModule.h"
+#include "Core/CornucopiaWeaponAssets.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/World.h"
@@ -136,6 +138,18 @@ ACornucopiaProjectile::ACornucopiaProjectile()
 	ProjectileMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ProjectileMesh->SetCanEverAffectNavigation(false);
 	ProjectileMesh->SetCastShadow(true);
+
+	ProjectileStaticMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ProjectileStaticMesh"));
+	ProjectileStaticMesh->SetupAttachment(RecoverySphere);
+	ProjectileStaticMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ProjectileStaticMesh->SetCanEverAffectNavigation(false);
+	ProjectileStaticMesh->SetCastShadow(true);
+	ProjectileStaticMesh->SetVisibility(false);
+}
+
+bool ACornucopiaProjectile::IsUsingCookedMesh() const
+{
+	return ProjectileStaticMesh && ProjectileStaticMesh->GetStaticMesh() != nullptr;
 }
 
 void ACornucopiaProjectile::InitializeProjectile(const FCornucopiaProjectileLaunchParams& InParams)
@@ -148,6 +162,7 @@ void ACornucopiaProjectile::InitializeProjectile(const FCornucopiaProjectileLaun
 	BaseDamage = FMath::Max(0.0f, InParams.BaseDamage);
 	PoiseDamage = FMath::Max(0.0f, InParams.PoiseDamage);
 	BleedApplyRate = FMath::Max(0.0f, InParams.BleedApplyRate);
+	ToxicityApply = FMath::Max(0.0f, InParams.ToxicityApply);
 	bRecoverable = InParams.bRecoverable;
 	ShooterActor = InParams.InstigatorActor;
 	CauserActor = InParams.DamageCauserActor ? InParams.DamageCauserActor : this;
@@ -353,7 +368,7 @@ void ACornucopiaProjectile::HandleHit(const FHitResult& HitResult, const FVector
 			        Cast<UTributeAbilitySystemComponent>(TargetASI->GetAbilitySystemComponent()))
 			{
 				const FCombatDamageResult Res = TargetASC->ApplyCombatDamageViaGAS(
-				    BaseDamage, DamageTag, Shooter, this, PoiseDamage, BleedApplyRate, 0.0f, HitBone);
+				    BaseDamage, DamageTag, Shooter, this, PoiseDamage, BleedApplyRate, ToxicityApply, HitBone);
 
 				if (Res.bWasLethal)
 				{
@@ -366,9 +381,10 @@ void ACornucopiaProjectile::HandleHit(const FHitResult& HitResult, const FVector
 				}
 
 				const FString HitMsg = FString::Printf(
-				    TEXT("BALLISTIC %s [%s] -> %s | Bone=%s (%.2fx) | HP=-%.1f | Speed=%.0f cm/s"),
+				    TEXT("BALLISTIC %s [%s] -> %s | Bone=%s (%.2fx) | HP=-%.1f | Tox=+%.1f | Speed=%.0f cm/s"),
 				    Res.bWasLethal ? TEXT("KILL") : TEXT("HIT"), *SourceItemId.ToString(), *HitActor->GetName(),
-				    *HitBone.ToString(), Res.BoneMultiplier, Res.FinalHealthDamage, SegmentVelocity.Size());
+				    *HitBone.ToString(), Res.BoneMultiplier, Res.FinalHealthDamage, ToxicityApply,
+				    SegmentVelocity.Size());
 
 				if (ATributeCharacter* ShooterChar = Cast<ATributeCharacter>(Shooter))
 				{
@@ -524,6 +540,29 @@ void ACornucopiaProjectile::BuildProceduralProjectileVisual()
 		return;
 	}
 
+	// Prefer the cooked Blender static mesh (/Game/Cornucopia/Weapons/SM_*); fall back to the procedural silhouette.
+	// Ground arrow pickups use SM_AMMO_Arrow (quiver), while fired bow projectiles use SM_PROJ_Arrow (single arrow).
+	FName CookedItemId = SourceItemId;
+	if (CookedItemId == FName(TEXT("AMMO_Arrow")) ||
+	    (CookedItemId.IsNone() && WeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow))
+	{
+		CookedItemId = FName(TEXT("PROJ_Arrow"));
+	}
+	if (ProjectileStaticMesh)
+	{
+		if (UStaticMesh* CookedMesh = CornucopiaWeaponAssets::TryLoadCookedStaticMesh(CookedItemId))
+		{
+			ProjectileStaticMesh->SetStaticMesh(CookedMesh);
+			ProjectileStaticMesh->SetVisibility(true);
+			ProjectileMesh->SetVisibility(false);
+			ProjectileMesh->SetHiddenInGame(true);
+			return;
+		}
+		ProjectileStaticMesh->SetVisibility(false);
+	}
+	ProjectileMesh->SetVisibility(true);
+	ProjectileMesh->SetHiddenInGame(false);
+
 	UE::Geometry::FDynamicMesh3 Mesh;
 	Mesh.EnableAttributes();
 	Mesh.Attributes()->EnablePrimaryColors();
@@ -552,6 +591,17 @@ void ACornucopiaProjectile::BuildProceduralProjectileVisual()
 		AppendProjBox(Mesh, FVector3d(-11.0, 0.0, 0.0), FVector3d(7.0, 1.8, 2.2), AccentC, ProjMat_Accent);
 		AppendProjBox(Mesh, FVector3d(-3.0, 0.0, 0.0), FVector3d(1.4, 4.5, 2.6), HighC, ProjMat_Highlight);
 		AppendProjBox(Mesh, FVector3d(9.0, 0.0, 0.0), FVector3d(11.0, 2.2, 1.0), PrimaryC, ProjMat_Primary);
+	}
+	else if (SourceItemId == FName(TEXT("AMMO_PoisonDart")))
+	{
+		PrimaryColor = FLinearColor(0.20f, 0.22f, 0.24f, 1.0f);
+		AccentColor = FLinearColor(0.30f, 0.20f, 0.10f, 1.0f);
+		HighlightColor = FLinearColor(0.30f, 0.92f, 0.20f, 1.0f);
+		// 12 cm needle dart with poison-green fletching
+		AppendProjBox(Mesh, FVector3d(-1.0, 0.0, 0.0), FVector3d(5.0, 0.35, 0.35), AccentC, ProjMat_Accent);
+		AppendProjBox(Mesh, FVector3d(-5.5, 0.0, 0.0), FVector3d(1.8, 1.6, 0.25), HighC, ProjMat_Highlight);
+		AppendProjBox(Mesh, FVector3d(-5.5, 0.0, 0.0), FVector3d(1.8, 0.25, 1.6), HighC, ProjMat_Highlight);
+		AppendProjBox(Mesh, FVector3d(5.5, 0.0, 0.0), FVector3d(3.0, 0.2, 0.2), PrimaryC, ProjMat_Primary);
 	}
 	else if (WeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling ||
 	         SourceItemId == FName(TEXT("AMMO_SlingStone")))

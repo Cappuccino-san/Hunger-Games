@@ -8,6 +8,7 @@
 
 class ATributeCharacter;
 class UDynamicMeshComponent;
+class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class USphereComponent;
 class UPrimitiveComponent;
@@ -43,6 +44,10 @@ struct CORNUCOPIA_API FCornucopiaProjectileLaunchParams
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Ballistics")
 	bool bRecoverable = true;
+
+	/** GAS Toxicity buildup applied to the victim on hit (poison darts). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Ballistics")
+	float ToxicityApply = 0.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cornucopia|Ballistics")
 	TObjectPtr<AActor> InstigatorActor = nullptr;
@@ -107,6 +112,13 @@ public:
 	FName GetSourceItemId() const { return SourceItemId; }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Ballistics")
+	float GetToxicityApply() const { return ToxicityApply; }
+
+	/** True when a cooked /Game/Cornucopia/Weapons/SM_* static mesh replaced the procedural silhouette. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Ballistics")
+	bool IsUsingCookedMesh() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Ballistics")
 	ECornucopiaWeaponArchetype GetWeaponArchetype() const { return WeaponArchetype; }
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Ballistics")
@@ -136,6 +148,11 @@ private:
 	          meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UDynamicMeshComponent> ProjectileMesh;
 
+	/** Cooked Blender mesh (/Game/Cornucopia/Weapons/SM_*); when present the procedural ProjectileMesh is hidden. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Ballistics",
+	          meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UStaticMeshComponent> ProjectileStaticMesh;
+
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> ProceduralMaterials;
 
@@ -148,6 +165,7 @@ private:
 	float BaseDamage = 44.0f;
 	float PoiseDamage = 22.0f;
 	float BleedApplyRate = 2.2f;
+	float ToxicityApply = 0.0f;
 	bool bRecoverable = true;
 
 	TWeakObjectPtr<AActor> ShooterActor;
