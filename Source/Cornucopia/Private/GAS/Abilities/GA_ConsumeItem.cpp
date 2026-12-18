@@ -10,6 +10,7 @@
 UGA_ConsumeItem::UGA_ConsumeItem()
 {
 	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
 
 	FGameplayTagContainer AssetTags;
 	AssetTags.AddTag(CornucopiaTags::Ability_Survival_ConsumeItem);

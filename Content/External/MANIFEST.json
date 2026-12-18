@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "engine_version": "5.6",
+  "engine_version": "5.9",
   "policy": "All packs listed below are excluded from Git and Git LFS via .gitignore. Hydrate locally from Fab / Epic Games Launcher into the exact target_dir paths before cooking.",
   "max_texture_resolution_px": 2048,
   "packs": [

@@ -1,8 +1,8 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "5.6",
+	"EngineAssociation": "5.9",
 	"Category": "",
-	"Description": "Project Cornucopia - Single-player procedural Hunger Games survival vertical slice (UE 5.6 C++ Core)",
+	"Description": "Project Cornucopia - Single-player procedural Hunger Games survival vertical slice (UE 5.9 C++ Core)",
 	"Modules": [
 		{
 			"Name": "Cornucopia",

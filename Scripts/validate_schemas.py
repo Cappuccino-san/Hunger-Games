@@ -176,8 +176,8 @@ def validate_manifest(manifest_path: Path, verify_hydrated: bool, errors: list[s
         errors.append(f"Missing MANIFEST.json at {manifest_path}")
         return
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if data.get("engine_version") != "5.6":
-        errors.append(f"MANIFEST.json engine_version must be '5.6' (found {data.get('engine_version')})")
+    if data.get("engine_version") != "5.9":
+        errors.append(f"MANIFEST.json engine_version must be '5.9' (found {data.get('engine_version')})")
     if int(data.get("max_texture_resolution_px", 9999)) > 2048:
         errors.append("MANIFEST.json max_texture_resolution_px must be <= 2048")
     packs = data.get("packs", [])

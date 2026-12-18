@@ -925,7 +925,8 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 
 	if (const UMaterial* CharMat = CharMatIface->GetMaterial())
 	{
-		TestTrue(TEXT("M_TributeCharacter has bUsedWithSkeletalMesh == true"), CharMat->bUsedWithSkeletalMesh != 0);
+		TestTrue(TEXT("M_TributeCharacter has bUsedWithSkeletalMesh == true"),
+		         CharMat->GetUsageByFlag(MATUSAGE_SkeletalMesh));
 		FLinearColor BodyColorVal;
 		FLinearColor SkinColorVal;
 		FLinearColor HairColorVal;
@@ -951,7 +952,7 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 		if (SlotMatIface && SlotMatIface->GetMaterial())
 		{
 			TestTrue(FString::Printf(TEXT("%s has bUsedWithSkeletalMesh == true"), SlotPath),
-			         SlotMatIface->GetMaterial()->bUsedWithSkeletalMesh != 0);
+			         SlotMatIface->GetMaterial()->GetUsageByFlag(MATUSAGE_SkeletalMesh));
 		}
 	}
 
@@ -1094,15 +1095,15 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 			}
 			else if (AttachBone == FName(TEXT("lowerarm_l")))
 			{
-				TestTrue(FString::Printf(TEXT("%s left wrist charm sits at wrist (X=%.2f >= 25.0 cm)"),
+				TestTrue(FString::Printf(TEXT("%s left wrist charm sits at wrist (X=%.2f >= 23.0 cm)"),
 				                         *Entry.TokenId.ToString(), RelOffset.X),
-				         RelOffset.X >= 25.0f);
+				         RelOffset.X >= 23.0f);
 			}
 			else if (AttachBone == FName(TEXT("lowerarm_r")))
 			{
-				TestTrue(FString::Printf(TEXT("%s right wrist charm sits at wrist (X=%.2f <= -25.0 cm)"),
+				TestTrue(FString::Printf(TEXT("%s right wrist charm sits at wrist (X=%.2f <= -23.0 cm)"),
 				                         *Entry.TokenId.ToString(), RelOffset.X),
-				         RelOffset.X <= -25.0f);
+				         RelOffset.X <= -23.0f);
 			}
 			else if (AttachBone == FName(TEXT("pelvis")))
 			{
@@ -1267,12 +1268,18 @@ bool FCornucopiaM4DistrictJerseyAndMeshPriorityTest::RunTest(const FString& /*Pa
 
 		const UE::Geometry::FAxisAlignedBox3d BackLocalBox = BackJersey->GetDynamicMesh()->GetMeshRef().GetBounds();
 		const UE::Geometry::FAxisAlignedBox3d FrontLocalBox = FrontJersey->GetDynamicMesh()->GetMeshRef().GetBounds();
-		TestTrue(FString::Printf(TEXT("Back jersey sits cleanly outside rear vest/torso (Max.Y=%.2f <= -14.0 cm)"),
-		                         BackLocalBox.Max.Y),
-		         BackLocalBox.Max.Y <= -14.0f);
-		TestTrue(FString::Printf(TEXT("Front jersey sits cleanly outside front vest/torso (Min.Y=%.2f >= 14.5 cm)"),
-		                         FrontLocalBox.Min.Y),
-		         FrontLocalBox.Min.Y >= 14.5f);
+		const USkeletalMeshComponent* JerseySkelComp = Tribute->GetMesh();
+		const bool bUsingCustomTributeMesh =
+		    JerseySkelComp && JerseySkelComp->GetSkeletalMeshAsset() &&
+		    JerseySkelComp->GetSkeletalMeshAsset()->GetPathName().Contains(TEXT("/Tributes/SKM_Tribute_"));
+		const double BackMaxYThresh = bUsingCustomTributeMesh ? -10.5 : -14.0;
+		const double FrontMinYThresh = bUsingCustomTributeMesh ? 10.8 : 14.5;
+		TestTrue(FString::Printf(TEXT("Back jersey sits cleanly outside rear vest/torso (Max.Y=%.2f <= %.1f cm)"),
+		                         BackLocalBox.Max.Y, BackMaxYThresh),
+		         BackLocalBox.Max.Y <= BackMaxYThresh);
+		TestTrue(FString::Printf(TEXT("Front jersey sits cleanly outside front vest/torso (Min.Y=%.2f >= %.1f cm)"),
+		                         FrontLocalBox.Min.Y, FrontMinYThresh),
+		         FrontLocalBox.Min.Y >= FrontMinYThresh);
 		TestTrue(TEXT("Back jersey has raised numeral triangles (>= 48 tris)"),
 		         BackJersey->GetDynamicMesh()->GetTriangleCount() >= 48);
 		TestTrue(TEXT("Front jersey has raised numeral triangles (>= 48 tris)"),

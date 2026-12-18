@@ -15,6 +15,7 @@
 UGA_ThrowWeapon::UGA_ThrowWeapon()
 {
 	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
 
 	FGameplayTagContainer AssetTags;
 	AssetTags.AddTag(CornucopiaTags::Ability_Combat_ThrowWeapon);

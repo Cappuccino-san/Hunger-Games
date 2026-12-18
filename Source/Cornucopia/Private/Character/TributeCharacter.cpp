@@ -1659,7 +1659,7 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 		        nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
 		{
 			const UMaterial* ParentMat = BaseMat->GetMaterial();
-			if (ParentMat && ParentMat->bUsedWithSkeletalMesh)
+			if (ParentMat && ParentMat->GetUsageByFlag(MATUSAGE_SkeletalMesh))
 			{
 				if (UMaterialInstanceDynamic* BodyMID = UMaterialInstanceDynamic::Create(BaseMat, this))
 				{
@@ -5150,7 +5150,7 @@ void ATributeCharacter::FinalizeMeleeAimAlignment()
 		return;
 	}
 
-	if (IsPlayerControlled() && GetController())
+	if (GetController())
 	{
 		TargetMeleeAimYaw = static_cast<float>(GetBaseAimRotation().Yaw);
 	}
@@ -5178,8 +5178,8 @@ void ATributeCharacter::UpdateMeleeAimAlignment(float DeltaSeconds)
 		return;
 	}
 
-	// Keep tracking live player camera yaw during Startup windup so micro-aim corrections land cleanly on strike.
-	if (IsPlayerControlled() && GetController() && GetMeleeAttackPhase() == EMeleeAttackPhase::Startup)
+	// Keep tracking live controller aim yaw (player camera or AI focus) during Startup windup.
+	if (GetController() && GetMeleeAttackPhase() == EMeleeAttackPhase::Startup)
 	{
 		TargetMeleeAimYaw = static_cast<float>(GetBaseAimRotation().Yaw);
 	}

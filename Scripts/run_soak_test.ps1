@@ -38,7 +38,7 @@ function Resolve-TargetBinary {
         return @{ Binary = $StagedExe; IsEditor = $false }
     }
     $CandidateRoots = @($ExplicitEngine, $env:UE5_ROOT)
-    $RegPath = "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.6"
+    $RegPath = "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.9"
     if (Test-Path $RegPath) {
         $CandidateRoots += (Get-ItemProperty $RegPath).InstalledDirectory
     }
@@ -50,7 +50,7 @@ function Resolve-TargetBinary {
             }
         }
     }
-    throw "Neither packaged Cornucopia.exe nor UE 5.6 UnrealEditor-Cmd.exe found. Pass -ExecutablePath or -EngineRoot."
+    throw "Neither packaged Cornucopia.exe nor UE 5.9 UnrealEditor-Cmd.exe found. Pass -ExecutablePath or -EngineRoot."
 }
 
 $Runner = Resolve-TargetBinary -ExplicitExe $ExecutablePath -ExplicitEngine $EngineRoot

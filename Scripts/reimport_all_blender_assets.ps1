@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Builds CornucopiaEditor C++ changes, re-imports all 48 Blender Tribute skeletal meshes (with 3D eyes & fixed hands)
-    and all 19 weapon/ammo/trap static meshes (including horizontal SM_AMMO_Arrow quiver) into UE 5.6.
+    and all 19 weapon/ammo/trap static meshes (including horizontal SM_AMMO_Arrow quiver) into UE 5.9.
 #>
 [CmdletBinding()]
 param(
@@ -13,7 +13,7 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot  = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $UProject  = Join-Path $RepoRoot "Cornucopia.uproject"
-$UE5Root   = if ($env:UE5_ROOT) { $env:UE5_ROOT } else { "D:\SN850X\UE_5.6" }
+$UE5Root   = if ($env:UE5_ROOT) { $env:UE5_ROOT } else { "D:\SN850X\UE_5.9" }
 $BuildBat  = Join-Path $UE5Root "Engine\Build\BatchFiles\Build.bat"
 $EditorCmd = Join-Path $UE5Root "Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 $EditorGui = Join-Path $UE5Root "Engine\Binaries\Win64\UnrealEditor.exe"

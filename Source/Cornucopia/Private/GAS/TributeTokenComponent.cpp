@@ -781,7 +781,10 @@ UGameplayEffect* UTributeTokenComponent::BuildPassiveTokenGameplayEffect(FName T
 
 	// §1.5 Failure Mode #5: Infinite passive GE with AggregateBySource & StackLimitCount = 1
 	TokenGE->DurationPolicy = EGameplayEffectDurationType::Infinite;
+	// UE 5.9.0 omits UE_API on UGameplayEffect::SetStackingType(); suppress C4996 on direct assignment.
+	PRAGMA_DISABLE_DEPRECATION_WARNINGS
 	TokenGE->StackingType = EGameplayEffectStackingType::AggregateBySource;
+	PRAGMA_ENABLE_DEPRECATION_WARNINGS
 	TokenGE->StackLimitCount = 1;
 	TokenGE->bDenyOverflowApplication = true;
 	TokenGE->StackDurationRefreshPolicy = EGameplayEffectStackingDurationPolicy::NeverRefresh;

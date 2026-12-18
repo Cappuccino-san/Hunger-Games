@@ -133,10 +133,10 @@ bool FCornucopiaM6PSOPrecachingConfigTest::RunTest(const FString& Parameters)
 	    GConfig->GetInt(TEXT("/Script/Engine.RendererSettings"), TEXT("r.PSOPrecaching"), PSOPrecaching, GEngineIni));
 	TestEqual(TEXT("r.PSOPrecaching == 1"), PSOPrecaching, 1);
 
-	TestTrue(TEXT("r.PSOPrecache.ProxyCreationWhenPSOReady configured in Engine.ini"),
-	         GConfig->GetInt(TEXT("/Script/Engine.RendererSettings"), TEXT("r.PSOPrecache.ProxyCreationWhenPSOReady"),
+	TestTrue(TEXT("r.PSOPrecache.ProxyCreationStrategy configured in Engine.ini"),
+	         GConfig->GetInt(TEXT("/Script/Engine.RendererSettings"), TEXT("r.PSOPrecache.ProxyCreationStrategy"),
 	                         ProxyWhenReady, GEngineIni));
-	TestEqual(TEXT("r.PSOPrecache.ProxyCreationWhenPSOReady == 1"), ProxyWhenReady, 1);
+	TestEqual(TEXT("r.PSOPrecache.ProxyCreationStrategy == 1"), ProxyWhenReady, 1);
 
 	TestTrue(TEXT("r.ShaderPipelineCache.Enabled configured in Engine.ini"),
 	         GConfig->GetInt(TEXT("/Script/Engine.RendererSettings"), TEXT("r.ShaderPipelineCache.Enabled"),
