@@ -72,7 +72,7 @@ const FFallbackFullItemDef GFallbackAllItems[] = {
      19.00f, 2.90f, true, true, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.50f},
     {TEXT("WPN_Slingshot"), TEXT("Hardwood Slingshot"), TEXT("Weapon"), TEXT("ImprovisedSling"), TEXT("Mid"), 0.35f,
      20.00f, 30.00f, 0.00f, 8.00f, 48.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 1.10f},
-    {TEXT("WPN_Blowgun"), TEXT("Bamboo Blowgun"), TEXT("Weapon"), TEXT("Blowgun"), TEXT("Outer"), 0.40f, 88.00f, 10.00f,
+    {TEXT("WPN_Blowgun"), TEXT("Bamboo Blowgun"), TEXT("Weapon"), TEXT("Blowgun"), TEXT("Outer"), 0.40f, 4.00f, 4.00f,
      0.00f, 5.00f, 30.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.80f},
     {TEXT("AMMO_PoisonDart"), TEXT("Bamboo Poison Dart"), TEXT("Ammo"), TEXT("Blowgun"), TEXT("Mid"), 0.02f, 0.00f,
      0.00f, 0.00f, 0.00f, 0.00f, false, false, 0.00f, 0.00f, 0.00f, 65.00f, 10, 1.00f},
