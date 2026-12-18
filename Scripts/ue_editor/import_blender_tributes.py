@@ -155,8 +155,24 @@ def import_blender_tributes() -> None:
         if imported_mesh is None or not isinstance(imported_mesh, unreal.SkeletalMesh):
             raise RuntimeError(f"Failed to import SkeletalMesh from {fbx_abs_path} -> {dst_asset_path}")
 
+        per_mesh_slot_map = dict(slot_mat_map)
+        # Auto-import baked PBR BaseColor textures for D01-D04 AI-3D tributes when present alongside the FBX
+        if asset_name.startswith(("SKM_Tribute_D01_", "SKM_Tribute_D02_", "SKM_Tribute_D03_", "SKM_Tribute_D04_")):
+            base_var = asset_name.replace("_AI3D", "")
+            mi_name = base_var.replace("SKM_", "MI_", 1)
+            tex_name = base_var.replace("SKM_", "T_", 1) + "_BaseColor"
+            fbm_png = os.path.join(fbx_src_dir, f"{asset_name}.fbm", f"{tex_name}.png")
+            if os.path.isfile(fbm_png):
+                import restore_tribute_pbr_materials as pbr_helper
+                _ensure_directory(pbr_helper.TEXTURES_DIR)
+                _ensure_directory(pbr_helper.MATERIALS_DIR)
+                baked_master = pbr_helper.ensure_baked_master_material()
+                tex_obj = pbr_helper.import_texture_png(fbm_png, tex_name)
+                mi_obj = pbr_helper.ensure_baked_material_instance(mi_name, baked_master, tex_obj)
+                per_mesh_slot_map[unreal.Name(mi_name)] = mi_obj
+
         ok = unreal.TributeCharacter.editor_bind_imported_tribute_mesh(
-            imported_mesh, skeleton, physics_asset, slot_mat_map, default_mat
+            imported_mesh, skeleton, physics_asset, per_mesh_slot_map, default_mat
         )
         if not ok:
             raise RuntimeError(f"ATributeCharacter.editor_bind_imported_tribute_mesh failed for {dst_asset_path}")

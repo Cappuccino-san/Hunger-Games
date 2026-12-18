@@ -355,6 +355,10 @@ bool APodiumActor::CheckStepOffViolation(const FVector& TributeLoc)
 	{
 		if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
 		{
+			if (GS->GetMatchMode() == EMatchMode::ShowcaseTest)
+			{
+				return false;
+			}
 			MatchTimeSeconds = GS->GetMatchClockSeconds();
 		}
 	}

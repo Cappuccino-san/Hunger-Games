@@ -47,7 +47,7 @@ M_METAL, M_BRONZE, M_WOOD, M_LEATHER, M_CORD, M_POISON = (
     "Mat_WeaponLeather", "Mat_WeaponCordage", "Mat_WeaponPoison")
 
 MAT_DEFS = {  # name: (base color rgba, metallic, roughness)
-    M_METAL: ((0.060, 0.062, 0.068, 1), 1.0, 0.38),
+    M_METAL: ((0.54, 0.56, 0.60, 1), 0.86, 0.32),
     M_BRONZE: ((0.58, 0.36, 0.13, 1), 1.0, 0.45),
     M_WOOD: ((0.22, 0.12, 0.06, 1), 0.0, 0.72),
     M_LEATHER: ((0.16, 0.085, 0.05, 1), 0.0, 0.62),
@@ -295,8 +295,8 @@ def arena_sword():
     for s in (-1, 1):
         b.sphere((5, s * 9.2, 0), 1.35, M_BRONZE, n=10, rings=6)
     b.cyl((3.6, 0, 0), (6.8, 0, 0), 1.9, M_BRONZE)
-    b.blade([diamond(5.8, 3.0, 0.5), diamond(12, 3.2, 0.5), diamond(40, 2.8, 0.45),
-             diamond(58, 2.2, 0.4), diamond(65, 1.2, 0.25), V3(68.5, 0, 0)], M_METAL)
+    b.blade([diamond(5.8, 3.0, 0.95), diamond(12, 3.2, 0.95), diamond(40, 2.8, 0.85),
+             diamond(58, 2.2, 0.70), diamond(65, 1.2, 0.40), V3(68.5, 0, 0)], M_METAL)
     return b
 
 

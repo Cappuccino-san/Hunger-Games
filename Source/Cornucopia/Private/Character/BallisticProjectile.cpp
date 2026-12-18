@@ -594,14 +594,14 @@ void ACornucopiaProjectile::BuildProceduralProjectileVisual()
 	}
 	else if (SourceItemId == FName(TEXT("AMMO_PoisonDart")))
 	{
-		PrimaryColor = FLinearColor(0.20f, 0.22f, 0.24f, 1.0f);
-		AccentColor = FLinearColor(0.30f, 0.20f, 0.10f, 1.0f);
-		HighlightColor = FLinearColor(0.30f, 0.92f, 0.20f, 1.0f);
-		// 12 cm needle dart with poison-green fletching
-		AppendProjBox(Mesh, FVector3d(-1.0, 0.0, 0.0), FVector3d(5.0, 0.35, 0.35), AccentC, ProjMat_Accent);
-		AppendProjBox(Mesh, FVector3d(-5.5, 0.0, 0.0), FVector3d(1.8, 1.6, 0.25), HighC, ProjMat_Highlight);
-		AppendProjBox(Mesh, FVector3d(-5.5, 0.0, 0.0), FVector3d(1.8, 0.25, 1.6), HighC, ProjMat_Highlight);
-		AppendProjBox(Mesh, FVector3d(5.5, 0.0, 0.0), FVector3d(3.0, 0.2, 0.2), PrimaryC, ProjMat_Primary);
+		PrimaryColor = FLinearColor(0.22f, 0.25f, 0.28f, 1.0f);
+		AccentColor = FLinearColor(0.36f, 0.24f, 0.12f, 1.0f);
+		HighlightColor = FLinearColor(0.18f, 0.96f, 0.18f, 1.0f);
+		// 18 cm unmistakable bamboo poison dart with bright neon-green fletching and steel needle tip
+		AppendProjBox(Mesh, FVector3d(-1.0, 0.0, 0.0), FVector3d(6.5, 0.55, 0.55), AccentC, ProjMat_Accent);
+		AppendProjBox(Mesh, FVector3d(-7.5, 0.0, 0.0), FVector3d(2.6, 2.4, 0.35), HighC, ProjMat_Highlight);
+		AppendProjBox(Mesh, FVector3d(-7.5, 0.0, 0.0), FVector3d(2.6, 0.35, 2.4), HighC, ProjMat_Highlight);
+		AppendProjBox(Mesh, FVector3d(7.5, 0.0, 0.0), FVector3d(4.0, 0.35, 0.35), PrimaryC, ProjMat_Primary);
 	}
 	else if (WeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling ||
 	         SourceItemId == FName(TEXT("AMMO_SlingStone")))

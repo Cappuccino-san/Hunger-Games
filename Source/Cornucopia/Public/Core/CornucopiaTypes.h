@@ -7,7 +7,8 @@ UENUM(BlueprintType)
 enum class EMatchMode : uint8
 {
 	Standard24 UMETA(DisplayName = "Standard (24 Tributes)"),
-	QuarterQuell48 UMETA(DisplayName = "50th Quarter Quell (48 Tributes)")
+	QuarterQuell48 UMETA(DisplayName = "50th Quarter Quell (48 Tributes)"),
+	ShowcaseTest UMETA(DisplayName = "Test Showcase (24 Locked Tributes)")
 };
 
 UENUM(BlueprintType)
@@ -85,6 +86,40 @@ enum class EMeleeAttackPhase : uint8
 	Startup UMETA(DisplayName = "Startup / Windup"),
 	Active UMETA(DisplayName = "Active Sweep"),
 	Recovery UMETA(DisplayName = "Recovery / Follow-Through")
+};
+
+UENUM(BlueprintType)
+enum class ECornucopiaAnimWeaponGroup : uint8
+{
+	Unarmed UMETA(DisplayName = "Unarmed"),
+	LightMelee UMETA(DisplayName = "Light Melee (Knife / Arena Sword / Sickle)"),
+	HeavyMelee UMETA(DisplayName = "Heavy Melee (Machete / Hatchet / Battle Axe / Spiked Mace)"),
+	Polearm UMETA(DisplayName = "Polearm (Spear / Trident)"),
+	ThrownKnife UMETA(DisplayName = "Thrown Knife"),
+	RecurveBow UMETA(DisplayName = "Recurve Bow"),
+	Blowgun UMETA(DisplayName = "Blowgun"),
+	Slingshot UMETA(DisplayName = "Slingshot"),
+	Sling UMETA(DisplayName = "Improvised Sling"),
+	SnareTrap UMETA(DisplayName = "Wire Snare Trap")
+};
+
+UENUM(BlueprintType)
+enum class EMeleeAnimStyle : uint8
+{
+	Unarmed UMETA(DisplayName = "Unarmed Strike"),
+	LightSlash UMETA(DisplayName = "Light Slash"),
+	HeavyChop UMETA(DisplayName = "Heavy Chop / Crush"),
+	PolearmThrust UMETA(DisplayName = "Polearm Thrust")
+};
+
+UENUM(BlueprintType)
+enum class ERangedAnimState : uint8
+{
+	Idle UMETA(DisplayName = "Idle"),
+	DrawOrRaise UMETA(DisplayName = "Draw or Raise"),
+	HoldOrAim UMETA(DisplayName = "Hold or Aim"),
+	ReleaseSnap UMETA(DisplayName = "Release Snap"),
+	Recover UMETA(DisplayName = "Recover")
 };
 
 UENUM(BlueprintType)

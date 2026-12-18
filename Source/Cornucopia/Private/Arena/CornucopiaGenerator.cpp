@@ -1266,10 +1266,10 @@ void ACornucopiaGenerator::LoadItemEntries(TArray<FNamedItemEntry>& OutEntries) 
 	        4.20f, 19.00f, 2.90f, true, true, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.50f);
 	AddItem(TEXT("WPN_Slingshot"), TEXT("Hardwood Slingshot"), TEXT("Weapon"), TEXT("ImprovisedSling"), TEXT("Mid"),
 	        0.35f, 20.00f, 30.00f, 0.00f, 8.00f, 48.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 1.10f);
-	AddItem(TEXT("WPN_Blowgun"), TEXT("Bamboo Blowgun"), TEXT("Weapon"), TEXT("Blowgun"), TEXT("Outer"), 0.40f, 6.00f,
-	        4.00f, 0.00f, 5.00f, 30.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.80f);
-	AddItem(TEXT("AMMO_PoisonDart"), TEXT("Tranquilizer Dart"), TEXT("Ammo"), TEXT("Blowgun"), TEXT("Mid"), 0.02f,
-	        0.00f, 0.00f, 0.00f, 0.00f, 0.00f, false, false, 0.00f, 0.00f, 0.00f, 28.00f, 6, 1.00f);
+	AddItem(TEXT("WPN_Blowgun"), TEXT("Bamboo Blowgun"), TEXT("Weapon"), TEXT("Blowgun"), TEXT("Outer"), 0.40f, 88.00f,
+	        10.00f, 0.00f, 5.00f, 30.00f, false, false, 0.00f, 0.00f, 0.00f, 0.00f, 1, 0.80f);
+	AddItem(TEXT("AMMO_PoisonDart"), TEXT("Bamboo Poison Dart"), TEXT("Ammo"), TEXT("Blowgun"), TEXT("Mid"), 0.02f,
+	        0.00f, 0.00f, 0.00f, 0.00f, 0.00f, false, false, 0.00f, 0.00f, 0.00f, 65.00f, 10, 1.00f);
 	AddItem(TEXT("CONS_WaterPurified"), TEXT("Purified Water Canteen"), TEXT("Consumable"), TEXT("None"), TEXT("Mid"),
 	        0.90f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, 0.0f, 48.0f, 0.0f, -8.0f, 2, 1.10f);
 	AddItem(TEXT("CONS_WaterUntreated"), TEXT("Untreated River Water"), TEXT("Consumable"), TEXT("None"), TEXT("Outer"),
@@ -1549,7 +1549,8 @@ void ACornucopiaGenerator::BuildProceduralArchetypeGeometry(const FCornucopiaArc
 	{
 		constexpr int32 NumSteps = 4;
 		constexpr float StepRunCm = 52.0f;
-		const float StepRiseCm = PlinthDeckZ / static_cast<float>(NumSteps);
+		// Divide across (NumSteps + 1) risers so the lowest step sits +StepRiseCm above Z=0 (zero terrain Z-fighting).
+		const float StepRiseCm = PlinthDeckZ / static_cast<float>(NumSteps + 1);
 		const float ValleyDeg = FMath::RadiansToDegrees(ValleyAngleRad);
 		const FVector RadDir(FMath::Cos(ValleyAngleRad), FMath::Sin(ValleyAngleRad), 0.0f);
 		const FVector TanDir(-FMath::Sin(ValleyAngleRad), FMath::Cos(ValleyAngleRad), 0.0f);
@@ -2153,6 +2154,85 @@ void ACornucopiaGenerator::PopulateLootRings(const FCornucopiaArchetypeRow& Arch
 		    TEXT("WPN_Blowgun"),    TEXT("WPN_Slingshot"),   TEXT("WPN_ImprovisedSling"), TEXT("TRAP_Snare"),
 		    TEXT("AMMO_Arrow"),     TEXT("AMMO_PoisonDart"), TEXT("AMMO_SlingStone"),
 		};
+
+		if (Mode == EMatchMode::ShowcaseTest)
+		{
+			// ShowcaseTest: spawn all 15 canonical Hunger Games weapons + snare + generous ammo stacks neatly in an
+			// evenly spaced showcase ring at the Cornucopia so every weapon and ranged ammo type is immediately ready.
+			TArray<const FNamedItemEntry*> ShowcaseItems;
+			ShowcaseItems.Reserve(UE_ARRAY_COUNT(GuaranteedIds));
+			for (const TCHAR* ReqId : GuaranteedIds)
+			{
+				const FName ReqName(ReqId);
+				for (const FNamedItemEntry& Entry : AllItems)
+				{
+					if (Entry.ItemID == ReqName)
+					{
+						ShowcaseItems.Add(&Entry);
+						break;
+					}
+				}
+			}
+
+			const float ShowcaseRadiusCm = FMath::Clamp(ValleyR * 0.42f, 320.0f, 900.0f);
+			const int32 Count = ShowcaseItems.Num();
+			TargetLootSlotCount = Count;
+			for (int32 Idx = 0; Idx < Count; ++Idx)
+			{
+				const FNamedItemEntry* ItemEntry = ShowcaseItems[Idx];
+				const float Angle = (static_cast<float>(Idx) / static_cast<float>(FMath::Max(1, Count))) * UE_TWO_PI;
+				const FVector2D CandidateXY(Origin.X + FMath::Cos(Angle) * ShowcaseRadiusCm,
+				                            Origin.Y + FMath::Sin(Angle) * ShowcaseRadiusCm);
+				const FVector HalfExtentCm = ALootPickupActor::ComputeHalfExtentForItem(ItemEntry->Row);
+				const float DesiredYawDeg = FMath::RadiansToDegrees(Angle) + 90.0f;
+
+				FVector SnappedLocation = FVector::ZeroVector;
+				float VerifiedGapCm = 0.0f;
+				if (!TryFindValidGroundSnappedTransform(CandidateXY, ShowcaseRadiusCm * 0.65f, ShowcaseRadiusCm * 1.45f,
+				                                        HalfExtentCm, DesiredYawDeg, false, LootRng, SnappedLocation,
+				                                        VerifiedGapCm))
+				{
+					++DroppedLootSlotCount;
+					continue;
+				}
+
+				int32 Quantity = FMath::Max(1, ItemEntry->Row.MaxStack);
+				if (ItemEntry->ItemID == FName(TEXT("WPN_ThrowingKnife")))
+				{
+					Quantity = FMath::Clamp(5, 1, FMath::Max(1, ItemEntry->Row.MaxStack));
+				}
+
+				const float BowPitchDeg = (ItemEntry->ItemID == FName(TEXT("WPN_RecurveBow"))) ? 90.0f : 0.0f;
+				const FTransform SpawnTransform(FRotator(BowPitchDeg, DesiredYawDeg, 0.0f), SnappedLocation);
+				ALootPickupActor* Pickup =
+				    World->SpawnActor<ALootPickupActor>(ALootPickupActor::StaticClass(), SpawnTransform, SpawnParams);
+				if (!Pickup)
+				{
+					++DroppedLootSlotCount;
+					continue;
+				}
+
+				Pickup->InitializeFromItemRow(ItemEntry->ItemID, ItemEntry->Row, Quantity, Idx, HalfExtentCm,
+				                              VerifiedGapCm, LootVisualMaterial);
+				Pickup->OnLootConsumed.AddDynamic(this, &ACornucopiaGenerator::HandleSpawnedLootConsumed);
+				SpawnedLootActors.Add(Pickup);
+
+				FSpawnedLootRecord Record;
+				Record.SlotIndex = Idx;
+				Record.ItemID = ItemEntry->ItemID;
+				Record.LootTier = FName(TEXT("Center"));
+				Record.Quantity = Quantity;
+				Record.WorldLocation = SnappedLocation;
+				Record.YawDegrees = DesiredYawDeg;
+				Record.HalfExtentCm = HalfExtentCm;
+				Record.GroundSnapGapCm = VerifiedGapCm;
+				Record.PickupActor = Pickup;
+				SpawnedLootRecords.Add(Record);
+				MaxVerifiedGroundGapCm = FMath::Max(MaxVerifiedGroundGapCm, VerifiedGapCm);
+			}
+			return;
+		}
+
 		for (int32 Copy = 0; Copy < GuaranteedCopies; ++Copy)
 		{
 			for (const TCHAR* ReqId : GuaranteedIds)

@@ -146,13 +146,18 @@ def _pose_mpfb_to_template_tpose(ge_rig, tpp_arm):
         _align_pose_bone_dir(ge_rig, f"upperarm_{side}", f"lowerarm_{side}", tpp_dir(f"upperarm_{side}", f"lowerarm_{side}"))
         _align_pose_bone_dir(ge_rig, f"lowerarm_{side}", f"hand_{side}", tpp_dir(f"lowerarm_{side}", f"hand_{side}"))
         _align_pose_bone_dir(ge_rig, f"hand_{side}", f"middle_01_{side}", tpp_dir(f"hand_{side}", f"middle_01_{side}"))
-        # Natural relaxed curl on fingers before baking (keep thumb in its natural MPFB2 rest pose)
+        # Closed-grip curl on fingers before baking so weapons seat naturally inside closed palms
         for finger in ("index", "middle", "ring", "pinky"):
-            for seg, deg in (("01", 12.0), ("02", 18.0), ("03", 14.0)):
+            for seg, deg in (("01", 34.0), ("02", 48.0), ("03", 36.0)):
                 pb = ge_rig.pose.bones.get(f"{finger}_{seg}_{side}")
                 if pb is not None:
                     pb.rotation_mode = "XYZ"
                     pb.rotation_euler.x = math.radians(deg)
+        for seg, deg in (("01", 16.0), ("02", 22.0)):
+            pb = ge_rig.pose.bones.get(f"thumb_{seg}_{side}")
+            if pb is not None:
+                pb.rotation_mode = "XYZ"
+                pb.rotation_euler.x = math.radians(deg)
 
     for side in ("l", "r"):
         _align_pose_bone_dir(ge_rig, f"thigh_{side}", f"calf_{side}", tpp_dir(f"thigh_{side}", f"calf_{side}"))
@@ -168,13 +173,14 @@ def _create_tposed_mpfb_human(human_service, tpp_arm, template_mesh, district, v
     is_female = variant.startswith("Female")
     is_b = variant.endswith("_B")
     # In MPFB2 macro_detail_dict, gender=1.0 is male and gender=0.0 is female.
+    # Keep athletic proportions & matched height on females so arms/neck/pelvis align cleanly to TutorialTPP.
     macro = {
         "gender": 0.0 if is_female else 1.0,
-        "age": 0.40 if is_b else 0.30,
-        "muscle": 0.68 if (not is_female and is_b) else (0.58 if not is_female else (0.48 if is_b else 0.40)),
-        "weight": 0.52 if is_b else 0.45,
-        "height": 0.56 if not is_female else 0.46,
-        "proportions": 0.50,
+        "age": 0.38 if is_b else 0.28,
+        "muscle": 0.68 if (not is_female and is_b) else (0.58 if not is_female else (0.56 if is_b else 0.50)),
+        "weight": 0.54 if is_b else 0.50,
+        "height": 0.56 if not is_female else 0.54,
+        "proportions": 0.52,
         "race": {
             "caucasian": 0.65 if district in (1, 2, 7, 12) else 0.30,
             "asian": 0.65 if district in (3, 4, 8) else 0.25,
@@ -204,6 +210,31 @@ def _create_tposed_mpfb_human(human_service, tpp_arm, template_mesh, district, v
         + (ge_rig.matrix_world @ ge_rig.pose.bones["upperarm_r"].head).y
     )
 
+    # Capture exact MPFB2 eye-socket eyeball centers from joint-l-eye / joint-r-eye BEFORE Mask modifier strips helpers
+    raw_eye_centers = []
+    mask_states = [(m, m.show_viewport) for m in mpfb_human.modifiers if m.type == "MASK"]
+    for m, _ in mask_states:
+        m.show_viewport = False
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    eval_obj = mpfb_human.evaluated_get(depsgraph)
+    eval_mesh = eval_obj.to_mesh()
+    for vg_name in ("joint-r-eye", "joint-l-eye"):
+        vg = mpfb_human.vertex_groups.get(vg_name)
+        if vg is not None:
+            g_idx = vg.index
+            pts = [
+                eval_obj.matrix_world @ v.co
+                for v in eval_mesh.vertices
+                if any(g.group == g_idx and g.weight > 0.5 for g in v.groups)
+            ]
+            if pts:
+                raw_eye_centers.append(sum(pts, Vector((0.0, 0.0, 0.0))) / len(pts))
+    eval_obj.to_mesh_clear()
+    for m, was_shown in mask_states:
+        m.show_viewport = was_shown
+    bpy.context.view_layer.update()
+
     bpy.ops.object.select_all(action="DESELECT")
     mpfb_human.select_set(True)
     bpy.context.view_layer.objects.active = mpfb_human
@@ -231,7 +262,9 @@ def _create_tposed_mpfb_human(human_service, tpp_arm, template_mesh, district, v
         if obj != converted and obj != tpp_arm:
             bpy.data.objects.remove(obj, do_unlink=True)
 
-    target_h = src_h * (0.995 if not is_female else 0.965)
+    # Keep female target height closely matched to TutorialTPP (0.990) so mouth/chin never drop into neck_01
+    # and upperarm/lowerarm/pelvis bones stay aligned with zero arm-collapse or waist gap.
+    target_h = src_h * (0.995 if not is_female else 0.990)
     dst_zs = [v.co.z for v in converted.data.vertices]
     dst_h = max(max(dst_zs) - min(dst_zs), 1e-4)
     scale_f = target_h / dst_h
@@ -245,8 +278,15 @@ def _create_tposed_mpfb_human(human_service, tpp_arm, template_mesh, district, v
     dst_min_z = min(v.co.z for v in converted.data.vertices)
     dst_cx = 0.5 * (min(v.co.x for v in converted.data.vertices) + max(v.co.x for v in converted.data.vertices))
     dst_shoulder_y = ge_shoulder_y * scale_f
-    bpy.ops.transform.translate(value=(-dst_cx, tpp_shoulder_y - dst_shoulder_y, src_min_z - dst_min_z))
+    delta = Vector((-dst_cx, tpp_shoulder_y - dst_shoulder_y, src_min_z - dst_min_z))
+    bpy.ops.transform.translate(value=tuple(delta))
     bpy.ops.object.transform_apply(location=True, rotation=False, scale=False)
+
+    # Transform recorded MPFB2 eye-socket centers through the exact same scale & translation into mesh local space
+    if len(raw_eye_centers) == 2:
+        inv_m = converted.matrix_world.inverted()
+        xformed_eyes = [inv_m @ (p * scale_f + delta) for p in raw_eye_centers]
+        converted["mpfb_eye_centers"] = [c for p in xformed_eyes for c in (p.x, p.y, p.z)]
 
     return converted
 
@@ -372,21 +412,21 @@ def _assign_base_materials(bm, deform, basis, idx_to_name, scalp_verts, district
         ax = abs(c.dot(right))
         gname = _face_dominant_bone(f, deform, idx_to_name)
 
-        if gname == "head":
+        # Hard-lock all head/face/mouth/chin polygons above neck_z + 0.5 cm to Skin (or Scalp Hair only).
+        # Prevents any neck_01/trim/shirt bleed onto female or male jaw/mouth ('beard/goatee' artifact).
+        if gname == "head" or z > neck_z + 0.5 * cm:
             scalp_hits = sum(1 for v in f.verts if v.index in scalp_verts)
             dz = z - head_z
             df = (c - head_pos).dot(fwd)
-            if scalp_hits >= 2 or dz > 7.5 * cm or (dz > 0.5 * cm and df < -3.0 * cm):
+            if (scalp_hits >= 2 and dz > 2.0 * cm) or dz > 7.5 * cm or (dz > 1.0 * cm and df < -3.5 * cm):
                 f.material_index = IDX_HAIR
             else:
                 f.material_index = IDX_SKIN
             continue
 
         if gname == "neck_01":
-            if z < neck_z - 0.5 * cm:
-                f.material_index = IDX_TRIM
-            elif z < neck_z + 1.0 * cm:
-                f.material_index = IDX_SHIRT if district in (4, 8, 11) else IDX_TRIM
+            if z < neck_z - 1.2 * cm:
+                f.material_index = IDX_SHIRT
             else:
                 f.material_index = IDX_SKIN
             continue
@@ -415,17 +455,13 @@ def _assign_base_materials(bm, deform, basis, idx_to_name, scalp_verts, district
                 f.material_index = IDX_SHIRT
             continue
 
-        if any(k in gname for k in ("foot", "ball", "calf", "thigh")):
+        if any(k in gname for k in ("foot", "ball", "calf", "thigh")) or z < pelvis_z + 6.5 * cm:
+            # Unconditionally cover pelvis/hips/legs with pants (zero exposed pelvis skin under the belt)
             f.material_index = IDX_PANTS
             continue
 
         if gname == "pelvis":
-            if abs(z - belt_center_z) <= belt_half_h:
-                f.material_index = IDX_TRIM
-            elif z > belt_center_z + belt_half_h:
-                f.material_index = IDX_SHIRT
-            else:
-                f.material_index = IDX_PANTS
+            f.material_index = IDX_SHIRT if z > belt_center_z + belt_half_h else IDX_PANTS
             continue
 
         if abs(z - belt_center_z) <= belt_half_h:
@@ -629,44 +665,62 @@ def _add_hairstyle(bm, deform, uv_layer, basis, vg_map, scalp_verts, base_faces,
         scalp_faces = [f for f in base_faces if f.material_index == IDX_HAIR]
 
     if variant == "Male_A":
-        _add_fitted_shell(bm, deform, uv_layer, basis, scalp_faces, thickness_cm=0.95, mat_idx=IDX_HAIR, smooth_iters=2, feather_boundary=True)
+        _add_fitted_shell(bm, deform, uv_layer, basis, scalp_faces, thickness_cm=1.35, mat_idx=IDX_HAIR, smooth_iters=5, feather_boundary=True)
+        # Sculpted swept-back top hair volume so the hairline looks styled instead of a tight cap
+        for side_x in (-3.2, -1.2, 1.2, 3.2):
+            sweep_pts = [
+                head + up * (12.8 * cm) + fwd * (6.2 * cm) + right * (side_x * cm),
+                head + up * (14.4 * cm) + fwd * (2.0 * cm) + right * (side_x * 1.08 * cm),
+                head + up * (14.0 * cm) - fwd * (3.5 * cm) + right * (side_x * 1.05 * cm),
+                head + up * (11.2 * cm) - fwd * (8.2 * cm) + right * (side_x * 0.85 * cm),
+            ]
+            _add_tapered_tube(bm, deform, uv_layer, basis, sweep_pts, [1.5, 2.1, 2.0, 1.3], IDX_HAIR, {vg_head: 1.0}, segs=10)
 
     elif variant == "Male_B":
-        _add_fitted_shell(bm, deform, uv_layer, basis, scalp_faces, thickness_cm=1.45, mat_idx=IDX_HAIR, smooth_iters=2, feather_boundary=True)
+        _add_fitted_shell(bm, deform, uv_layer, basis, scalp_faces, thickness_cm=1.55, mat_idx=IDX_HAIR, smooth_iters=5, feather_boundary=True)
         crown_faces = [
             f for f in scalp_faces
             if (f.calc_center_median().dot(up) - head_z) > 7.0 * cm
             and (f.calc_center_median() - head).dot(fwd) > -2.0 * cm
         ]
         if crown_faces:
-            _add_fitted_shell(bm, deform, uv_layer, basis, crown_faces, thickness_cm=2.0, mat_idx=IDX_HAIR, smooth_iters=2, feather_boundary=True)
+            _add_fitted_shell(bm, deform, uv_layer, basis, crown_faces, thickness_cm=2.1, mat_idx=IDX_HAIR, smooth_iters=5, feather_boundary=True)
 
     elif variant == "Female_A":
-        _add_fitted_shell(bm, deform, uv_layer, basis, scalp_faces, thickness_cm=1.15, mat_idx=IDX_HAIR, smooth_iters=2, feather_boundary=True)
+        _add_fitted_shell(bm, deform, uv_layer, basis, scalp_faces, thickness_cm=1.40, mat_idx=IDX_HAIR, smooth_iters=5, feather_boundary=True)
+        # Smooth side-swept crown & temple framing locks (hides any forehead quad stair-stepping)
+        for side_s in (-1.0, 1.0):
+            lock_pts = [
+                head + up * (13.4 * cm) + fwd * (5.2 * cm) + right * (side_s * 1.6 * cm),
+                head + up * (12.2 * cm) + fwd * (4.6 * cm) + right * (side_s * 5.2 * cm),
+                head + up * (8.5 * cm) + fwd * (1.8 * cm) + right * (side_s * 7.6 * cm),
+                head + up * (4.2 * cm) - fwd * (3.2 * cm) + right * (side_s * 6.8 * cm),
+            ]
+            _add_tapered_tube(bm, deform, uv_layer, basis, lock_pts, [1.4, 2.0, 1.9, 1.3], IDX_HAIR, {vg_head: 1.0}, segs=10)
 
         back_verts = [v for f in scalp_faces for v in f.verts if abs(v.co.dot(right)) < 3.0 * cm]
         if back_verts:
             anchor = min(back_verts, key=lambda v: (v.co - head).dot(fwd)).co.copy()
-            anchor = anchor + up * (1.5 * cm) + fwd * (0.8 * cm)
+            anchor = anchor + up * (1.8 * cm) + fwd * (0.6 * cm)
         else:
-            anchor = head + up * (6.5 * cm) - fwd * (10.5 * cm)
+            anchor = head + up * (6.8 * cm) - fwd * (10.5 * cm)
 
         tie_pts = [anchor + fwd * (0.6 * cm), anchor - fwd * (1.2 * cm)]
-        _add_tapered_tube(bm, deform, uv_layer, basis, tie_pts, [2.1, 2.2], IDX_TRIM, {vg_head: 1.0}, segs=12)
+        _add_tapered_tube(bm, deform, uv_layer, basis, tie_pts, [2.2, 2.3], IDX_TRIM, {vg_head: 1.0}, segs=12)
 
         pony_pts = [
             anchor - fwd * (0.8 * cm),
-            anchor - fwd * (3.6 * cm) - up * (1.2 * cm),
-            anchor - fwd * (5.8 * cm) - up * (5.2 * cm),
+            anchor - fwd * (3.6 * cm) - up * (1.0 * cm),
+            anchor - fwd * (5.8 * cm) - up * (5.0 * cm),
             anchor - fwd * (6.4 * cm) - up * (11.0 * cm),
-            anchor - fwd * (5.8 * cm) - up * (16.5 * cm),
-            anchor - fwd * (4.8 * cm) - up * (20.5 * cm),
+            anchor - fwd * (5.8 * cm) - up * (17.0 * cm),
+            anchor - fwd * (4.8 * cm) - up * (21.5 * cm),
         ]
-        pony_radii = [1.8, 2.8, 3.0, 2.4, 1.5, 0.5]
+        pony_radii = [2.0, 3.1, 3.3, 2.7, 1.7, 0.6]
         _add_tapered_tube(
             bm, deform, uv_layer, basis, pony_pts, pony_radii, IDX_HAIR,
             lambda t: {vg_head: 1.0 - 0.35 * max(0.0, (t - 0.4) / 0.6), vg_neck: 0.35 * max(0.0, (t - 0.4) / 0.6)},
-            segs=12,
+            segs=14,
         )
 
     else:
@@ -690,13 +744,82 @@ def _add_hairstyle(bm, deform, uv_layer, basis, vg_map, scalp_verts, base_faces,
             )
 
 
-def _add_eyeballs(bm, src_bm, deform, uv_layer, basis, vg_map):
-    """Build anatomically seated 3D eyeballs (white sclera + colored iris + dark pupil) inside MPFB2 eye sockets."""
+def _compute_head_landmarks(src_bm, basis):
+    """Compute scale-invariant anatomical head landmarks (chin, eyes, brow, forehead, crown) from src_bm."""
     up, right, fwd, cm = basis["up"], basis["right"], basis["fwd"], basis["cm"]
     head = basis["bones"]["head"]
-    head_z = head.dot(up)
+    neck_z = basis["bones"]["neck_01"].dot(up)
     head_f = head.dot(fwd)
+
+    head_verts = [v for v in src_bm.verts if v.co.dot(up) > neck_z + 2.0 * cm]
+    if not head_verts:
+        hz = head.dot(up)
+        return {
+            "chin_z": hz - 4.0 * cm,
+            "head_top_z": hz + 18.0 * cm,
+            "eye_z": hz + 6.8 * cm,
+            "brow_z": hz + 9.0 * cm,
+            "forehead_z": hz + 11.8 * cm,
+            "eye_centers": [
+                head - right * (3.15 * cm) + up * (6.8 * cm) + fwd * (9.2 * cm),
+                head + right * (3.15 * cm) + up * (6.8 * cm) + fwd * (9.2 * cm),
+            ],
+        }
+
+    head_top_z = max(v.co.dot(up) for v in head_verts)
+    # Chin is the lowest forward-facing vertex above neck_z
+    front_head = [v for v in head_verts if (v.co - head).dot(fwd) > 2.5 * cm and abs((v.co - head).dot(right)) < 4.5 * cm]
+    chin_z = min((v.co.dot(up) for v in front_head), default=head_top_z - 22.0 * cm)
+    head_h = max(head_top_z - chin_z, 18.0 * cm)
+
+    # Primary: use exact MPFB2 joint-r-eye / joint-l-eye centers recorded before helper masking.
+    # Secondary: query recessed MPFB2 closed inner eye-socket pocket vertices directly.
+    eye_centers = []
+    eye_zs = []
+    recorded = basis.get("mpfb_eye_centers")
+    if recorded and len(recorded) == 2:
+        eye_centers = list(recorded)
+        eye_zs = [c.dot(up) for c in eye_centers]
+    else:
+        for side_sign in (-1.0, 1.0):
+            # MPFB2 eye sockets are closed inner pockets recessed behind the brow/cheek at ~46..56% head height
+            pocket_candidates = [
+                v.co for v in head_verts
+                if 1.6 * cm < (v.co - head).dot(right) * side_sign < 4.8 * cm
+                and 0.44 < (v.co.dot(up) - chin_z) / head_h < 0.58
+                and (v.co - head).dot(fwd) > 5.0 * cm
+            ]
+            if len(pocket_candidates) >= 8:
+                # Inner pocket vertices sit behind the eyelid rim (lowest 25% forward depth in the eye patch)
+                pocket_candidates.sort(key=lambda p: (p - head).dot(fwd))
+                inner = pocket_candidates[: max(6, len(pocket_candidates) // 4)]
+                c = sum(inner, Vector((0.0, 0.0, 0.0))) / len(inner) + fwd * (0.45 * cm)
+            else:
+                est_z = chin_z + 0.50 * head_h
+                c = head + right * (side_sign * 3.15 * cm) + up * (est_z - head.dot(up)) + fwd * (7.6 * cm)
+            eye_centers.append(c)
+            eye_zs.append(c.dot(up))
+
+    eye_z = sum(eye_zs) / len(eye_zs)
+    brow_z = eye_z + 0.095 * head_h
+    forehead_z = eye_z + 0.21 * head_h
+    return {
+        "chin_z": chin_z,
+        "head_top_z": head_top_z,
+        "head_h": head_h,
+        "eye_z": eye_z,
+        "brow_z": brow_z,
+        "forehead_z": forehead_z,
+        "eye_centers": eye_centers,
+    }
+
+
+def _add_eyeballs(bm, src_bm, deform, uv_layer, basis, vg_map):
+    """Build anatomically seated 1.18 cm eyeballs (sclera + iris + pupil) cleanly inside MPFB2 eye sockets."""
+    up, right, fwd, cm = basis["up"], basis["right"], basis["fwd"], basis["cm"]
     vg_head = vg_map["head"]
+    landmarks = _compute_head_landmarks(src_bm, basis)
+    basis["head_landmarks"] = landmarks
 
     # Build orthonormal frame: local +X=right, +Y=up, +Z=fwd
     rot_m = Matrix((
@@ -705,30 +828,6 @@ def _add_eyeballs(bm, src_bm, deform, uv_layer, basis, vg_map):
         (right.z, up.z, fwd.z, 0.0),
         (0.0,     0.0,  0.0,   1.0),
     ))
-
-    # Locate exact left & right eye-socket opening centroids from dense eyelid pocket vertices in src_bm
-    eye_centers = []
-    for side_sign in (-1.0, 1.0):
-        cand = []
-        for v in src_bm.verts:
-            pos = v.co
-            rx = (pos - head).dot(right) * side_sign
-            rz = pos.dot(up) - head_z
-            rf = pos.dot(fwd) - head_f
-            if 2.2 * cm < rx < 4.8 * cm and 2.5 * cm < rz < 6.0 * cm and rf > 9.0 * cm:
-                cand.append((rx, rz, rf))
-        if cand:
-            cand_x = sorted(p[0] for p in cand)
-            cand_z = sorted(p[1] for p in cand)
-            cand_f = sorted(p[2] for p in cand)
-            mx = cand_x[len(cand_x) // 2]
-            mz = cand_z[len(cand_z) // 2]
-            # 80th percentile forward depth aligns right with the eyelid rim opening
-            mf = cand_f[int(len(cand_f) * 0.80)]
-            c = head + right * (side_sign * mx) + up * mz + fwd * mf
-        else:
-            c = head + right * (side_sign * 3.4 * cm) + up * (4.3 * cm) + fwd * (11.5 * cm)
-        eye_centers.append(c)
 
     def _add_ellipsoid(center, rx_cm, ry_cm, rz_cm, mat_idx, u_seg=14, v_seg=10):
         scale_m = Matrix.Diagonal((rx_cm * cm, ry_cm * cm, rz_cm * cm, 1.0))
@@ -747,15 +846,14 @@ def _add_eyeballs(bm, src_bm, deform, uv_layer, basis, vg_map):
         if faces:
             bmesh.ops.recalc_face_normals(bm, faces=faces)
 
-    for ec in eye_centers:
-        # Center slightly outward into the socket and seat cleanly behind the eyelid opening
-        ec_adj = ec + right * ((0.35 if (ec - head).dot(right) > 0 else -0.35) * cm)
-        # 1. White sclera sphere seated cleanly behind the eyelids (fills inner/outer corners)
-        _add_ellipsoid(ec_adj - fwd * (1.72 * cm), 1.52, 1.52, 1.52, IDX_EYE_WHITE, u_seg=16, v_seg=12)
-        # 2. Colored iris dome flush on the front of the sclera behind the eyelids
-        _add_ellipsoid(ec_adj - fwd * (0.34 * cm), 0.58, 0.58, 0.22, IDX_EYE_IRIS, u_seg=14, v_seg=8)
-        # 3. Crisp dark pupil centered on the iris
-        _add_ellipsoid(ec_adj - fwd * (0.20 * cm), 0.25, 0.25, 0.12, IDX_PANTS, u_seg=12, v_seg=6)
+    for ec in landmarks["eye_centers"]:
+        # Shift eyeball +0.75 cm forward so cornea/iris sit flush at the eyelid aperture (never sunken/recessed)
+        ec_f = ec + fwd * (0.75 * cm)
+        _add_ellipsoid(ec_f, 1.22, 1.22, 1.22, IDX_EYE_WHITE, u_seg=18, v_seg=12)
+        # Colored iris dome seated cleanly on the anterior sclera pole
+        _add_ellipsoid(ec_f + fwd * (1.12 * cm), 0.58, 0.58, 0.18, IDX_EYE_IRIS, u_seg=16, v_seg=8)
+        # Crisp dark pupil centered on the iris
+        _add_ellipsoid(ec_f + fwd * (1.22 * cm), 0.26, 0.26, 0.10, IDX_PANTS, u_seg=12, v_seg=6)
 
 
 def _copy_bmesh_into(dst_bm, src_bm):
@@ -797,8 +895,9 @@ def _extract_bisected_garment(
     smooth_iters=2,
     cuff_flare_cm=0.0,
     boot_mode=False,
+    drape_torso=False,
 ):
-    """Extract a razor-sharp bisected garment shell from src_bm with clean hems and inherited weights."""
+    """Extract a razor-sharp bisected garment shell from src_bm with clean hems, draped torso, and inherited weights."""
     cm = basis["cm"]
     up, right, fwd = basis["up"], basis["right"], basis["fwd"]
     inv_scale = 1.0 / max(basis["height"] * 0.25, 1e-4)
@@ -893,16 +992,77 @@ def _extract_bisected_garment(
                 v_in[deform_g][g_idx] = w
             inner_map[v] = v_in
 
+    # Smooth boundary hems/armholes along their boundary neighbors so sleeveless cuts are crisp curves
+    inner_vals = set(inner_map.values())
+    for _ in range(2):
+        bnd_deltas = {}
+        for v in boundary_verts:
+            bnd_nbrs = [e.other_vert(v) for e in v.link_edges if e.other_vert(v) in boundary_verts]
+            if len(bnd_nbrs) == 2:
+                mid = (bnd_nbrs[0].co + bnd_nbrs[1].co) * 0.5
+                bnd_deltas[v] = v.co.lerp(mid, 0.35)
+        for v, pos in bnd_deltas.items():
+            v.co = pos
+
+    # Bridge concave chest/sternum and belly/navel depressions relative to spine_02 so fabric drapes naturally
+    if drape_torso:
+        pelvis_z = basis["bones"]["pelvis"].dot(up)
+        s2_pos = basis["bones"]["spine_02"]
+        s2_z = s2_pos.dot(up)
+        s3_z = basis["bones"]["spine_03"].dot(up)
+        torso_front = [
+            v for v in g_bm.verts
+            if v not in boundary_verts and v not in inner_vals
+            and (pelvis_z - 1.5 * cm) < v.co.dot(up) < (s3_z + 3.5 * cm)
+            and abs((v.co - s2_pos).dot(right)) < 15.5 * cm
+            and (v.co - s2_pos).dot(fwd) > 2.0 * cm
+        ]
+        # Vertical drape envelope per lateral strip: bridge under-chest & navel concavity smoothly between chest peak and waist
+        strip_w = 2.0 * cm
+        strips = {}
+        for v in torso_front:
+            b_key = int(round((v.co - s2_pos).dot(right) / strip_w))
+            strips.setdefault(b_key, []).append(v)
+        for verts_col in strips.values():
+            chest_vs = [v for v in verts_col if s2_z - 1.0 * cm <= v.co.dot(up) <= s3_z + 2.5 * cm]
+            waist_vs = [v for v in verts_col if pelvis_z - 1.0 * cm <= v.co.dot(up) <= s2_z - 7.0 * cm]
+            if chest_vs and waist_vs:
+                peak_v = max(chest_vs, key=lambda v: (v.co - s2_pos).dot(fwd))
+                low_v = max(waist_vs, key=lambda v: (v.co - s2_pos).dot(fwd))
+                z_hi, f_hi = peak_v.co.dot(up), (peak_v.co - s2_pos).dot(fwd)
+                z_lo, f_lo = low_v.co.dot(up), (low_v.co - s2_pos).dot(fwd)
+                if z_hi - z_lo > 2.0 * cm:
+                    for v in verts_col:
+                        vz = v.co.dot(up)
+                        if z_lo <= vz <= z_hi:
+                            t = (vz - z_lo) / (z_hi - z_lo)
+                            env_f = f_lo + t * (f_hi - f_lo)
+                            cur_f = (v.co - s2_pos).dot(fwd)
+                            if env_f > cur_f:
+                                v.co = v.co + fwd * ((env_f - cur_f) * 0.78)
+        # Lateral + vertical forward-only Laplacian relaxation to bridge sternum cleavage and smooth creases
+        for _ in range(14):
+            drape_deltas = {}
+            for v in torso_front:
+                nbrs = [e.other_vert(v) for e in v.link_edges if e.other_vert(v) not in inner_vals]
+                if nbrs:
+                    avg_f = sum((n_v.co - s2_pos).dot(fwd) for n_v in nbrs) / len(nbrs)
+                    cur_f = (v.co - s2_pos).dot(fwd)
+                    if avg_f > cur_f:
+                        drape_deltas[v] = v.co + fwd * ((avg_f - cur_f) * 0.82)
+            for v, pos in drape_deltas.items():
+                v.co = pos
+
     if smooth_iters > 0:
         for _ in range(smooth_iters):
             deltas = {}
             for v in g_bm.verts:
-                if v in boundary_verts or v in inner_map.values():
+                if v in boundary_verts or v in inner_vals:
                     continue
-                nbrs = [e.other_vert(v) for e in v.link_edges if e.other_vert(v) not in inner_map.values()]
+                nbrs = [e.other_vert(v) for e in v.link_edges if e.other_vert(v) not in inner_vals]
                 if nbrs:
                     avg = sum((n_v.co for n_v in nbrs), Vector((0.0, 0.0, 0.0))) / len(nbrs)
-                    deltas[v] = v.co.lerp(avg, 0.30)
+                    deltas[v] = v.co.lerp(avg, 0.32)
             for v, pos in deltas.items():
                 v.co = pos
 
@@ -1053,28 +1213,60 @@ def _add_tailored_outfit_and_gear(bm, src_bm, deform, uv_layer, basis, vg_map, i
         _copy_bmesh_into(bm, boots_bm)
         boots_bm.free()
 
-    # 2. Tailored Pants / Cargo Trousers (or mid-thigh shorts for D04 Female)
-    waist_z = pelvis_z + 6.0 * cm
+    # Helper: add a crisp beveled 3D tactical gear box (buckle, pouch, plate, visor lens) weighted to a bone
+    rot_m = Matrix((
+        (right.x, up.x, fwd.x, 0.0),
+        (right.y, up.y, fwd.y, 0.0),
+        (right.z, up.z, fwd.z, 0.0),
+        (0.0,     0.0,  0.0,   1.0),
+    ))
+    def _add_gear_box(center, sx_cm, sy_cm, sz_cm, mat_idx, weights_dict):
+        scale_m = Matrix.Diagonal((sx_cm * cm, sy_cm * cm, sz_cm * cm, 1.0))
+        xform = Matrix.Translation(center) @ rot_m @ scale_m
+        ret = bmesh.ops.create_cube(bm, size=1.0, matrix=xform)
+        verts = ret["verts"]
+        vset = set(verts)
+        for v in verts:
+            for g_i, w in weights_dict.items():
+                v[deform][g_i] = w
+        faces = [f for f in bm.faces if all(v in vset for v in f.verts)]
+        for f in faces:
+            f.material_index = mat_idx
+            f.smooth = False
+            for lp in f.loops:
+                lp[uv_layer].uv = (0.5, 0.5)
+        if faces:
+            bmesh.ops.recalc_face_normals(bm, faces=faces)
+
+    # 2. Tailored Pants / Cargo Trousers (paint underlying pelvis/legs IDX_PANTS + fuller 1.75 cm shell)
+    waist_z = pelvis_z + 9.5 * cm
     thigh_z = b["thigh_l"].dot(up)
-    pant_bottom_z = (thigh_z - 18.0 * cm) if (district == 4 and variant.startswith("Female")) else (boot_top_z - 2.5 * cm)
+    pant_bottom_z = (thigh_z - 18.0 * cm) if (district == 4 and variant == "Female_A") else (boot_top_z - 2.5 * cm)
+    for f in bm.faces:
+        c = f.calc_center_median()
+        cz = c.dot(up)
+        if pant_bottom_z < cz < waist_z and abs(c.dot(right)) < ul_x + 2.0 * cm:
+            f.material_index = IDX_PANTS
+        elif district == 4 and variant == "Female_A" and boot_top_z - 1.0 * cm < cz <= pant_bottom_z and f.material_index == IDX_PANTS:
+            f.material_index = IDX_SKIN
     pants_bm = _extract_bisected_garment(
         src_bm, basis,
         planes=[(up * waist_z, up), (up * pant_bottom_z, up)],
         keep_fn=lambda c: pant_bottom_z < c.dot(up) < waist_z and abs(c.dot(right)) < ul_x + 2.0 * cm,
-        offset_cm=0.90,
+        offset_cm=1.75,
         mat_idx=IDX_PANTS,
-        smooth_iters=3,
-        cuff_flare_cm=0.20,
+        smooth_iters=2,
+        cuff_flare_cm=0.25,
     )
     if pants_bm:
         _copy_bmesh_into(bm, pants_bm)
         pants_bm.free()
 
-    # 3. Tailored Shirt / Jacket / Tunic with clean bisected neckline, hem, and sleeve cuffs
-    shirt_bot_z = pelvis_z - (2.5 if district in (1, 5, 6, 8, 11, 12) else 1.0) * cm
-    shirt_top_z = s3_z + 7.5 * cm
+    # 3. Tailored Shirt / Jacket / Tunic with generous 14.5 cm waist overlap (zero waist gap)
+    shirt_bot_z = pelvis_z - 5.5 * cm
+    shirt_top_z = neck_z - 2.4 * cm
     if sleeveless:
-        sleeve_cut_x = ul_x + 1.5 * cm
+        sleeve_cut_x = ul_x - 2.2 * cm
     elif short_sleeve:
         sleeve_cut_x = (ul_x + ll_x) * 0.52
     else:
@@ -1090,71 +1282,111 @@ def _add_tailored_outfit_and_gear(bm, src_bm, deform, uv_layer, basis, vg_map, i
         src_bm, basis,
         planes=shirt_planes,
         keep_fn=lambda c: shirt_bot_z < c.dot(up) < shirt_top_z and abs(c.dot(right)) < sleeve_cut_x and (c.dot(up) > s2_z - 10.0 * cm or abs(c.dot(right)) < ul_x + 2.0 * cm),
-        offset_cm=1.15 if district in (1, 5, 6, 11, 12) else 0.90,
+        offset_cm=1.35 if district in (1, 5, 6, 7, 10, 11, 12) else 1.10,
         mat_idx=IDX_SHIRT,
-        rim_mat_idx=IDX_TRIM if district in (1, 3, 5) else IDX_SHIRT,
+        rim_mat_idx=IDX_TRIM if district in (1, 3, 5, 6) else IDX_SHIRT,
         smooth_iters=4,
-        cuff_flare_cm=0.22,
+        cuff_flare_cm=0.18,
+        drape_torso=True,
     )
     if shirt_bm:
         _copy_bmesh_into(bm, shirt_bm)
         shirt_bm.free()
 
-    # 4. Clean Fitted Waist Belt (bisected along exact waist contour, clear of jacket)
-    belt_bot_z, belt_top_z = pelvis_z + 3.2 * cm, pelvis_z + 7.2 * cm
-    belt_bm = _extract_bisected_garment(
-        src_bm, basis,
-        planes=[(up * belt_bot_z, up), (up * belt_top_z, up)],
-        keep_fn=lambda c: belt_bot_z < c.dot(up) < belt_top_z and abs(c.dot(right)) < ul_x,
-        offset_cm=1.75,
-        mat_idx=IDX_TRIM,
-        smooth_iters=2,
-        cuff_flare_cm=0.10,
-    )
-    if belt_bm:
-        _copy_bmesh_into(bm, belt_bm)
-        belt_bm.free()
+    # 4. Pure Elliptical Stand Collar at the BASE of the neck (smooth circle, zero clover bulge or neck flaps)
+    if district in (1, 3, 5, 6, 7, 8, 9, 10, 11, 12):
+        neck_c = b["neck_01"] - up * (2.6 * cm) + fwd * (0.4 * cm)
+        rx, ry = 6.7 * cm, 7.1 * cm
+        hh, th = 1.35 * cm, 0.80 * cm
+        n_c = 32
+        c_mat = IDX_TRIM if district in (1, 3, 5, 6, 8) else IDX_SHIRT
+        c_w = {vg_map["neck_01"]: 0.55, vg_map["spine_03"]: 0.45}
+        ob, ot, ib, it = [], [], [], []
+        for i in range(n_c):
+            ang = (math.tau * i) / n_c
+            dx, dy = math.cos(ang), math.sin(ang)
+            p_out = neck_c + right * (dx * (rx + th)) + fwd * (dy * (ry + th))
+            p_in  = neck_c + right * (dx * rx) + fwd * (dy * ry)
+            for lst, p in ((ob, p_out - up * hh), (ot, p_out + up * hh), (ib, p_in - up * hh), (it, p_in + up * hh)):
+                v = bm.verts.new(p)
+                for g_i, w in c_w.items():
+                    v[deform][g_i] = w
+                lst.append(v)
+        c_faces = []
+        for i in range(n_c):
+            j = (i + 1) % n_c
+            for quad in ((ob[i], ob[j], ot[j], ot[i]), (ot[i], ot[j], it[j], it[i]), (it[i], it[j], ib[j], ib[i]), (ib[i], ib[j], ob[j], ob[i])):
+                try:
+                    f = bm.faces.new(quad)
+                    f.material_index = c_mat
+                    f.smooth = True
+                    for lp in f.loops:
+                        lp[uv_layer].uv = (0.5, 0.5)
+                    c_faces.append(f)
+                except ValueError:
+                    pass
+        if c_faces:
+            bmesh.ops.recalc_face_normals(bm, faces=c_faces)
 
-    # 5. Clean Neck Collar (at base of neck / clavicles, never on chin)
-    if district in (1, 3, 5, 6, 7, 9, 10, 11, 12):
-        col_bot_z, col_top_z = s3_z + 5.0 * cm, s3_z + 8.8 * cm
-        col_bm = _extract_bisected_garment(
-            src_bm, basis,
-            planes=[(up * col_bot_z, up), (up * col_top_z, up)],
-            keep_fn=lambda c: col_bot_z < c.dot(up) < col_top_z and abs(c.dot(right)) < 10.5 * cm,
-            offset_cm=1.45,
-            mat_idx=IDX_TRIM if district in (1, 3, 5) else IDX_SHIRT,
-            smooth_iters=2,
-            cuff_flare_cm=0.22,
-        )
-        if col_bm:
-            _copy_bmesh_into(bm, col_bm)
-            col_bm.free()
+    # 5. Proud 3D Tactical Waist Belt + Center Buckle sampled OUTSIDE the finished jacket/shirt
+    belt_z = pelvis_z + 4.5 * cm
+    _add_contour_band(
+        bm, deform, uv_layer, basis, bm,
+        z_center=belt_z,
+        half_h_cm=2.05,
+        thick_cm=0.85,
+        mat_idx=IDX_TRIM,
+        weights_dict={vg_map["pelvis"]: 0.70, vg_map["spine_01"]: 0.30},
+        n_segs=32,
+    )
+    belt_samples = _sample_contour_ring(bm, basis, belt_z, n_segs=32)
+    if belt_samples:
+        front_s = max(belt_samples, key=lambda s: s[1].dot(fwd))
+        buckle_pos = front_s[0] + front_s[1] * (front_s[2] + 0.65 * cm)
+        _add_gear_box(buckle_pos, 5.4, 4.4, 1.3, IDX_TRIM, {vg_map["pelvis"]: 0.70, vg_map["spine_01"]: 0.30})
 
     # 6. District-Specific Tailored Gear (cleanly bisected shells with clear offset over shirt)
-    if district == 2:
-        # Tactical Armored Vest + Knee Guards
-        v_top, v_bot = s3_z + 7.0 * cm, s1_z + 1.0 * cm
-        v_w = ul_x - 2.0 * cm
+    landmarks = basis.get("head_landmarks") or _compute_head_landmarks(src_bm, basis)
+    eye_z = landmarks["eye_z"]
+    brow_z = landmarks["brow_z"]
+
+    if district == 1:
+        # District 1 Luxury: flush gold epaulette shoulder bars
+        for side_s in (-1.0, 1.0):
+            ep_pos = b["upperarm_l" if side_s > 0 else "upperarm_r"] + up * (2.6 * cm) - right * (side_s * 5.2 * cm)
+            _add_gear_box(ep_pos, 7.2, 1.3, 4.0, IDX_TRIM, {vg_map["clavicle_l" if side_s > 0 else "clavicle_r"]: 0.7, vg_map["spine_03"]: 0.3})
+
+    elif district == 2:
+        # District 2 Masonry: Tactical Armored Vest + 3D chest pouches + Knee Guards
+        v_top, v_bot = s3_z + 5.5 * cm, pelvis_z + 4.5 * cm
+        v_w = ul_x - 2.6 * cm
         vest_bm = _extract_bisected_garment(
             src_bm, basis,
             planes=[(up * v_top, up), (up * v_bot, up), (right * v_w, right), (-right * v_w, right)],
             keep_fn=lambda c: v_bot < c.dot(up) < v_top and abs(c.dot(right)) < v_w,
-            offset_cm=1.95,
+            offset_cm=2.05,
             mat_idx=IDX_TRIM,
             smooth_iters=4,
             cuff_flare_cm=0.15,
+            drape_torso=True,
         )
         if vest_bm:
             _copy_bmesh_into(bm, vest_bm)
             vest_bm.free()
+
+        chest_samples = _sample_contour_ring(bm, basis, s2_z - 1.5 * cm, n_segs=32)
+        if chest_samples:
+            front_c = max(chest_samples, key=lambda s: s[1].dot(fwd))
+            for px in (-5.8, 0.0, 5.8):
+                p_pos = front_c[0] + front_c[1] * (front_c[2] + 1.1 * cm) + right * (px * cm)
+                _add_gear_box(p_pos, 4.4, 6.8, 2.4, IDX_TRIM, {vg_map["spine_02"]: 0.7, vg_map["spine_03"]: 0.3})
 
         knee_top, knee_bot = calf_z + 5.0 * cm, calf_z - 6.0 * cm
         knee_bm = _extract_bisected_garment(
             src_bm, basis,
             planes=[(up * knee_top, up), (up * knee_bot, up)],
             keep_fn=lambda c: knee_bot < c.dot(up) < knee_top and c.dot(fwd) > -1.0 * cm,
-            offset_cm=1.40,
+            offset_cm=1.55,
             mat_idx=IDX_TRIM,
             smooth_iters=1,
         )
@@ -1163,26 +1395,13 @@ def _add_tailored_outfit_and_gear(bm, src_bm, deform, uv_layer, basis, vg_map, i
             knee_bm.free()
 
     elif district == 3:
-        # Tech Visor (A variants) + Forearm Bracers
-        if variant.endswith("_A"):
-            vis_bot, vis_top = head_z + 1.8 * cm, head_z + 4.4 * cm
-            vis_bm = _extract_bisected_garment(
-                src_bm, basis,
-                planes=[(up * vis_bot, up), (up * vis_top, up)],
-                keep_fn=lambda c: vis_bot < c.dot(up) < vis_top and (c - head_pos).dot(fwd) > 1.5 * cm,
-                offset_cm=1.25,
-                mat_idx=IDX_TRIM,
-                smooth_iters=1,
-            )
-            if vis_bm:
-                _copy_bmesh_into(bm, vis_bm)
-                vis_bm.free()
+        # District 3 Technology: clean face + cyan forearm bracers
         br_in, br_out = hl_x - 11.0 * cm, hl_x - 3.5 * cm
         br_bm = _extract_bisected_garment(
             src_bm, basis,
             planes=[(right * br_in, right), (-right * br_in, right), (right * br_out, right), (-right * br_out, right)],
             keep_fn=lambda c: br_in < abs(c.dot(right)) < br_out and c.dot(up) > s2_z,
-            offset_cm=1.50,
+            offset_cm=1.55,
             mat_idx=IDX_TRIM,
             smooth_iters=1,
         )
@@ -1191,40 +1410,44 @@ def _add_tailored_outfit_and_gear(bm, src_bm, deform, uv_layer, basis, vg_map, i
             br_bm.free()
 
     elif district == 4:
-        # Fishing Headband (bisected along forehead)
-        hb_bot, hb_top = head_z + 5.2 * cm, head_z + 8.2 * cm
-        hb_bm = _extract_bisected_garment(
-            src_bm, basis,
-            planes=[(up * hb_bot, up), (up * hb_top, up)],
-            keep_fn=lambda c: hb_bot < c.dot(up) < hb_top,
-            offset_cm=0.95,
+        # District 4 Fishing: smooth teal headband above brow + twin front chest utility pockets
+        _add_contour_band(
+            bm, deform, uv_layer, basis, src_bm,
+            z_center=brow_z + 2.6 * cm,
+            half_h_cm=1.45,
+            thick_cm=0.65,
             mat_idx=IDX_TRIM,
-            smooth_iters=1,
+            weights_dict={vg_map["head"]: 1.0},
+            n_segs=32,
         )
-        if hb_bm:
-            _copy_bmesh_into(bm, hb_bm)
-            hb_bm.free()
+        chest_samples = _sample_contour_ring(bm, basis, s2_z - 1.5 * cm, n_segs=32)
+        if chest_samples:
+            front_c = max(chest_samples, key=lambda s: s[1].dot(fwd))
+            for px in (-5.6, 5.6):
+                p_pos = front_c[0] + front_c[1] * (front_c[2] + 1.0 * cm) + right * (px * cm)
+                _add_gear_box(p_pos, 4.8, 6.2, 2.0, IDX_TRIM, {vg_map["spine_02"]: 0.7, vg_map["spine_03"]: 0.3})
 
-    elif district in (5, 7, 9, 10, 11, 12):
-        # Utility Vest / Field Vest / Miner's Gear
-        v_top, v_bot = s3_z + 7.0 * cm, s1_z + 2.0 * cm
-        v_w = ul_x - 2.5 * cm
+    elif district in (5, 6, 7, 8, 9, 10, 11, 12):
+        # Tailored District Vest / Field Jacket Overlay (cleanly below collarbone, extending down to belt)
+        v_top, v_bot = s3_z + 5.0 * cm, pelvis_z + 2.5 * cm
+        v_w = ul_x - 2.8 * cm
         vest_bm = _extract_bisected_garment(
             src_bm, basis,
             planes=[(up * v_top, up), (up * v_bot, up), (right * v_w, right), (-right * v_w, right)],
             keep_fn=lambda c: v_bot < c.dot(up) < v_top and abs(c.dot(right)) < v_w,
-            offset_cm=1.95,
-            mat_idx=IDX_TRIM if district in (5, 10, 12) else IDX_SHIRT,
+            offset_cm=2.05,
+            mat_idx=IDX_TRIM if district in (5, 6, 10, 12) else IDX_SHIRT,
             rim_mat_idx=IDX_TRIM,
             smooth_iters=4,
+            drape_torso=True,
         )
         if vest_bm:
             _copy_bmesh_into(bm, vest_bm)
             vest_bm.free()
 
         if district == 12 and variant.endswith("_A"):
-            # Miner helmet dome
-            hm_bot = head_z + 5.8 * cm
+            # Miner helmet dome anchored cleanly above brow_z
+            hm_bot = brow_z + 1.6 * cm
             hm_bm = _extract_bisected_garment(
                 src_bm, basis,
                 planes=[(up * hm_bot, up)],
@@ -1238,7 +1461,7 @@ def _add_tailored_outfit_and_gear(bm, src_bm, deform, uv_layer, basis, vg_map, i
                 _copy_bmesh_into(bm, hm_bm)
                 hm_bm.free()
 
-    # 7. Delete covered base-body skin faces (inside boots, pants, and shirt) so skin never pokes through
+    # 7. Delete deeply-covered base-body skin faces (preserving waist band z in [pelvis_z-4..pelvis_z+12] so zero waist gap can ever appear)
     covered = []
     for f in bm.faces:
         if f.material_index != IDX_SKIN:
@@ -1249,11 +1472,11 @@ def _add_tailored_outfit_and_gear(bm, src_bm, deform, uv_layer, basis, vg_map, i
         gname = _face_dominant_bone(f, deform, idx_to_name)
         if any(k in gname for k in ("foot", "ball")) or (gname.startswith("calf") and z < boot_top_z - 2.5 * cm):
             covered.append(f)
-        elif (any(k in gname for k in ("thigh", "calf")) or gname == "pelvis") and pant_bottom_z + 2.5 * cm < z < waist_z - 2.5 * cm:
+        elif any(k in gname for k in ("thigh", "calf")) and pant_bottom_z + 2.5 * cm < z < pelvis_z - 4.0 * cm:
             covered.append(f)
-        elif gname in ("spine_01", "spine_02", "spine_03") and shirt_bot_z + 2.5 * cm < z < shirt_top_z - 2.0 * cm and ax < ul_x:
+        elif gname in ("spine_02", "spine_03") and pelvis_z + 12.0 * cm < z < shirt_top_z - 2.5 * cm and ax < ul_x - 1.5 * cm:
             covered.append(f)
-        elif ("upperarm" in gname or "lowerarm" in gname) and ax < sleeve_cut_x - 2.5 * cm:
+        elif ("upperarm" in gname or "lowerarm" in gname) and ax < sleeve_cut_x - 3.0 * cm:
             covered.append(f)
     if covered:
         bmesh.ops.delete(bm, geom=covered, context="FACES")
@@ -1326,6 +1549,9 @@ def build_tribute(human_service, district, variant):
 
     _ensure_materials(human_mesh)
     basis = _basis_from_armature(arm_obj, human_mesh)
+    if "mpfb_eye_centers" in human_mesh and len(human_mesh["mpfb_eye_centers"]) == 6:
+        ec = list(human_mesh["mpfb_eye_centers"])
+        basis["mpfb_eye_centers"] = [Vector((ec[0], ec[1], ec[2])), Vector((ec[3], ec[4], ec[5]))]
 
     bm = bmesh.new()
     bm.from_mesh(human_mesh.data)

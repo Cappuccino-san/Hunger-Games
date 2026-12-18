@@ -247,9 +247,9 @@ FCharmFallbackAttachment ResolveFallbackAttachmentForToken(FName TokenId, FName 
 
 	if (TokenId == FName(TEXT("TOK_SilverLocket")))
 	{
-		// Silver Locket hangs on a V-shaped neck chain resting cleanly centered outside upper chest sternum
+		// Silver Locket hangs on a V-shaped neck chain seated flush on the upper chest sternum (clear of chin)
 		Info.CandidateBones = {FName(TEXT("spine_03")), FName(TEXT("spine_02"))};
-		Info.BoneRelativeOffset = FVector(3.8f, 16.45f, 0.0f);
+		Info.BoneRelativeOffset = FVector(-0.5f, 11.8f, 0.0f);
 		Info.FallbackBodyOffset = FVector(14.5f, 0.0f, 134.0f);
 	}
 	else if (TokenId == FName(TEXT("TOK_MockingjayPin")) || SocketName == FName(TEXT("socket_collar_left")))
@@ -268,38 +268,40 @@ FCharmFallbackAttachment ResolveFallbackAttachmentForToken(FName TokenId, FName 
 	}
 	else if (TokenId == FName(TEXT("TOK_CoalCharm")) || SocketName == FName(TEXT("socket_wrist_left")))
 	{
-		// Braided leather cord + faceted anthracite coal pendant wrapped snugly around the left wrist
+		// Braided leather cord + faceted anthracite coal pendant wrapped concentrically around the distal left wrist
+		// MPFB2 wrist center sits slightly below the TutorialTPP lowerarm_l centerline (-Z ~ 2.6 cm)
 		Info.CandidateBones = {FName(TEXT("lowerarm_l")), FName(TEXT("hand_l"))};
-		Info.BoneRelativeOffset = FVector(23.2f, -0.4f, -3.2f);
+		Info.BoneRelativeOffset = FVector(25.5f, 0.0f, -2.6f);
 		Info.FallbackBodyOffset = FVector(2.5f, -25.5f, 92.0f);
 	}
 	else if (TokenId == FName(TEXT("TOK_WovenCord")) || SocketName == FName(TEXT("socket_wrist_right")))
 	{
-		// Braided reed/compass bracelet wrapped snugly around the right wrist (-X goes toward hand_r on TutorialTPP!)
+		// Braided reed/compass bracelet wrapped concentrically around the distal right wrist (-X toward hand_r)
+		// Mirror of lowerarm_l: MPFB2 right wrist center sits at +Z ~ 2.6 cm in lowerarm_r local frame
 		Info.CandidateBones = {FName(TEXT("lowerarm_r")), FName(TEXT("hand_r"))};
-		Info.BoneRelativeOffset = FVector(-23.2f, 0.4f, 3.2f);
+		Info.BoneRelativeOffset = FVector(-25.5f, 0.0f, 2.6f);
 		Info.FallbackBodyOffset = FVector(2.5f, 25.5f, 92.0f);
 	}
 	else if (TokenId == FName(TEXT("TOK_IronRing")) || SocketName == FName(TEXT("socket_hand_left")))
 	{
-		// Forged iron signet cuff/band seated snugly on the left wrist (clear of hand/palm)
+		// Forged iron signet cuff/band seated concentrically on the distal left wrist (clear of palm)
 		Info.CandidateBones = {FName(TEXT("lowerarm_l")), FName(TEXT("hand_l"))};
-		Info.BoneRelativeOffset = FVector(23.5f, -0.4f, -3.2f);
+		Info.BoneRelativeOffset = FVector(26.2f, 0.0f, -2.6f);
 		Info.FallbackBodyOffset = FVector(4.5f, -25.5f, 85.0f);
 	}
 	else if (TokenId == FName(TEXT("TOK_RiverStone")) || SocketName == FName(TEXT("socket_belt_left")))
 	{
-		// Polished teal river stone pendant hanging outside the front-left utility belt
+		// Polished teal river stone pendant seated flush against the left utility belt hip line
 		Info.CandidateBones = {FName(TEXT("pelvis")), FName(TEXT("spine_01"))};
-		Info.BoneRelativeOffset = FVector(3.4f, 6.2f, -19.6f);
-		Info.FallbackBodyOffset = FVector(9.5f, -19.5f, 88.0f);
+		Info.BoneRelativeOffset = FVector(4.5f, 2.2f, -19.0f);
+		Info.FallbackBodyOffset = FVector(9.5f, -19.0f, 88.0f);
 	}
 	else if (TokenId == FName(TEXT("TOK_DriedHerbSachet")) || SocketName == FName(TEXT("socket_belt_right")))
 	{
-		// Cinched apothecary herb sachet pouch hanging outside the front-right utility belt
+		// Cinched apothecary herb sachet pouch seated flush against the right utility belt hip line
 		Info.CandidateBones = {FName(TEXT("pelvis")), FName(TEXT("spine_01"))};
-		Info.BoneRelativeOffset = FVector(3.4f, 6.2f, 19.6f);
-		Info.FallbackBodyOffset = FVector(9.5f, 19.5f, 88.0f);
+		Info.BoneRelativeOffset = FVector(4.5f, 2.2f, 19.0f);
+		Info.FallbackBodyOffset = FVector(9.5f, 19.0f, 88.0f);
 	}
 	else
 	{
@@ -1166,10 +1168,37 @@ void UTributeTokenComponent::AttachCharmComponent(USceneComponent* CharmComp)
 		{
 			if (SkelMesh->DoesSocketExist(BoneName))
 			{
+				FVector FinalOffset = FallbackInfo.BoneRelativeOffset;
+				FRotator FinalRot = FallbackInfo.BoneRelativeRotation;
+
+				// Dynamically align wrist cuffs concentrically around the actual lowerarm -> hand bone axis
+				if (BoneName == FName(TEXT("lowerarm_l")) || BoneName == FName(TEXT("lowerarm_r")))
+				{
+					const bool bRightArm = (BoneName == FName(TEXT("lowerarm_r")));
+					const FName HandBone = bRightArm ? FName(TEXT("hand_r")) : FName(TEXT("hand_l"));
+					if (SkelMesh->DoesSocketExist(HandBone))
+					{
+						const FTransform ArmCS = SkelMesh->GetSocketTransform(BoneName, RTS_Component);
+						const FTransform HandCS = SkelMesh->GetSocketTransform(HandBone, RTS_Component);
+						const FVector LocalHand = ArmCS.InverseTransformPosition(HandCS.GetLocation());
+						const float ArmLen = LocalHand.Size();
+						if (ArmLen > 8.0f)
+						{
+							const FVector ForearmAxis = LocalHand / ArmLen;
+							const FVector CuffAxis = bRightArm ? -FVector::ForwardVector : FVector::ForwardVector;
+							const FQuat AlignQuat = FQuat::FindBetweenNormals(CuffAxis, ForearmAxis);
+							FinalRot = AlignQuat.Rotator();
+							const float DistAlongArm = FMath::Max(25.5f, ArmLen * 0.82f);
+							const FVector RadialCenterOffset =
+							    AlignQuat.RotateVector(FVector(0.0f, 0.0f, FinalOffset.Z));
+							FinalOffset = ForearmAxis * DistAlongArm + RadialCenterOffset;
+						}
+					}
+				}
+
 				CharmComp->AttachToComponent(SkelMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale,
 				                             BoneName);
-				CharmComp->SetRelativeLocationAndRotation(FallbackInfo.BoneRelativeOffset,
-				                                          FallbackInfo.BoneRelativeRotation);
+				CharmComp->SetRelativeLocationAndRotation(FinalOffset, FinalRot);
 				ResolvedCharmAttachSocket = BoneName;
 				return;
 			}
@@ -1298,36 +1327,36 @@ void UTributeTokenComponent::BuildProceduralCharmMesh(UDynamicMeshComponent* Tar
 	}
 	else if (TokenId == FName(TEXT("TOK_CoalCharm")))
 	{
-		// Left wrist: Snug braided dark-leather wrist strap + faceted anthracite coal charm
+		// Left wrist: Snug concentric braided dark-leather wrist cuff around distal forearm (~3.3 cm wrist radius)
 		bPrimaryMetallic = false;
 		const FVector4f LeatherStrap(0.14f, 0.10f, 0.07f, 1.0f);
-		AppendWristCuffX(Mesh, 0.95, 2.65, 3.12, 14, LeatherStrap, CharmMat_Primary);
-		AppendWristCuffX(Mesh, 0.24, 3.02, 3.28, 14, AccentV4, CharmMat_Accent);
+		AppendWristCuffX(Mesh, 1.10, 3.30, 3.95, 16, LeatherStrap, CharmMat_Primary);
+		AppendWristCuffX(Mesh, 0.26, 3.85, 4.10, 16, AccentV4, CharmMat_Accent);
 		// Faceted coal crystal seated flush on dorsal wrist (+Z)
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 3.42), FVector3d(1.10, 1.00, 0.45), PrimaryV4, CharmMat_Primary);
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 3.76), FVector3d(0.75, 0.65, 0.30), PrimaryV4, CharmMat_Primary);
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 3.48), FVector3d(0.26, 1.10, 0.50), AccentV4, CharmMat_Accent);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 4.24), FVector3d(1.05, 0.95, 0.42), PrimaryV4, CharmMat_Primary);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 4.56), FVector3d(0.70, 0.60, 0.28), PrimaryV4, CharmMat_Primary);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 4.30), FVector3d(0.24, 1.02, 0.46), AccentV4, CharmMat_Accent);
 	}
 	else if (TokenId == FName(TEXT("TOK_WovenCord")))
 	{
-		// Right wrist: Snug braided reed/leather compass bracelet + compact brass dial
+		// Right wrist: Snug concentric braided reed/leather compass bracelet + compact brass dial
 		bPrimaryMetallic = false;
-		AppendWristCuffX(Mesh, 1.05, 2.65, 3.12, 14, PrimaryV4, CharmMat_Primary);
-		AppendWristCuffX(Mesh, 0.24, 3.02, 3.28, 14, AccentV4, CharmMat_Accent);
+		AppendWristCuffX(Mesh, 1.15, 3.30, 3.95, 16, PrimaryV4, CharmMat_Primary);
+		AppendWristCuffX(Mesh, 0.26, 3.85, 4.10, 16, AccentV4, CharmMat_Accent);
 		// Compact brass compass bezel + dial needle resting flush on outer wrist (-Z on lowerarm_r)
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, -3.40), FVector3d(1.10, 1.10, 0.36), AccentV4, CharmMat_Accent);
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, -3.68), FVector3d(0.75, 0.75, 0.18), PrimaryV4, CharmMat_Primary);
-		AppendCharmSegment(Mesh, FVector3d(-0.6, 0.0, -3.82), FVector3d(0.6, 0.0, -3.82), 0.12, AccentV4,
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, -4.22), FVector3d(1.05, 1.05, 0.34), AccentV4, CharmMat_Accent);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, -4.48), FVector3d(0.72, 0.72, 0.16), PrimaryV4, CharmMat_Primary);
+		AppendCharmSegment(Mesh, FVector3d(-0.55, 0.0, -4.60), FVector3d(0.55, 0.0, -4.60), 0.12, AccentV4,
 		                   CharmMat_Accent);
 	}
 	else if (TokenId == FName(TEXT("TOK_IronRing")))
 	{
-		// Left wrist cuff: Snug Forged Iron Signet Band seated cleanly on wrist
-		AppendWristCuffX(Mesh, 0.85, 2.65, 3.10, 12, PrimaryV4, CharmMat_Primary);
-		AppendWristCuffX(Mesh, 0.24, 3.02, 3.26, 12, AccentV4, CharmMat_Accent);
+		// Left wrist cuff: Snug concentric Forged Iron Signet Band seated cleanly around distal wrist
+		AppendWristCuffX(Mesh, 0.95, 3.30, 3.95, 16, PrimaryV4, CharmMat_Primary);
+		AppendWristCuffX(Mesh, 0.26, 3.85, 4.10, 16, AccentV4, CharmMat_Accent);
 		// Raised forged octagonal signet plate flush on dorsal face (+Z)
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 3.42), FVector3d(1.00, 1.10, 0.38), AccentV4, CharmMat_Accent);
-		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 3.72), FVector3d(0.62, 0.65, 0.18), PrimaryV4, CharmMat_Primary);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 4.22), FVector3d(0.95, 1.05, 0.36), AccentV4, CharmMat_Accent);
+		AppendCharmBox(Mesh, FVector3d(0.0, 0.0, 4.50), FVector3d(0.60, 0.62, 0.16), PrimaryV4, CharmMat_Primary);
 	}
 	else if (TokenId == FName(TEXT("TOK_RiverStone")))
 	{

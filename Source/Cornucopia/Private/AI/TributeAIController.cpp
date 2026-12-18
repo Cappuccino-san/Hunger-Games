@@ -394,9 +394,11 @@ void ATributeAIController::Tick(float DeltaSeconds)
 		return;
 	}
 
-	if (Tribute->IsPodiumLocked())
+	const UWorld* World = GetWorld();
+	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	if (Tribute->IsPodiumLocked() || (GS && GS->GetMatchMode() == EMatchMode::ShowcaseTest))
 	{
-		// Keep AI tributes safely centered on their launch pedestal during -60 s -> 0 s countdown
+		// Keep AI tributes safely centered on their launch pedestal during countdown or ShowcaseTest
 		HaltMovement();
 		return;
 	}
@@ -421,6 +423,15 @@ void ATributeAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimu
 	}
 
 	const UWorld* World = GetWorld();
+	if (const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr)
+	{
+		if (GS->GetMatchMode() == EMatchMode::ShowcaseTest)
+		{
+			CurrentThreatActor.Reset();
+			bHasPerceivedThreat = false;
+			return;
+		}
+	}
 	// [M3.03] Consult UTributeTrustSubsystem before selecting targets: never target active allies!
 	UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
 	if (TrustSub && TrustSub->AreActorsAllied(SelfTribute, OtherTribute))
@@ -892,17 +903,18 @@ ETributeAITacticalState ATributeAIController::EvaluateAndSyncTacticalState()
 		return CurrentTacticalState;
 	}
 
-	if (Tribute->IsPodiumLocked())
+	const UWorld* World = GetWorld();
+	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	if (Tribute->IsPodiumLocked() || (GS && GS->GetMatchMode() == EMatchMode::ShowcaseTest))
 	{
+		CurrentThreatActor.Reset();
+		bHasPerceivedThreat = false;
 		CurrentTacticalState = ETributeAITacticalState::PodiumLocked;
 		SyncBlackboardState();
 		return CurrentTacticalState;
 	}
 
 	TickPerceptionMemory();
-
-	const UWorld* World = GetWorld();
-	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
 	const UTributeTrustSubsystem* TrustSub = World ? World->GetSubsystem<UTributeTrustSubsystem>() : nullptr;
 
 	// Adopt packmate's shared enemy callout when we have no active threat

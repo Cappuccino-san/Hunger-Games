@@ -62,6 +62,39 @@ bool UGA_MeleeAttack::CanActivateAbility(const FGameplayAbilitySpecHandle Handle
 	return true;
 }
 
+float UGA_MeleeAttack::ResolveWeaponTempoScale(FName WeaponId, ECornucopiaWeaponArchetype Archetype) const
+{
+	if (WeaponId == FName(TEXT("WPN_CombatKnife")))
+	{
+		return 0.82f;
+	}
+	if (WeaponId == FName(TEXT("WPN_Sickle")))
+	{
+		return 0.86f;
+	}
+	if (WeaponId == FName(TEXT("WPN_ArenaSword")))
+	{
+		return 0.90f;
+	}
+	if (WeaponId == FName(TEXT("WPN_Machete")))
+	{
+		return 1.04f;
+	}
+	if (WeaponId == FName(TEXT("WPN_Trident")))
+	{
+		return 1.08f;
+	}
+	if (WeaponId == FName(TEXT("WPN_BattleAxe")))
+	{
+		return 1.18f;
+	}
+	if (WeaponId == FName(TEXT("WPN_SpikedMace")))
+	{
+		return 1.22f;
+	}
+	return ResolveArchetypeTempoScale(Archetype);
+}
+
 float UGA_MeleeAttack::ResolveArchetypeTempoScale(ECornucopiaWeaponArchetype Archetype) const
 {
 	switch (Archetype)
@@ -161,7 +194,7 @@ void UGA_MeleeAttack::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	}
 
 	ActiveSwingDirection = ChooseSwingDirection(Tribute, ActiveArchetype, bIsHeavySwing);
-	const float TempoScale = ResolveArchetypeTempoScale(ActiveArchetype);
+	const float TempoScale = ResolveWeaponTempoScale(ActiveWeaponId, ActiveArchetype);
 	WindupDuration = (bIsHeavySwing ? HeavyWindupSeconds : LightWindupSeconds) * TempoScale;
 	ActiveDuration = (bIsHeavySwing ? HeavyActiveSeconds : LightActiveSeconds);
 	RecoveryDuration = (bIsHeavySwing ? HeavyRecoverySeconds : LightRecoverySeconds) * TempoScale;
@@ -361,6 +394,7 @@ void UGA_MeleeAttack::ComputeCurrentWeaponSegment(ATributeCharacter* Tribute, fl
 	FVector SwingDir = Forward;
 	float BaseExtend = 12.0f;
 	float TipExtend = ReachCm;
+	const float CurvedAlpha = FMath::InterpEaseInOut(0.0f, 1.0f, FMath::Clamp(ActiveAlpha, 0.0f, 1.0f), 2.2f);
 
 	switch (ActiveSwingDirection)
 	{
@@ -368,7 +402,7 @@ void UGA_MeleeAttack::ComputeCurrentWeaponSegment(ATributeCharacter* Tribute, fl
 	{
 		// Forward spear thrust extending sharply out and peaking at alpha = 0.75, converged cleanly through the
 		// crosshair centerline (supporting subtle terrain slope pitch for player aim).
-		const float ThrustFactor = FMath::Sin(ActiveAlpha * PI * 0.85f);
+		const float ThrustFactor = FMath::Sin(CurvedAlpha * PI * 0.85f);
 		const float AimPitchDeg =
 		    Tribute->IsPlayerControlled()
 		        ? FMath::Clamp(static_cast<float>(FRotator::NormalizeAxis(Tribute->GetBaseAimRotation().Pitch)), -28.0f,
@@ -390,7 +424,7 @@ void UGA_MeleeAttack::ComputeCurrentWeaponSegment(ATributeCharacter* Tribute, fl
 	case EMeleeSwingDirection::Overhead:
 	{
 		// Top-down heavy cleave (+55 deg -> -35 deg pitch)
-		const float PitchDeg = FMath::Lerp(55.0f, -35.0f, ActiveAlpha);
+		const float PitchDeg = FMath::Lerp(55.0f, -35.0f, CurvedAlpha);
 		SwingDir = (Forward * FMath::Cos(FMath::DegreesToRadians(PitchDeg)) +
 		            Up * FMath::Sin(FMath::DegreesToRadians(PitchDeg)))
 		               .GetSafeNormal();
@@ -399,7 +433,7 @@ void UGA_MeleeAttack::ComputeCurrentWeaponSegment(ATributeCharacter* Tribute, fl
 	case EMeleeSwingDirection::RightToLeft:
 	{
 		// Horizontal cleave from +62 deg right to -62 deg left
-		const float YawDeg = FMath::Lerp(62.0f, -62.0f, ActiveAlpha);
+		const float YawDeg = FMath::Lerp(62.0f, -62.0f, CurvedAlpha);
 		SwingDir = Forward.RotateAngleAxis(YawDeg, Up).GetSafeNormal();
 		break;
 	}
@@ -407,7 +441,7 @@ void UGA_MeleeAttack::ComputeCurrentWeaponSegment(ATributeCharacter* Tribute, fl
 	default:
 	{
 		// Horizontal cleave from -62 deg left to +62 deg right
-		const float YawDeg = FMath::Lerp(-62.0f, 62.0f, ActiveAlpha);
+		const float YawDeg = FMath::Lerp(-62.0f, 62.0f, CurvedAlpha);
 		SwingDir = Forward.RotateAngleAxis(YawDeg, Up).GetSafeNormal();
 		break;
 	}
@@ -531,6 +565,11 @@ void UGA_MeleeAttack::ApplyHitToTarget(ATributeCharacter* Attacker, AActor* Targ
 	if (Res.bWasParried)
 	{
 		// Parry handler already applied 65 ms hit-stop, attacker poise->0, 1.2 s stagger, and defender stamina restore.
+		Attacker->NotifyCombatRecoil(1.0f);
+		if (VictimTribute && !VictimTribute->IsDead())
+		{
+			VictimTribute->NotifyCombatRecoil(0.45f);
+		}
 		if (UCornucopiaAudioSubsystem* AudioSub =
 		        GetWorld() ? GetWorld()->GetSubsystem<UCornucopiaAudioSubsystem>() : nullptr)
 		{
@@ -553,9 +592,11 @@ void UGA_MeleeAttack::ApplyHitToTarget(ATributeCharacter* Attacker, AActor* Targ
 	}
 
 	Attacker->TriggerCombatHitStop(HitStopSec);
+	Attacker->NotifyCombatRecoil(Res.bWasBlocked ? 0.65f : (bIsHeavySwing ? 0.55f : 0.35f));
 	if (VictimTribute && !VictimTribute->IsDead())
 	{
 		VictimTribute->TriggerCombatHitStop(HitStopSec);
+		VictimTribute->NotifyCombatRecoil(Res.bWasBlocked ? 0.50f : (bIsHeavySwing ? 0.90f : 0.65f));
 	}
 
 	const FString OutcomeLabel =

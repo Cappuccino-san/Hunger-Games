@@ -44,5 +44,16 @@ public class Cornucopia : ModuleRules
 			"RHI",
 			"DeveloperSettings"
 		});
+
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[]
+			{
+				"UnrealEd",
+				"BlueprintGraph",
+				"AnimGraph",
+				"AnimGraphRuntime"
+			});
+		}
 	}
 }

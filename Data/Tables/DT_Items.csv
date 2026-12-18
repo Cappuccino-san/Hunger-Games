@@ -14,8 +14,8 @@ WPN_BattleAxe,Capitol Battle Axe,Weapon,Hatchet,Center,3.20,46.00,62.00,2.40,24.
 WPN_SpikedMace,Spiked War Mace,Weapon,Hatchet,Center,3.00,40.00,80.00,0.60,26.00,2.00,False,False,0,0,0,0,1,0.45
 WPN_Trident,Barbed Trident,Weapon,Spear,Center,2.40,38.00,40.00,4.20,19.00,2.90,True,True,0,0,0,0,1,0.50
 WPN_Slingshot,Hardwood Slingshot,Weapon,ImprovisedSling,Mid,0.35,20.00,30.00,0.00,8.00,48.00,False,False,0,0,0,0,1,1.10
-WPN_Blowgun,Bamboo Blowgun,Weapon,Blowgun,Outer,0.40,4.00,4.00,0.00,5.00,30.00,False,False,0,0,0,0,1,0.80
-AMMO_PoisonDart,Poison Dart,Ammo,Blowgun,Mid,0.02,0.00,0.00,0.00,0.00,0.00,False,False,0,0,0,28.00,10,1.00
+WPN_Blowgun,Bamboo Blowgun,Weapon,Blowgun,Outer,0.40,62.00,8.00,0.00,5.00,30.00,False,False,0,0,0,0,1,0.80
+AMMO_PoisonDart,Bamboo Poison Dart,Ammo,Blowgun,Mid,0.02,0.00,0.00,0.00,0.00,0.00,False,False,0,0,0,55.00,10,1.00
 CONS_WaterPurified,Purified Water Canteen,Consumable,None,Mid,0.90,0.0,0.0,0.0,0.0,0.0,False,False,0.0,48.0,0.0,-8.0,2,1.10
 CONS_WaterUntreated,Untreated River Water,Consumable,None,Outer,0.90,0.0,0.0,0.0,0.0,0.0,False,False,0.0,36.0,0.0,35.0,2,0.00
 CONS_RationPack,Capitol Dried Rations,Consumable,None,Mid,0.55,0.0,0.0,0.0,0.0,0.0,False,False,5.0,0.0,50.0,0.0,3,1.20

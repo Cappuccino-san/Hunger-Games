@@ -231,7 +231,8 @@ void UGamemakerDirectorSubsystem::Tick(float DeltaTime)
 
 	const UWorld* World = GetWorld();
 	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
-	if (!GS || GS->GetMatchPhase() != EMatchPhase::ActiveMatch)
+	if (!GS || GS->GetMatchPhase() != EMatchPhase::ActiveMatch || MatchMode == EMatchMode::ShowcaseTest ||
+	    GS->GetMatchMode() == EMatchMode::ShowcaseTest)
 	{
 		return;
 	}

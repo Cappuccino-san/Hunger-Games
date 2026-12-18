@@ -83,7 +83,20 @@ bool FCornucopiaArsenalTributeMeshesTest::RunTest(const FString& /*Parameters*/)
 				TestTrue(FString::Printf(TEXT("%s has bone/socket %s"), *Name, Bone),
 				         Ref.FindBoneIndex(FName(Bone)) != INDEX_NONE || Mesh->FindSocket(FName(Bone)) != nullptr);
 			}
-			TestEqual(FString::Printf(TEXT("%s bound to 68-bone TutorialTPP skeleton"), *Name), Ref.GetNum(), 68);
+			const bool bIsPhotorealAi3d = (District <= 4);
+			if (bIsPhotorealAi3d)
+			{
+				TestEqual(FString::Printf(TEXT("%s bound to 70-bone TutorialTPP + weapon_r/weapon_l skeleton"), *Name),
+				          Ref.GetNum(), 70);
+				TestTrue(FString::Printf(TEXT("%s has weapon_r helper bone"), *Name),
+				         Ref.FindBoneIndex(FName(TEXT("weapon_r"))) != INDEX_NONE);
+				TestTrue(FString::Printf(TEXT("%s has weapon_l helper bone"), *Name),
+				         Ref.FindBoneIndex(FName(TEXT("weapon_l"))) != INDEX_NONE);
+			}
+			else
+			{
+				TestEqual(FString::Printf(TEXT("%s bound to 68-bone TutorialTPP skeleton"), *Name), Ref.GetNum(), 68);
+			}
 			TestTrue(FString::Printf(TEXT("%s uses TutorialTPP_Skeleton"), *Name),
 			         Mesh->GetSkeleton() && Mesh->GetSkeleton()->GetPathName().Contains(
 			                                    TEXT("/Game/Cornucopia/Character/TutorialTPP_Skeleton")));
@@ -95,9 +108,20 @@ bool FCornucopiaArsenalTributeMeshesTest::RunTest(const FString& /*Parameters*/)
 				TestNotNull(FString::Printf(TEXT("%s slot %s has material"), *Name, *Mat.MaterialSlotName.ToString()),
 				            Mat.MaterialInterface.Get());
 			}
-			for (const TCHAR* Slot : SlotNames)
+			if (bIsPhotorealAi3d)
 			{
-				TestTrue(FString::Printf(TEXT("%s has material slot %s"), *Name, Slot), Present.Contains(FName(Slot)));
+				const FName ExpectedBakedSlot(*FString::Printf(TEXT("MI_Tribute_D%02d_%s"), District, Variant));
+				TestTrue(FString::Printf(TEXT("%s has baked photoreal material slot %s"), *Name,
+				                         *ExpectedBakedSlot.ToString()),
+				         Present.Contains(ExpectedBakedSlot));
+			}
+			else
+			{
+				for (const TCHAR* Slot : SlotNames)
+				{
+					TestTrue(FString::Printf(TEXT("%s has material slot %s"), *Name, Slot),
+					         Present.Contains(FName(Slot)));
+				}
 			}
 
 			AuditPackageDependencies(Pkg, Problems);
