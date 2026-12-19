@@ -462,7 +462,7 @@ def add_crown_part_hair_cards(mesh_obj) -> None:
     bm.from_mesh(mesh)
     uv_layer = bm.loops.layers.uv.active
 
-    # 4 overlapping swept ribbons bridging the upper-right crown part (tile 0 U=[0.01..0.24], V=[0.05..0.95])
+    # 7 overlapping swept ribbons bridging the upper-right crown part AND the front-right HeadSkin notch (Y=-11.4..-7.0, Z=184.2..191.0)
     head_center = Vector((0.0, -0.5, 181.5))
     ribbon_specs = [
         # (start_xyz, mid_xyz, end_xyz, half_width_cm, u_tile_idx)
@@ -470,6 +470,10 @@ def add_crown_part_hair_cards(mesh_obj) -> None:
         (Vector((-7.2, -4.8, 186.6)), Vector((-4.2, -3.6, 191.6)), Vector((-0.2, -1.8, 194.2)), 2.4, 1),
         (Vector((-6.6, -2.0, 188.0)), Vector((-3.6, -0.8, 192.6)), Vector((0.4,  0.6, 194.3)), 2.4, 0),
         (Vector((-6.2, -8.4, 185.0)), Vector((-3.8, -7.6, 189.2)), Vector((-1.2, -6.2, 192.4)), 2.0, 1),
+        # Front-right HeadSkin hairline/crown notch coverage (Z=184..190, Y=-11.4..-7.2)
+        (Vector((-6.0, -9.8, 184.4)), Vector((-3.8, -9.6, 187.8)), Vector((-0.8, -8.2, 191.4)), 2.3, 0),
+        (Vector((-5.2, -11.0, 184.8)), Vector((-3.2, -10.8, 187.6)), Vector((-0.4, -9.6, 190.6)), 2.3, 1),
+        (Vector((-4.4, -11.5, 185.6)), Vector((-2.4, -11.0, 188.4)), Vector((0.4, -9.4, 191.2)), 2.2, 0),
     ]
 
     new_vert_indices_start = len(bm.verts)

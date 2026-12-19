@@ -473,9 +473,9 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 			Target.HeadYawDeg =
 			    -Target.SpineYawDeg; // Phase 6: 100% counter-yaw so eyes sight straight down Blowgun Aim_Ref
 			Target.UpperArmRDir = FMath::Lerp(FVector(0.32f, 0.24f, -0.88f),
-			                                  FVector(0.56f * AimFwd, 0.24f, -0.46f + AimUp * 0.45f), RaiseT);
+			                                  FVector(0.60f * AimFwd, 0.22f, -0.16f + AimUp * 0.45f), RaiseT);
 			Target.LowerArmRDir = FMath::Lerp(FVector(0.78f, -0.32f, 0.34f),
-			                                  FVector(0.30f * AimFwd, -0.64f, 0.71f + AimUp * 0.45f), RaiseT);
+			                                  FVector(0.24f * AimFwd, -0.60f, 0.76f + AimUp * 0.45f), RaiseT);
 			// weapon_r +X == hand_r +Z -> HandRThumbUp aims barrel straight horizontally along (AimFwd, 0, AimUp)
 			Target.HandRThumbUp = FVector(AimFwd, 0.0f, AimUp);
 			Target.HandRForwardDir = FVector(0.0f, -0.78f, -0.62f);
