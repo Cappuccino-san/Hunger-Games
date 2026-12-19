@@ -1102,7 +1102,11 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 			const FVector RelOffset = TokenComp->GetCharmRelativeOffset();
 			if (AttachBone == FName(TEXT("spine_03")))
 			{
-				const float MinChestY = (Entry.TokenId == FName(TEXT("TOK_SilverLocket"))) ? 11.0f : 16.0f;
+				// Custom SKM_Tribute_D* meshes seat lapel charms flush on the contoured jacket (Y >= 9.5 cm) rather
+				// than outside TutorialTPP's +15.6 cm tactical vest panel.
+				const float MinChestY = bUsingBlenderTributeMesh
+				                            ? 9.5f
+				                            : ((Entry.TokenId == FName(TEXT("TOK_SilverLocket"))) ? 11.0f : 16.0f);
 				TestTrue(FString::Printf(TEXT("%s chest/lapel charm sits outside torso/vest front (Y=%.2f >= %.1f cm)"),
 				                         *Entry.TokenId.ToString(), RelOffset.Y, MinChestY),
 				         RelOffset.Y >= MinChestY);
@@ -1304,8 +1308,20 @@ bool FCornucopiaM4DistrictJerseyAndMeshPriorityTest::RunTest(const FString& /*Pa
 		TestFalse(TEXT("Front jersey hidden when Tier-2 offscreen"), FrontJersey->IsVisible());
 
 		Tribute->SetAISignificanceTier(EAISignificanceTier::Tier0_Full60Hz);
-		TestTrue(TEXT("Back jersey visible when promoted back to Tier-0"), BackJersey->IsVisible());
-		TestTrue(TEXT("Front jersey visible when promoted back to Tier-0"), FrontJersey->IsVisible());
+		if (bCustomTributeMesh)
+		{
+			// Custom SKM_Tribute_D* meshes bake 01-12 district emblems directly onto the jacket, so procedural
+			// DistrictJersey plates remain hidden even at Tier-0 to avoid duplicate chest clipping.
+			TestFalse(TEXT("Back jersey stays hidden on custom SKM_Tribute_D* with baked emblem"),
+			          BackJersey->IsVisible());
+			TestFalse(TEXT("Front jersey stays hidden on custom SKM_Tribute_D* with baked emblem"),
+			          FrontJersey->IsVisible());
+		}
+		else
+		{
+			TestTrue(TEXT("Back jersey visible when promoted back to Tier-0"), BackJersey->IsVisible());
+			TestTrue(TEXT("Front jersey visible when promoted back to Tier-0"), FrontJersey->IsVisible());
+		}
 	}
 
 	// Verify rebuilding across all 12 districts updates cleanly without leaking components

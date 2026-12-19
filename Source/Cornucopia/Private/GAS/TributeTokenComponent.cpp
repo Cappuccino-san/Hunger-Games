@@ -1171,6 +1171,27 @@ void UTributeTokenComponent::AttachCharmComponent(USceneComponent* CharmComp)
 				FVector FinalOffset = FallbackInfo.BoneRelativeOffset;
 				FRotator FinalRot = FallbackInfo.BoneRelativeRotation;
 
+				// Custom SKM_Tribute_D* meshes have a contoured jacket chest (no protruding +15.6 cm tactical vest):
+				// seat lapel pins flush on the upper pectoral (Y=10.4 cm) and nudge Silver Locket clear of the sternum
+				// (Y=13.4 cm).
+				const bool bCustomTributeMesh = (TributeChar && TributeChar->IsUsingCustomBlenderMesh());
+				if (bCustomTributeMesh && BoneName == FName(TEXT("spine_03")))
+				{
+					if (EquippedTokenId == FName(TEXT("TOK_SilverLocket")))
+					{
+						FinalOffset = FVector(-0.5f, 13.4f, 0.0f);
+					}
+					else if (EquippedTokenId == FName(TEXT("TOK_PineNeedleBrooch")) ||
+					         DesiredSocket == FName(TEXT("socket_collar_right")))
+					{
+						FinalOffset = FVector(3.8f, 10.4f, 7.2f);
+					}
+					else
+					{
+						FinalOffset = FVector(3.8f, 10.4f, -7.2f);
+					}
+				}
+
 				// Dynamically align wrist cuffs concentrically around the actual lowerarm -> hand bone axis
 				if (BoneName == FName(TEXT("lowerarm_l")) || BoneName == FName(TEXT("lowerarm_r")))
 				{

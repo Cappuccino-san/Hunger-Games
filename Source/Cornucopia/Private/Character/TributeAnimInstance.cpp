@@ -460,7 +460,9 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 
 		if (CachedAnimWeaponGroup == ECornucopiaAnimWeaponGroup::Blowgun)
 		{
-			// ARS-12 Blowgun: raise-to-lips -> steady inhale aim (NO sling whirl)
+			// ARS-12 Blowgun: raise-to-lips -> steady horizontal aim.
+			// Note: weapon_r +X (barrel forward) aligns with hand_r +Z (HandRThumbUp), so point HandRThumbUp along
+			// (AimFwd, 0, AimUp) to keep the blowgun strictly horizontal from the lips forward with both elbows low.
 			const float RaiseT = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(CachedBowDrawAlpha * 1.4f, 0.0f, 1.0f));
 			const float HoldSway = (CachedRangedAnimState == ERangedAnimState::HoldOrAim)
 			                           ? FMath::Sin(CachedRangedHoldTimeSeconds * 3.2f) * 0.6f
@@ -471,16 +473,17 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 			Target.HeadYawDeg =
 			    -Target.SpineYawDeg; // Phase 6: 100% counter-yaw so eyes sight straight down Blowgun Aim_Ref
 			Target.UpperArmRDir = FMath::Lerp(FVector(0.32f, 0.24f, -0.88f),
-			                                  FVector(0.72f * AimFwd, 0.16f, 0.48f + AimUp * 0.55f), RaiseT);
+			                                  FVector(0.56f * AimFwd, 0.24f, -0.46f + AimUp * 0.45f), RaiseT);
 			Target.LowerArmRDir = FMath::Lerp(FVector(0.78f, -0.32f, 0.34f),
-			                                  FVector(0.76f * AimFwd, -0.46f, 0.44f + AimUp * 0.55f), RaiseT);
-			// Phase 6 validated Blowgun wrist orientations (zero upward thumb spike, 0 deg forearm twist)
-			Target.HandRThumbUp = FVector(0.00f, -0.68f, -0.73f);
+			                                  FVector(0.30f * AimFwd, -0.64f, 0.71f + AimUp * 0.45f), RaiseT);
+			// weapon_r +X == hand_r +Z -> HandRThumbUp aims barrel straight horizontally along (AimFwd, 0, AimUp)
+			Target.HandRThumbUp = FVector(AimFwd, 0.0f, AimUp);
+			Target.HandRForwardDir = FVector(0.0f, -0.78f, -0.62f);
 			Target.UpperArmLDir = FMath::Lerp(FVector(0.42f, -0.18f, -0.84f),
-			                                  FVector(0.88f * AimFwd, -0.06f, 0.34f + AimUp * 0.65f), RaiseT);
+			                                  FVector(0.68f * AimFwd, -0.16f, -0.40f + AimUp * 0.45f), RaiseT);
 			Target.LowerArmLDir = FMath::Lerp(FVector(0.84f, 0.30f, 0.32f),
-			                                  FVector(0.92f * AimFwd, 0.16f, 0.32f + AimUp * 0.65f), RaiseT);
-			Target.HandLThumbUp = FVector(0.65f, -0.62f, 0.44f);
+			                                  FVector(0.64f * AimFwd, 0.44f, 0.63f + AimUp * 0.45f), RaiseT);
+			Target.HandLThumbUp = FVector(AimFwd, 0.0f, AimUp);
 		}
 		else if (CachedAnimWeaponGroup == ECornucopiaAnimWeaponGroup::Slingshot)
 		{
@@ -489,20 +492,22 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 			const float HoldJitter = (CachedRangedAnimState == ERangedAnimState::HoldOrAim)
 			                             ? FMath::Sin(CachedRangedHoldTimeSeconds * 7.5f) * 0.015f
 			                             : 0.0f;
-			Target.SpineYawDeg = FMath::Lerp(14.0f, 24.0f, DrawT);
+			Target.SpineYawDeg = FMath::Lerp(18.0f, 28.0f, DrawT);
 			Target.SpinePitchDeg = -AimPitchRad * 28.0f;
-			Target.HeadYawDeg = -Target.SpineYawDeg * 0.72f;
-			Target.ClavicleLReachDeg = 10.0f;
-			Target.UpperArmLDir = FVector(0.94f * AimFwd, -0.10f, 0.16f + AimUp * 0.80f + HoldJitter);
-			Target.LowerArmLDir = FVector(0.96f * AimFwd, 0.02f, 0.14f + AimUp * 0.80f);
+			Target.HeadYawDeg = -Target.SpineYawDeg * 0.85f;
+			Target.ClavicleLReachDeg = -6.5f;
+			Target.ClavicleRReachDeg = -8.0f * DrawT;
+			Target.UpperArmLDir = FVector(0.95f * AimFwd, -0.08f, 0.14f + AimUp * 0.82f + HoldJitter);
+			Target.LowerArmLDir = FVector(0.97f * AimFwd, 0.03f, 0.12f + AimUp * 0.82f);
 			Target.HandLThumbUp = FVector(0.0f, 0.0f, 1.0f);
 
-			const FVector StartUpperR(0.76f * AimFwd, 0.16f, 0.16f + AimUp * 0.68f);
-			const FVector FullUpperR(0.08f, 0.76f, 0.28f + AimUp * 0.45f);
-			const FVector StartLowerR(0.72f * AimFwd, -0.50f, 0.18f + AimUp * 0.68f);
-			const FVector FullLowerR(0.42f * AimFwd, -0.82f, 0.18f + AimUp * 0.50f);
+			const FVector StartUpperR(0.80f * AimFwd, 0.14f, 0.08f + AimUp * 0.70f);
+			const FVector FullUpperR(0.18f * AimFwd, 0.84f, 0.08f + AimUp * 0.48f);
+			const FVector StartLowerR(0.74f * AimFwd, -0.54f, 0.14f + AimUp * 0.70f);
+			const FVector FullLowerR(0.46f * AimFwd, -0.80f, 0.34f + AimUp * 0.50f);
 			Target.UpperArmRDir = FMath::Lerp(StartUpperR, FullUpperR, DrawT);
 			Target.LowerArmRDir = FMath::Lerp(StartLowerR, FullLowerR, DrawT);
+			Target.HandRForwardDir = FVector(0.95f * AimFwd, -0.24f, 0.06f + AimUp * 0.75f);
 			Target.HandRThumbUp = FVector(0.15f, -0.25f, 0.95f);
 		}
 		else if (CachedAnimWeaponGroup == ECornucopiaAnimWeaponGroup::Sling)
@@ -541,10 +546,10 @@ void FTributeAnimInstanceProxy::UpdateProceduralPoseTargets(float DeltaSeconds)
 			Target.HandLThumbUp = FVector(0.0f, 0.0f, 1.0f);
 
 			// Right draw arm starts at bowstring nock and draws smoothly straight back to right cheek/jawbone anchor
-			const FVector StartUpperR(0.84f * AimFwd, 0.14f, 0.14f + AimUp * 0.72f);
-			const FVector FullUpperR(0.30f * AimFwd, 0.86f, 0.26f + AimUp * 0.48f);
-			const FVector StartLowerR(0.76f * AimFwd, -0.58f, 0.18f + AimUp * 0.72f);
-			const FVector FullLowerR(0.34f * AimFwd, -0.91f, 0.12f + AimUp * 0.50f);
+			const FVector StartUpperR(0.84f * AimFwd, 0.14f, 0.06f + AimUp * 0.72f);
+			const FVector FullUpperR(0.20f * AimFwd, 0.88f, -0.04f + AimUp * 0.48f);
+			const FVector StartLowerR(0.76f * AimFwd, -0.58f, 0.14f + AimUp * 0.72f);
+			const FVector FullLowerR(0.46f * AimFwd, -0.82f, 0.24f + AimUp * 0.50f);
 
 			Target.UpperArmRDir = FMath::Lerp(StartUpperR, FullUpperR, DrawT);
 			Target.LowerArmRDir = FMath::Lerp(StartLowerR, FullLowerR, DrawT);
@@ -1315,15 +1320,19 @@ void FTributeAnimInstanceProxy::ApplyProceduralPoseOverrides(FPoseContext& Outpu
 	AlignLimbSegmentCS(CSPose, UpperArmLIdx, LowerArmLIdx, UpperL_CS);
 	AlignLimbSegmentCS(CSPose, LowerArmLIdx, HandLIdx, LowerL_CS, &ThumbL_CS, EAxis::Y);
 
-	// For two-handed Polearms (Spear/Trident) and two-handed BattleAxe, lock hand_l onto the shaft via Two-Bone IK
+	// For two-handed Polearms (Spear/Trident), BattleAxe, and Blowgun, lock hand_l onto Grip_Secondary via Two-Bone IK
 	if (bCachedLeftHandIKValid &&
 	    (CachedAnimWeaponGroup == ECornucopiaAnimWeaponGroup::Polearm ||
-	     CachedAnimWeaponGroup == ECornucopiaAnimWeaponGroup::HeavyMelee) &&
+	     CachedAnimWeaponGroup == ECornucopiaAnimWeaponGroup::HeavyMelee ||
+	     CachedAnimWeaponGroup == ECornucopiaAnimWeaponGroup::Blowgun) &&
 	    !bCachedIsPoiseBroken && !bCachedIsParryStaggered && !bCachedIsDodging && !bCachedIsMantling &&
 	    !bCachedIsBlocking && !bCachedIsParryWindowActive)
 	{
 		const FVector LeftShoulderCS = CSPose.GetComponentSpaceTransform(UpperArmLIdx).GetLocation();
-		const FVector LeftElbowPoleCS = LeftShoulderCS + (-MeshForward * 22.0f - MeshRight * 34.0f - MeshUp * 18.0f);
+		const FVector LeftElbowPoleCS =
+		    (CachedAnimWeaponGroup == ECornucopiaAnimWeaponGroup::Blowgun)
+		        ? (LeftShoulderCS + (-MeshForward * 10.0f - MeshRight * 26.0f - MeshUp * 36.0f))
+		        : (LeftShoulderCS + (-MeshForward * 22.0f - MeshRight * 34.0f - MeshUp * 18.0f));
 		SolveTwoBoneIKCS(CSPose, UpperArmLIdx, LowerArmLIdx, HandLIdx, CachedLeftHandIKTargetCS, LeftElbowPoleCS);
 		AlignLimbSegmentCS(CSPose, LowerArmLIdx, HandLIdx,
 		                   (CachedLeftHandIKTargetCS - CSPose.GetComponentSpaceTransform(LowerArmLIdx).GetLocation()),
@@ -1363,7 +1372,10 @@ void FTributeAnimInstanceProxy::ApplyProceduralPoseOverrides(FPoseContext& Outpu
 		const FQuat HandLocalRot = Output.Pose[HandIdxLocal].GetRotation();
 		FQuat TwistQ, SwingQ;
 		HandLocalRot.ToSwingTwist(FVector::ForwardVector, SwingQ, TwistQ);
-		const FQuat HalfTwist = FQuat::Slerp(FQuat::Identity, TwistQ, FWeaponGripManifest::LowerArmTwistInfluence);
+		const float TwistDeg =
+		    FMath::Clamp(FMath::RadiansToDegrees(TwistQ.GetTwistAngle(FVector::ForwardVector)), -75.0f, 75.0f);
+		const FQuat HalfTwist(FVector::ForwardVector,
+		                      FMath::DegreesToRadians(TwistDeg * FWeaponGripManifest::LowerArmTwistInfluence));
 		Output.Pose[TwistIdxLocal].SetRotation((Output.Pose[TwistIdxLocal].GetRotation() * HalfTwist).GetNormalized());
 	};
 	auto DistributeUpperArmTwist = [&Output](FCompactPoseBoneIndex UpperIdxLocal, FCompactPoseBoneIndex TwistIdxLocal)
@@ -1573,7 +1585,9 @@ void UTributeAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	TrapDeployProgress = Tribute->GetTrapDeployProgress();
 	CombatRecoilAlpha = Tribute->GetCombatRecoilAlpha();
 
-	bCachedRightHandIKValid = (AnimWeaponGroup == ECornucopiaAnimWeaponGroup::RecurveBow && bIsBowDrawing && !bIsDead);
+	bCachedRightHandIKValid = ((AnimWeaponGroup == ECornucopiaAnimWeaponGroup::RecurveBow ||
+	                            AnimWeaponGroup == ECornucopiaAnimWeaponGroup::Slingshot) &&
+	                           bIsBowDrawing && !bIsDead);
 	if (bCachedRightHandIKValid)
 	{
 		const FVector NockWorld = Tribute->GetBowStringNockWorldLocation();
@@ -1648,8 +1662,11 @@ void UTributeAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		CachedBlowgunAimRefCS = FVector::ZeroVector;
 	}
-	// Phase 6: Drive right-shoulder bow-draw corrective morph target cleanly on character mesh
-	SetMorphTarget(FName(TEXT("Corr_ShoulderR_Draw")), FMath::Clamp(BowDrawAlpha, 0.0f, 1.0f));
+	// Phase 6: Drive right-shoulder draw corrective morph target for RecurveBow & Slingshot draws
+	const bool bDrawMorphWeapon = (AnimWeaponGroup == ECornucopiaAnimWeaponGroup::RecurveBow ||
+	                               AnimWeaponGroup == ECornucopiaAnimWeaponGroup::Slingshot);
+	SetMorphTarget(FName(TEXT("Corr_ShoulderR_Draw")),
+	               bDrawMorphWeapon ? FMath::Clamp(BowDrawAlpha, 0.0f, 1.0f) : 0.0f);
 	bIsDodging = Tribute->IsDodging();
 	bIsPoiseBroken = Tribute->IsPoiseBroken();
 	bIsParryStaggered = Tribute->IsParryStaggered();
@@ -1699,10 +1716,12 @@ void UTributeAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 	IKTargets.JointTargetRightCS = CachedJointTargetRightCS;
 	IKTargets.JointTargetLeftCS = CachedJointTargetLeftCS;
 	IKTargets.WallPullbackAlpha = CachedWallPullbackAlpha;
-	// Phase 5/6 validated +6.0 cm walk-carry Z-lift for 2H polearms/axes + +5.0 cm forward chest-rig clearance
+	// Phase 5/6 validated +6.0 cm walk-carry Z-lift for 2H polearms/axes + +5.0 cm forward clearance (disabled on
+	// Blowgun so left-hand reach stays <= 94% of arm length)
 	const bool bIsPolearmMoving = bHasVelocity && (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear ||
 	                                               CachedEquippedWeaponId == FName(TEXT("SM_WPN_BattleAxe")));
-	const FVector CarryClearanceOffsetCS(5.0f, 0.0f, bIsPolearmMoving ? 6.0f : 0.0f);
+	const float CarryFwdCm = (AnimWeaponGroup == ECornucopiaAnimWeaponGroup::Blowgun) ? 0.0f : 5.0f;
+	const FVector CarryClearanceOffsetCS(CarryFwdCm, 0.0f, bIsPolearmMoving ? 6.0f : 0.0f);
 	IKTargets.IKHandGunOffsetCS = CachedWallPullbackOffsetCS + CarryClearanceOffsetCS;
 	IKTargets.HeadLookAtTargetCS = CachedBlowgunAimRefCS;
 	IKTargets.HeadLookAtAlpha = bCachedBlowgunLookAtValid ? 1.0f : 0.0f;

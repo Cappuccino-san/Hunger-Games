@@ -1803,12 +1803,12 @@
       "archetype": "2H_Draw_Aim",
       "attach_socket": "weapon_l",
       "finger_preset": "bow_cradle_draw_hook",
-      "elbow_pole_preset": "high_back_draw",
+      "elbow_pole_preset": "level_back_draw",
       "elbow_pole_hints_ue5": {
         "joint_target_r_cm": [
-          -32.0,
-          42.0,
-          22.0
+          -40.0,
+          44.0,
+          -2.0
         ],
         "joint_target_l_cm": [
           14.0,
@@ -2021,12 +2021,12 @@
       "archetype": "2H_Draw_Aim",
       "attach_socket": "weapon_l",
       "finger_preset": "slingshot_fork_pinch",
-      "elbow_pole_preset": "high_back_draw",
+      "elbow_pole_preset": "level_back_draw",
       "elbow_pole_hints_ue5": {
         "joint_target_r_cm": [
-          -32.0,
-          42.0,
-          22.0
+          -40.0,
+          44.0,
+          -2.0
         ],
         "joint_target_l_cm": [
           14.0,
@@ -2094,7 +2094,7 @@
         ],
         "ue5_location_cm": [
           -0.0,
-          -0.0,
+          -1.6,
           4.5
         ],
         "ue5_rotation_euler_deg": [
@@ -2161,6 +2161,11 @@
       },
       "aim_ref": {
         "role": "fork_sight_center",
+        "draw_pull_offset_in_primary_cm": [
+          -38.0,
+          0.0,
+          0.0
+        ],
         "mesh_space": {
           "location_cm": [
             1.6,
@@ -2240,12 +2245,12 @@
       "elbow_pole_hints_ue5": {
         "joint_target_r_cm": [
           -6.0,
-          36.0,
-          -20.0
+          42.0,
+          -22.0
         ],
         "joint_target_l_cm": [
           12.0,
-          -28.0,
+          -34.0,
           -22.0
         ],
         "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
@@ -2320,7 +2325,7 @@
       },
       "grip_secondary_mesh_space": {
         "location_cm": [
-          -12.0,
+          -22.0,
           0.0,
           0.0
         ],
@@ -2336,7 +2341,7 @@
           1.0
         ],
         "ue5_location_cm": [
-          -12.0,
+          -22.0,
           -0.0,
           0.0
         ],
@@ -2348,7 +2353,7 @@
       },
       "grip_secondary_in_primary_space": {
         "location_cm": [
-          26.5,
+          24.5,
           0.0,
           0.0
         ],
@@ -2364,7 +2369,7 @@
           1.0
         ],
         "ue5_location_cm": [
-          26.5,
+          24.5,
           -0.0,
           0.0
         ],
@@ -2444,18 +2449,6 @@
         0.0
       ],
       "edge_case_note": "Symmetrical 121.5 cm tube with front sight bead at +X (X=+50..+60, Z=+2.0) and mouthpiece at X=-61.5 cm; hand-anchored to weapon_r (never head/mouth) with Aim_Ref at mouthpiece (-61.5, 0, 0) for UE5 Head/Spine Look-At IK.",
-      "grip_secondary": {
-        "location_cm": [
-          -20.0,
-          0.0,
-          0.0
-        ],
-        "ue5_location_cm": [
-          -20.0,
-          -0.0,
-          0.0
-        ]
-      },
       "hand_orientations_ue5": {
         "hand_r_thumb_up": [
           0.0,

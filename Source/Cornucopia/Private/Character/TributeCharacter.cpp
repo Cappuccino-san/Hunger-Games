@@ -1464,7 +1464,26 @@ void ATributeCharacter::BuildDistrictJerseyPlates()
 
 void ATributeCharacter::UpdateJerseyAndAccessoryTierVisibility()
 {
-	const bool bVisible = (CurrentAISignificanceTier != EAISignificanceTier::Tier2_AbstractedOffscreen);
+	bool bHasBakedAI3DUniform = bUsingCustomBlenderMesh;
+	if (!bHasBakedAI3DUniform)
+	{
+		if (USkeletalMeshComponent* CharMesh = GetMesh())
+		{
+			if (const USkeletalMesh* SkelAsset = CharMesh->GetSkeletalMeshAsset())
+			{
+				const FString AssetName = SkelAsset->GetName();
+				const TArray<FSkeletalMaterial>& SkelMats = SkelAsset->GetMaterials();
+				if (AssetName.StartsWith(TEXT("SKM_Tribute_D")) ||
+				    (SkelMats.Num() > 0 && SkelMats[0].MaterialSlotName.ToString().StartsWith(TEXT("MI_Tribute_"))))
+				{
+					bHasBakedAI3DUniform = true;
+				}
+			}
+		}
+	}
+
+	const bool bVisible =
+	    (CurrentAISignificanceTier != EAISignificanceTier::Tier2_AbstractedOffscreen) && !bHasBakedAI3DUniform;
 	auto ApplyVis = [bVisible](UDynamicMeshComponent* Comp)
 	{
 		if (Comp)
@@ -2008,6 +2027,19 @@ void ATributeCharacter::UpdateWeaponWallAvoidance(float DeltaSeconds)
 
 FVector ATributeCharacter::GetEquippedWeaponSecondaryGripWorldLocation() const
 {
+	// Blowgun: prefer WeaponGripManifest (-22.0 cm / 24.5 cm hand sep) over SM_WPN_Blowgun's stale -20.0 cm FBX socket.
+	if (EquippedWeaponId == FName(TEXT("WPN_Blowgun")))
+	{
+		if (const FWeaponGripManifestEntry* Entry = FWeaponGripManifest::FindEntry(EquippedWeaponId))
+		{
+			if (Entry->bHasSecondaryGrip && EquippedWeaponMesh)
+			{
+				return EquippedWeaponMesh->GetComponentTransform().TransformPosition(
+				    Entry->GripSecondaryInPrimaryUE5Cm);
+			}
+		}
+	}
+
 	if (EquippedWeaponStaticMesh && EquippedWeaponStaticMesh->GetStaticMesh())
 	{
 		if (EquippedWeaponStaticMesh->DoesSocketExist(FName(TEXT("Grip_Secondary"))))
@@ -4882,7 +4914,9 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 			EquippedWeaponSkeletalMesh->SetGenerateOverlapEvents(false);
 			EquippedWeaponSkeletalMesh->SetCanEverAffectNavigation(false);
 			EquippedWeaponSkeletalMesh->SetCastShadow(true);
-			EquippedWeaponSkeletalMesh->PrimaryComponentTick.bCanEverTick = false;
+			EquippedWeaponSkeletalMesh->PrimaryComponentTick.bCanEverTick = true;
+			EquippedWeaponSkeletalMesh->VisibilityBasedAnimTickOption =
+			    EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 			EquippedWeaponSkeletalMesh->RegisterComponent();
 		}
 		EquippedWeaponSkeletalMesh->AttachToComponent(EquippedWeaponMesh,
@@ -5110,11 +5144,11 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 			ArrowDynMesh.Attributes()->EnablePrimaryColors();
 			ArrowDynMesh.Attributes()->EnableMaterialID();
 
-			const FVector4f FletchC(0.92f, 0.22f, 0.16f, 1.0f);
-			AppendFallbackBox(ArrowDynMesh, FVector3d(34.0, 0.0, 0.0), FVector3d(34.0, 0.65, 0.65), WoodC, 1);
-			AppendFallbackBox(ArrowDynMesh, FVector3d(7.5, 0.0, 0.0), FVector3d(6.5, 3.0, 0.45), FletchC, 2);
-			AppendFallbackBox(ArrowDynMesh, FVector3d(7.5, 0.0, 0.0), FVector3d(6.5, 0.45, 3.0), FletchC, 2);
-			AppendFallbackBox(ArrowDynMesh, FVector3d(72.0, 0.0, 0.0), FVector3d(5.5, 2.2, 0.75), SteelC, 0);
+			const FVector4f FletchC(0.62f, 0.16f, 0.12f, 1.0f);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(34.0, 0.0, 0.0), FVector3d(34.0, 0.55, 0.55), WoodC, 1);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(6.0, 0.0, 0.0), FVector3d(4.2, 1.25, 0.16), FletchC, 2);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(6.0, 0.0, 0.0), FVector3d(4.2, 0.16, 1.25), FletchC, 2);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(72.0, 0.0, 0.0), FVector3d(4.8, 1.65, 0.55), SteelC, 0);
 			DrawnArrowMesh->SetMesh(MoveTemp(ArrowDynMesh));
 
 			DrawnArrowMaterials.Reset();
@@ -5123,7 +5157,7 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 			const FLinearColor ArrowColors[3] = {
 			    FLinearColor(0.86f, 0.88f, 0.92f, 1.0f), // 0: Steel broadhead
 			    FLinearColor(0.38f, 0.22f, 0.11f, 1.0f), // 1: Hardwood shaft
-			    FLinearColor(0.92f, 0.20f, 0.14f, 1.0f), // 2: Crimson fletching
+			    FLinearColor(0.62f, 0.16f, 0.12f, 1.0f), // 2: Muted crimson fletching
 			};
 			for (int32 Slot = 0; Slot < 3; ++Slot)
 			{
@@ -5136,19 +5170,10 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 				DrawnArrowMaterials.Add(MID);
 			}
 		}
-		if (bHasSkeletalBow && EquippedWeaponSkeletalMesh->DoesSocketExist(FName(TEXT("bow_string_nock"))))
-		{
-			DrawnArrowMesh->AttachToComponent(EquippedWeaponSkeletalMesh,
-			                                  FAttachmentTransformRules::SnapToTargetNotIncludingScale,
-			                                  FName(TEXT("bow_string_nock")));
-			DrawnArrowMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
-		}
-		else
-		{
-			DrawnArrowMesh->AttachToComponent(EquippedWeaponMesh,
-			                                  FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-			DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(1.7f, 0.6f, 8.4f), FRotator::ZeroRotator);
-		}
+		// Attach in EquippedWeaponMesh space so arrow rear nock tracks GetBowStringNockWorldLocation() 1:1
+		DrawnArrowMesh->AttachToComponent(EquippedWeaponMesh,
+		                                  FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(1.7f, 0.6f, 8.4f), FRotator::ZeroRotator);
 		DrawnArrowMesh->SetVisibility(false);
 
 		LastBowStringDrawAlpha = -1.0f;
@@ -5222,9 +5247,9 @@ void ATributeCharacter::UpdateBowStringAndArrowVisual(float DrawAlpha, bool bSho
 			DrawnArrowMesh->SetVisibility(bShowNockedArrow);
 			if (bShowNockedArrow)
 			{
-				// Slide rear nock along -X in bow_string_nock space matching SK_WPN_RecurveBow's -42 cm BowDraw pull
-				const float NockPullX = FMath::Lerp(0.0f, -42.0f, MorphAlpha);
-				DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(NockPullX, 0.0f, 0.0f), FRotator::ZeroRotator);
+				// Track GetBowStringNockWorldLocation() 1:1 along EquippedWeaponMesh -X (brace 1.7 -> full draw -40.0)
+				const float NockPullX = FMath::Lerp(1.7f, -40.0f, MorphAlpha);
+				DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(NockPullX, 0.6f, 8.4f), FRotator::ZeroRotator);
 			}
 		}
 		return;
@@ -5822,8 +5847,19 @@ float ATributeCharacter::GetRangedHoldTimeSeconds() const
 FVector ATributeCharacter::GetBowStringNockWorldLocation() const
 {
 	const float VisualDrawAlpha = IsBowDrawing() ? FMath::Clamp(0.08f + GetBowDrawAlpha() * 0.92f, 0.0f, 1.0f) : 0.0f;
-	const float PulledStringX = FMath::Lerp(1.7f, -40.0f, VisualDrawAlpha);
-	const FVector LocalNock(PulledStringX, 0.0f, 8.4f);
+	FVector LocalNock;
+	if (EquippedWeaponId == FName(TEXT("WPN_Slingshot")))
+	{
+		// SM_WPN_Slingshot attached to weapon_l: pouch starts at fork (-2.8, 0, +14.0) and pulls straight back
+		// along -X to the cheek/jaw anchor (-40.8, 0, +14.0), clear of the chest emblem.
+		const float PulledPouchX = FMath::Lerp(-2.8f, -40.8f, VisualDrawAlpha);
+		LocalNock = FVector(PulledPouchX, 0.0f, 14.0f);
+	}
+	else
+	{
+		const float PulledStringX = FMath::Lerp(1.7f, -40.0f, VisualDrawAlpha);
+		LocalNock = FVector(PulledStringX, 0.0f, 8.4f);
+	}
 
 	if (EquippedWeaponMesh && EquippedWeaponMesh->IsVisible())
 	{
