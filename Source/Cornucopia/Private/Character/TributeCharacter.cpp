@@ -16,6 +16,7 @@
 #include "Character/CraftingComponent.h"
 #include "Character/InventoryComponent.h"
 #include "Character/TributeAnimInstance.h"
+#include "Character/WeaponGripManifest.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/DecalComponent.h"
 #include "Components/DynamicMeshComponent.h"
@@ -1268,11 +1269,20 @@ void ATributeCharacter::DestroyDistrictJerseyPlates()
 {
 	if (DistrictJerseyBackMesh)
 	{
+		// Rename dying component to a unique name so immediate rebuild avoids UObject overwrite cleanup.
+		DistrictJerseyBackMesh->Rename(
+		    *MakeUniqueObjectName(this, UDynamicMeshComponent::StaticClass(), TEXT("DistrictJerseyBackMesh_Old"))
+		         .ToString(),
+		    this, REN_DontCreateRedirectors | REN_NonTransactional);
 		DistrictJerseyBackMesh->DestroyComponent();
 		DistrictJerseyBackMesh = nullptr;
 	}
 	if (DistrictJerseyFrontMesh)
 	{
+		DistrictJerseyFrontMesh->Rename(
+		    *MakeUniqueObjectName(this, UDynamicMeshComponent::StaticClass(), TEXT("DistrictJerseyFrontMesh_Old"))
+		         .ToString(),
+		    this, REN_DontCreateRedirectors | REN_NonTransactional);
 		DistrictJerseyFrontMesh->DestroyComponent();
 		DistrictJerseyFrontMesh = nullptr;
 	}
@@ -1384,23 +1394,23 @@ void ATributeCharacter::BuildDistrictJerseyPlates()
 	// Seated flush against the MPFB2 torso surface (male ~11.8 cm, female ~10.8 cm) with zero floating gap.
 	const bool bIsFemaleBody =
 	    (BodyVariant == ETributeBodyVariant::Female_A || BodyVariant == ETributeBodyVariant::Female_B);
-	const double BackPlateY = bUsingCustomBlenderMesh ? (bIsFemaleBody ? -11.05 : -11.95) : -15.36;
-	const double BackDigitY = BackPlateY - 0.34;
+	const double BackPlateY = bUsingCustomBlenderMesh ? (bIsFemaleBody ? -10.35 : -11.20) : -15.36;
+	const double BackDigitY = BackPlateY - 0.24;
 	DistrictJerseyBackMesh = CreateJerseyComp(TEXT("DistrictJerseyBackMesh"), 6500.0f);
 	if (DistrictJerseyBackMesh)
 	{
 		UE::Geometry::FDynamicMesh3 BackMesh;
 		InitJerseyMesh(BackMesh);
 
-		// Dark high-contrast backing plate (center X=+0.5, Z=0.0; height=12.6 cm, width=18.0 cm)
-		AppendFallbackBox(BackMesh, FVector3d(0.5, BackPlateY, 0.0), FVector3d(6.3, 0.16, 9.0), PlateObsidian, 0);
+		// Compact high-contrast backing plate seated flush against thoracic back (height=10.8 cm, width=15.2 cm)
+		AppendFallbackBox(BackMesh, FVector3d(0.5, BackPlateY, 0.0), FVector3d(5.4, 0.12, 7.6), PlateObsidian, 0);
 		// Thin accent top & bottom border bars (Slot 1 -> player district / ally green / enemy red)
-		AppendFallbackBox(BackMesh, FVector3d(6.55, BackPlateY - 0.08, 0.0), FVector3d(0.32, 0.14, 9.05), TrimBase, 1);
-		AppendFallbackBox(BackMesh, FVector3d(-5.55, BackPlateY - 0.08, 0.0), FVector3d(0.32, 0.14, 9.05), TrimBase, 1);
+		AppendFallbackBox(BackMesh, FVector3d(5.70, BackPlateY - 0.06, 0.0), FVector3d(0.28, 0.10, 7.65), TrimBase, 1);
+		AppendFallbackBox(BackMesh, FVector3d(-4.70, BackPlateY - 0.06, 0.0), FVector3d(0.28, 0.10, 7.65), TrimBase, 1);
 
 		// Bold athletic numerals: viewer looking at BACK sees -Z on LEFT (Tens) and +Z on RIGHT (Ones)
-		AppendJerseyDigitMesh(BackMesh, TensDigit, 0.5, BackDigitY, -4.15, 1.38, 1.34, 0.18, +1.0, NumeralIvory, 0);
-		AppendJerseyDigitMesh(BackMesh, OnesDigit, 0.5, BackDigitY, +4.15, 1.38, 1.34, 0.18, +1.0, NumeralIvory, 0);
+		AppendJerseyDigitMesh(BackMesh, TensDigit, 0.5, BackDigitY, -3.55, 1.18, 1.14, 0.14, +1.0, NumeralIvory, 0);
+		AppendJerseyDigitMesh(BackMesh, OnesDigit, 0.5, BackDigitY, +3.55, 1.18, 1.14, 0.14, +1.0, NumeralIvory, 0);
 
 		DistrictJerseyBackMesh->SetMesh(MoveTemp(BackMesh));
 		if (UniformBaseGearMaterial)
@@ -1454,7 +1464,26 @@ void ATributeCharacter::BuildDistrictJerseyPlates()
 
 void ATributeCharacter::UpdateJerseyAndAccessoryTierVisibility()
 {
-	const bool bVisible = (CurrentAISignificanceTier != EAISignificanceTier::Tier2_AbstractedOffscreen);
+	bool bHasBakedAI3DUniform = bUsingCustomBlenderMesh;
+	if (!bHasBakedAI3DUniform)
+	{
+		if (USkeletalMeshComponent* CharMesh = GetMesh())
+		{
+			if (const USkeletalMesh* SkelAsset = CharMesh->GetSkeletalMeshAsset())
+			{
+				const FString AssetName = SkelAsset->GetName();
+				const TArray<FSkeletalMaterial>& SkelMats = SkelAsset->GetMaterials();
+				if (AssetName.StartsWith(TEXT("SKM_Tribute_D")) ||
+				    (SkelMats.Num() > 0 && SkelMats[0].MaterialSlotName.ToString().StartsWith(TEXT("MI_Tribute_"))))
+				{
+					bHasBakedAI3DUniform = true;
+				}
+			}
+		}
+	}
+
+	const bool bVisible =
+	    (CurrentAISignificanceTier != EAISignificanceTier::Tier2_AbstractedOffscreen) && !bHasBakedAI3DUniform;
 	auto ApplyVis = [bVisible](UDynamicMeshComponent* Comp)
 	{
 		if (Comp)
@@ -1506,10 +1535,26 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 	const int32 NumMats = CharMesh->GetNumMaterials();
 	const TArray<FName> SlotNames = CharMesh->GetMaterialSlotNames();
 	bool bFoundAllianceTarget = false;
+	bool bHasBakedPBRMaterial = false;
+	bool bHasMultiSlotCharacterMat = false;
 
 	for (int32 Slot = 0; Slot < NumMats; ++Slot)
 	{
-		UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(CharMesh->GetMaterial(Slot));
+		UMaterialInterface* RawMat = CharMesh->GetMaterial(Slot);
+		const FString SlotStr = SlotNames.IsValidIndex(Slot) ? SlotNames[Slot].ToString() : FString();
+		const FString RawMatStr = RawMat ? RawMat->GetName() : FString();
+		const FString PreCombined = SlotStr + TEXT("_") + RawMatStr;
+
+		// Preserve baked photoreal PBR materials (D01-D04 AI-3D MI_Tribute_* / M_TributeBakedPBR) untouched:
+		// never replace their BaseColor texture or wipe them with flat tint/BasicShapeMaterial.
+		if (PreCombined.Contains(TEXT("MI_Tribute_"), ESearchCase::IgnoreCase) ||
+		    PreCombined.Contains(TEXT("TributeBakedPBR"), ESearchCase::IgnoreCase))
+		{
+			bHasBakedPBRMaterial = true;
+			continue;
+		}
+
+		UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(RawMat);
 		if (!MID)
 		{
 			MID = CharMesh->CreateAndSetMaterialInstanceDynamic(Slot);
@@ -1519,10 +1564,16 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 			continue;
 		}
 
-		const FString SlotStr = SlotNames.IsValidIndex(Slot) ? SlotNames[Slot].ToString() : FString();
 		const UMaterialInterface* ParentMat = MID->Parent;
 		const FString MatStr = ParentMat ? ParentMat->GetName() : FString();
 		const FString CombinedName = SlotStr + TEXT("_") + MatStr;
+
+		if (CombinedName.Contains(TEXT("MI_Tribute_"), ESearchCase::IgnoreCase) ||
+		    CombinedName.Contains(TEXT("TributeBakedPBR"), ESearchCase::IgnoreCase))
+		{
+			bHasBakedPBRMaterial = true;
+			continue;
+		}
 
 		TArray<FMaterialParameterInfo> VecParams;
 		TArray<FGuid> VecIds;
@@ -1546,10 +1597,12 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 		//  - Mat_Shirt / Mat_Trim / M_TributeCharacter BodyColor drive crisp Player/Ally/Enemy readability
 		if (CombinedName.Contains(TEXT("EyeWhite"), ESearchCase::IgnoreCase))
 		{
+			bHasMultiSlotCharacterMat = true;
 			FName ParamName;
 			if (FindParam(TEXT("BaseColor"), ParamName))
 			{
-				MID->SetVectorParameterValue(ParamName, FLinearColor(0.92f, 0.90f, 0.87f, 1.0f));
+				// Natural ACES linear sclera albedo (prevents glowing/blown-out eye whites)
+				MID->SetVectorParameterValue(ParamName, FLinearColor(0.58f, 0.56f, 0.53f, 1.0f));
 			}
 			continue;
 		}
@@ -1557,15 +1610,17 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 		if (CombinedName.Contains(TEXT("EyeIris"), ESearchCase::IgnoreCase) ||
 		    CombinedName.Contains(TEXT("Iris"), ESearchCase::IgnoreCase))
 		{
+			bHasMultiSlotCharacterMat = true;
+			// Realistic linear-space iris albedos (0.03..0.16) so eyes never glow yellow/neon under ACES
 			static const FLinearColor EyePalette[] = {
-			    FLinearColor(0.14f, 0.42f, 0.24f, 1.0f), // Emerald Green
-			    FLinearColor(0.14f, 0.34f, 0.62f, 1.0f), // Steel Blue
-			    FLinearColor(0.42f, 0.32f, 0.14f, 1.0f), // Warm Hazel
-			    FLinearColor(0.54f, 0.34f, 0.10f, 1.0f), // Golden Amber
-			    FLinearColor(0.28f, 0.16f, 0.08f, 1.0f), // Chestnut Brown
-			    FLinearColor(0.32f, 0.48f, 0.64f, 1.0f), // Ice Blue
-			    FLinearColor(0.30f, 0.36f, 0.40f, 1.0f), // Storm Gray
-			    FLinearColor(0.18f, 0.10f, 0.06f, 1.0f), // Deep Espresso
+			    FLinearColor(0.035f, 0.095f, 0.055f, 1.0f), // Forest Green
+			    FLinearColor(0.032f, 0.082f, 0.155f, 1.0f), // Deep Steel Blue
+			    FLinearColor(0.095f, 0.062f, 0.024f, 1.0f), // Warm Hazel
+			    FLinearColor(0.110f, 0.065f, 0.022f, 1.0f), // Rich Amber Brown
+			    FLinearColor(0.065f, 0.032f, 0.014f, 1.0f), // Chestnut Brown
+			    FLinearColor(0.058f, 0.105f, 0.145f, 1.0f), // Slate Blue
+			    FLinearColor(0.078f, 0.088f, 0.098f, 1.0f), // Storm Gray
+			    FLinearColor(0.042f, 0.022f, 0.010f, 1.0f), // Deep Espresso
 			};
 			const int32 EyeIdx = FMath::Abs(TributeId * 7 + DistrictNumber * 3) % UE_ARRAY_COUNT(EyePalette);
 			FName ParamName;
@@ -1578,6 +1633,7 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 
 		if (CombinedName.Contains(TEXT("Skin"), ESearchCase::IgnoreCase))
 		{
+			bHasMultiSlotCharacterMat = true;
 			FName ParamName;
 			if (FindParam(TEXT("BaseColor"), ParamName) || FindParam(TEXT("SkinColor"), ParamName))
 			{
@@ -1588,6 +1644,7 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 
 		if (CombinedName.Contains(TEXT("Hair"), ESearchCase::IgnoreCase))
 		{
+			bHasMultiSlotCharacterMat = true;
 			FName ParamName;
 			if (FindParam(TEXT("BaseColor"), ParamName) || FindParam(TEXT("HairColor"), ParamName))
 			{
@@ -1599,6 +1656,7 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 		if (CombinedName.Contains(TEXT("Pants"), ESearchCase::IgnoreCase) ||
 		    CombinedName.Contains(TEXT("Boot"), ESearchCase::IgnoreCase))
 		{
+			bHasMultiSlotCharacterMat = true;
 			FName ParamName;
 			if (FindParam(TEXT("BaseColor"), ParamName) || FindParam(TEXT("UndersuitColor"), ParamName))
 			{
@@ -1642,6 +1700,10 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 		if (!ChosenParam.IsNone())
 		{
 			const bool bIsTrimSlot = CombinedName.Contains(TEXT("Trim"), ESearchCase::IgnoreCase);
+			if (CombinedName.Contains(TEXT("Shirt"), ESearchCase::IgnoreCase) || bIsTrimSlot)
+			{
+				bHasMultiSlotCharacterMat = true;
+			}
 			// Apply authentic District shirt & trim colors to all Tributes (no flat red enemy t-shirts)
 			MID->SetVectorParameterValue(ChosenParam, bIsTrimSlot ? PlayerTrimCol : PlayerShirtCol);
 			if (!bUsingCustomBlenderMesh)
@@ -1653,13 +1715,16 @@ void ATributeCharacter::InitializeCharacterAppearanceMaterials()
 		}
 	}
 
-	if (!bFoundAllianceTarget && NumMats > 0)
+	// Never overwrite a baked PBR tribute mesh (D01-D04) or multi-slot custom tribute (D05-D12)
+	// with /Engine/BasicShapes/BasicShapeMaterial.
+	if (!bFoundAllianceTarget && !bHasBakedPBRMaterial && !bHasMultiSlotCharacterMat && !bUsingCustomBlenderMesh &&
+	    NumMats > 0)
 	{
 		if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(
 		        nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
 		{
 			const UMaterial* ParentMat = BaseMat->GetMaterial();
-			if (ParentMat && ParentMat->bUsedWithSkeletalMesh)
+			if (ParentMat && ParentMat->GetUsageByFlag(MATUSAGE_SkeletalMesh))
 			{
 				if (UMaterialInstanceDynamic* BodyMID = UMaterialInstanceDynamic::Create(BaseMat, this))
 				{
@@ -1911,6 +1976,121 @@ void ATributeCharacter::BuildFallbackSilhouetteMesh()
 	}
 }
 
+void ATributeCharacter::UpdateWeaponWallAvoidance(float DeltaSeconds)
+{
+	if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Unarmed || !GetWorld())
+	{
+		WallPullbackAlpha = FMath::FInterpTo(WallPullbackAlpha, 0.0f, DeltaSeconds, 12.0f);
+		WallPullbackOffsetCS = FVector::ZeroVector;
+		return;
+	}
+
+	const FWeaponGripManifestEntry* ManifestEntry = FWeaponGripManifest::FindEntry(EquippedWeaponId);
+	const float TraceReachCm = ManifestEntry ? ManifestEntry->ForwardReachCm : 72.0f;
+
+	FVector TraceStart = GetActorLocation() + FVector(0.0f, 0.0f, 36.0f);
+	FVector AimForward = GetActorForwardVector();
+	if (const USkeletalMeshComponent* SkelMesh = GetMesh())
+	{
+		if (SkelMesh->DoesSocketExist(FName(TEXT("spine_03"))))
+		{
+			TraceStart = SkelMesh->GetSocketLocation(FName(TEXT("spine_03")));
+		}
+	}
+	if (const AController* Ctrl = GetController())
+	{
+		AimForward = Ctrl->GetControlRotation().Vector().GetSafeNormal();
+	}
+
+	const FVector TraceEnd = TraceStart + AimForward * TraceReachCm;
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(WeaponWallPullback), false, this);
+	FHitResult HitResult;
+	const bool bBlocked =
+	    GetWorld()->SweepSingleByChannel(HitResult, TraceStart, TraceEnd, FQuat::Identity, ECC_Visibility,
+	                                     FCollisionShape::MakeSphere(4.0f), QueryParams);
+
+	float TargetAlpha = 0.0f;
+	if (bBlocked && TraceReachCm > KINDA_SMALL_NUMBER)
+	{
+		TargetAlpha = FMath::Clamp(1.0f - (HitResult.Distance / TraceReachCm), 0.0f, 1.0f);
+	}
+
+	WallPullbackAlpha = FMath::FInterpTo(WallPullbackAlpha, TargetAlpha, DeltaSeconds, 12.0f);
+
+	// Shift ik_hand_gun backward along -X (and slightly up/tucked on 2H_Polearm_Axe) while keeping TwoBoneIK locked.
+	const bool bIsPolearmOrAxe = (ManifestEntry && ManifestEntry->Archetype == TEXT("2H_Polearm_Axe")) ||
+	                             EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear ||
+	                             EquippedWeaponId == FName(TEXT("WPN_BattleAxe"));
+	WallPullbackOffsetCS = FVector(-28.0f * WallPullbackAlpha, bIsPolearmOrAxe ? (6.0f * WallPullbackAlpha) : 0.0f,
+	                               bIsPolearmOrAxe ? (12.0f * WallPullbackAlpha) : (3.0f * WallPullbackAlpha));
+}
+
+FVector ATributeCharacter::GetEquippedWeaponSecondaryGripWorldLocation() const
+{
+	// Blowgun: prefer WeaponGripManifest (-22.0 cm / 24.5 cm hand sep) over SM_WPN_Blowgun's stale -20.0 cm FBX socket.
+	if (EquippedWeaponId == FName(TEXT("WPN_Blowgun")))
+	{
+		if (const FWeaponGripManifestEntry* Entry = FWeaponGripManifest::FindEntry(EquippedWeaponId))
+		{
+			if (Entry->bHasSecondaryGrip && EquippedWeaponMesh)
+			{
+				return EquippedWeaponMesh->GetComponentTransform().TransformPosition(
+				    Entry->GripSecondaryInPrimaryUE5Cm);
+			}
+		}
+	}
+
+	if (EquippedWeaponStaticMesh && EquippedWeaponStaticMesh->GetStaticMesh())
+	{
+		if (EquippedWeaponStaticMesh->DoesSocketExist(FName(TEXT("Grip_Secondary"))))
+		{
+			return EquippedWeaponStaticMesh->GetSocketLocation(FName(TEXT("Grip_Secondary")));
+		}
+		if (EquippedWeaponStaticMesh->DoesSocketExist(FName(TEXT("SOCKET_Grip_Secondary"))))
+		{
+			return EquippedWeaponStaticMesh->GetSocketLocation(FName(TEXT("SOCKET_Grip_Secondary")));
+		}
+	}
+
+	if (const FWeaponGripManifestEntry* Entry = FWeaponGripManifest::FindEntry(EquippedWeaponId))
+	{
+		if (Entry->bHasSecondaryGrip && EquippedWeaponMesh)
+		{
+			FVector LocalOffset = Entry->GripSecondaryInPrimaryUE5Cm;
+			if (Entry->bHasDrawPull)
+			{
+				LocalOffset += Entry->DrawPullOffsetInPrimaryUE5Cm * GetBowDrawAlpha();
+			}
+			return EquippedWeaponMesh->GetComponentTransform().TransformPosition(LocalOffset);
+		}
+	}
+	return GetPolearmLeadHandWorldLocation();
+}
+
+FVector ATributeCharacter::GetEquippedWeaponAimRefWorldLocation() const
+{
+	if (EquippedWeaponStaticMesh && EquippedWeaponStaticMesh->GetStaticMesh())
+	{
+		if (EquippedWeaponStaticMesh->DoesSocketExist(FName(TEXT("Aim_Ref"))))
+		{
+			return EquippedWeaponStaticMesh->GetSocketLocation(FName(TEXT("Aim_Ref")));
+		}
+		if (EquippedWeaponStaticMesh->DoesSocketExist(FName(TEXT("SOCKET_Aim_Ref"))))
+		{
+			return EquippedWeaponStaticMesh->GetSocketLocation(FName(TEXT("SOCKET_Aim_Ref")));
+		}
+	}
+
+	if (const FWeaponGripManifestEntry* Entry = FWeaponGripManifest::FindEntry(EquippedWeaponId))
+	{
+		if (EquippedWeaponMesh)
+		{
+			return EquippedWeaponMesh->GetComponentTransform().TransformPosition(Entry->AimRefInPrimaryUE5Cm);
+		}
+	}
+	return GetActorLocation() + GetActorForwardVector() * 60.0f;
+}
+
 void ATributeCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -1925,6 +2105,8 @@ void ATributeCharacter::Tick(float DeltaSeconds)
 		}
 		return;
 	}
+
+	UpdateWeaponWallAvoidance(DeltaSeconds);
 
 	if (bIsMantling)
 	{
@@ -1966,6 +2148,18 @@ void ATributeCharacter::Tick(float DeltaSeconds)
 	if (ThrowAnimRemainingSeconds > 0.0f)
 	{
 		ThrowAnimRemainingSeconds = FMath::Max(0.0f, ThrowAnimRemainingSeconds - DeltaSeconds);
+	}
+	if (TrapDeployRemainingSeconds > 0.0f)
+	{
+		TrapDeployRemainingSeconds = FMath::Max(0.0f, TrapDeployRemainingSeconds - DeltaSeconds);
+	}
+	if (CombatRecoilAlpha > 0.0f)
+	{
+		CombatRecoilAlpha = FMath::FInterpTo(CombatRecoilAlpha, 0.0f, DeltaSeconds, 14.0f);
+		if (CombatRecoilAlpha < 0.005f)
+		{
+			CombatRecoilAlpha = 0.0f;
+		}
 	}
 
 	// Airborne opportunistic mantle catch when jump is held or buffered near a 60-210 cm ledge
@@ -3280,6 +3474,24 @@ void ATributeCharacter::OnPodiumLockedTagChanged(const FGameplayTag /*Tag*/, int
 
 void ATributeCharacter::HandleGameStateCountdownReleased()
 {
+	if (bIsAISimulatedTribute)
+	{
+		if (const UWorld* World = GetWorld())
+		{
+			if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
+			{
+				if (GS->GetMatchMode() == EMatchMode::ShowcaseTest)
+				{
+					if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+					{
+						MoveComp->StopMovementImmediately();
+						MoveComp->SetMovementMode(MOVE_None);
+					}
+					return;
+				}
+			}
+		}
+	}
 	ReleaseFromPodium();
 }
 
@@ -3882,11 +4094,11 @@ bool ATributeCharacter::CycleEquippedWeapon(int32 Delta)
 	}
 
 	static const FName CycleOrder[] = {
-	    FName(TEXT("WPN_CombatKnife")), FName(TEXT("WPN_HuntingSpear")), FName(TEXT("WPN_Hatchet")),
-	    FName(TEXT("WPN_Machete")),     FName(TEXT("WPN_RecurveBow")),   FName(TEXT("WPN_ImprovisedSling")),
-	    FName(TEXT("WPN_Sickle")),      FName(TEXT("WPN_ArenaSword")),   FName(TEXT("WPN_Trident")),
-	    FName(TEXT("WPN_BattleAxe")),   FName(TEXT("WPN_SpikedMace")),   FName(TEXT("WPN_Slingshot")),
-	    FName(TEXT("WPN_Blowgun")),
+	    FName(TEXT("WPN_CombatKnife")),     FName(TEXT("WPN_ThrowingKnife")), FName(TEXT("WPN_HuntingSpear")),
+	    FName(TEXT("WPN_Hatchet")),         FName(TEXT("WPN_Machete")),       FName(TEXT("WPN_RecurveBow")),
+	    FName(TEXT("WPN_ImprovisedSling")), FName(TEXT("WPN_Sickle")),        FName(TEXT("WPN_ArenaSword")),
+	    FName(TEXT("WPN_Trident")),         FName(TEXT("WPN_BattleAxe")),     FName(TEXT("WPN_SpikedMace")),
+	    FName(TEXT("WPN_Slingshot")),       FName(TEXT("WPN_Blowgun")),
 	};
 	constexpr int32 NumWeapons = UE_ARRAY_COUNT(CycleOrder);
 
@@ -4149,6 +4361,7 @@ AWireSnareTrapActor* ATributeCharacter::DeployWireSnareTrap(FName ItemId)
 	Trap->FinishSpawning(SpawnXform);
 	Trap->InitializeTrap(this, AWireSnareTrapActor::DefaultArmDelaySeconds, EffectiveDamage, EffectiveBleed,
 	                     AWireSnareTrapActor::DefaultSnareRootDurationSeconds);
+	NotifyTrapDeployStarted();
 
 	if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
 	{
@@ -4488,9 +4701,14 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 	FVector BaseRelLoc(32.0f, 24.0f, 24.0f);
 	FRotator BaseRelRot(0.0f, 0.0f, 0.0f);
 
-	const bool bUseLeftBowHand = (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow);
-	const FName PreferredSocket = bUseLeftBowHand ? FName(TEXT("weapon_l")) : FName(TEXT("weapon_r"));
+	const FWeaponGripManifestEntry* ManifestEntry = FWeaponGripManifest::FindEntry(EquippedWeaponId);
+	const bool bUseLeftBowHand = ManifestEntry ? (ManifestEntry->AttachSocket == FName(TEXT("weapon_l")))
+	                                           : (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow ||
+	                                              EquippedWeaponId == FName(TEXT("WPN_Slingshot")));
+	const FName PreferredSocket = ManifestEntry ? ManifestEntry->AttachSocket
+	                                            : (bUseLeftBowHand ? FName(TEXT("weapon_l")) : FName(TEXT("weapon_r")));
 	const FName FallbackHandBone = bUseLeftBowHand ? FName(TEXT("hand_l")) : FName(TEXT("hand_r"));
+	bUsingManifestWeaponSocket = false;
 
 	if (USkeletalMeshComponent* SkelMesh = GetMesh())
 	{
@@ -4502,6 +4720,7 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 				AttachSocket = PreferredSocket;
 				BaseRelLoc = FVector::ZeroVector;
 				BaseRelRot = FRotator::ZeroRotator;
+				bUsingManifestWeaponSocket = true;
 			}
 			else if (SkelMesh->GetBoneIndex(FallbackHandBone) != INDEX_NONE)
 			{
@@ -4521,32 +4740,46 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 				{
 					// On UE5 TutorialTPP hand_r (left-handed): -X = fingers/forward, +Z = thumb/up, +Y = palm hollow.
 					// Measured palm hollow center is (-8.5, +4.2, 0.0) cm so every weapon grip sits inside the palm.
-					const bool bHeldLikeSpear = (EquippedWeaponId == FName(TEXT("WPN_Blowgun")) ||
-					                             EquippedWeaponId == FName(TEXT("WPN_Slingshot")));
-					if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear || bHeldLikeSpear)
+					if (EquippedWeaponId == FName(TEXT("WPN_Blowgun")))
 					{
-						// Two-handed spear / trident shaft seated inside right rear palm, extending forward through
-						// left palm.
-						BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
+						// Bamboo blowgun held level along right hand fingers (-X forward, +Z sight up).
+						BaseRelLoc = FVector(-8.0f, 3.8f, 0.0f);
 						BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-1.0f, 0.0f, 0.0f), FVector(0.0f, 0.0f, 1.0f))
 						                 .Rotator();
+					}
+					else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
+					{
+						// Two-handed spear / trident shaft seated inside right rear palm, angled slightly forward-up
+						// toward the lead hand (~44 cm ahead along +X).
+						BaseRelLoc = FVector(-7.2f, 3.6f, 0.5f);
+						BaseRelRot =
+						    FRotationMatrix::MakeFromXZ(FVector(-0.96f, 0.0f, 0.28f), FVector(0.28f, 0.0f, 0.96f))
+						        .Rotator();
 					}
 					else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Hatchet)
 					{
 						const bool bIsMachete = (EquippedWeaponId == FName(TEXT("WPN_Machete")));
-						if (bIsMachete)
+						const bool bIsBattleAxe = (EquippedWeaponId == FName(TEXT("WPN_BattleAxe")));
+						if (bIsBattleAxe)
+						{
+							// Two-handed diagonal Battle Axe carry across torso (hand_r upper wrap, hand_l lower haft)
+							BaseRelLoc = FVector(-7.5f, 3.8f, 0.0f);
+							BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-0.78f, 0.25f, 0.57f).GetSafeNormal(),
+							                                         FVector(0.57f, 0.0f, 0.82f).GetSafeNormal())
+							                 .Rotator();
+						}
+						else if (bIsMachete)
 						{
 							// Machete gripped inside palm, heavy blade angled forward-up (~31 deg)
-							BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
+							BaseRelLoc = FVector(-7.5f, 3.8f, 0.0f);
 							BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-0.52f, 0.0f, 0.854f),
 							                                         FVector(-0.854f, 0.0f, -0.52f))
 							                 .Rotator();
 						}
 						else
 						{
-							// Hatchet / BattleAxe / SpikedMace / ArenaSword handle seated inside palm rising along
-							// thumb (+Z)
-							BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
+							// Hatchet / SpikedMace / ArenaSword handle seated inside palm rising along thumb (+Z)
+							BaseRelLoc = FVector(-7.5f, 3.8f, 0.0f);
 							BaseRelRot = FRotationMatrix::MakeFromXZ(FVector(-0.32f, 0.0f, 0.947f),
 							                                         FVector(-0.947f, 0.0f, -0.32f))
 							                 .Rotator();
@@ -4554,11 +4787,12 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 					}
 					else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling)
 					{
-						// Leather sling cords & pouch trailing cleanly out of right palm grip
+						// Cooked SM_WPN_ImprovisedSling has its finger loop at +X and leather pouch at -X (-31.2 cm).
+						// Orient weapon +X inward/forward so the cords & pouch (-X) trail outward (-Y) and backward
+						// (+X).
 						BaseRelLoc = FVector(-8.5f, 4.2f, 0.0f);
-						BaseRelRot =
-						    FRotationMatrix::MakeFromXZ(FVector(-0.92f, 0.0f, -0.39f), FVector(-0.39f, 0.0f, 0.92f))
-						        .Rotator();
+						const FVector LoopDir = FVector(-0.55f, 0.78f, 0.30f).GetSafeNormal();
+						BaseRelRot = FRotationMatrix::MakeFromXZ(LoopDir, FVector(0.0f, 0.0f, 1.0f)).Rotator();
 					}
 					else
 					{
@@ -4665,9 +4899,55 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 		AppendFallbackBox(WeaponDynMesh, FVector3d(26.0, 0.0, 0.0), FVector3d(13.0, 1.4, 2.2), SteelC, 0);
 	}
 
-	// Prefer the cooked Blender mesh (/Game/Cornucopia/Weapons/SM_*, grip origin at (0,0,0)); the procedural silhouette
-	// built above remains the automatic fallback when the asset is not staged.
-	UStaticMesh* CookedWeaponMesh = CornucopiaWeaponAssets::TryLoadCookedStaticMesh(EquippedWeaponId);
+	// Prefer cooked Skeletal Mesh weapons first (e.g. SK_WPN_RecurveBow with 'BowDraw' morph target & real string);
+	// fall back to cooked StaticMesh (/Game/Cornucopia/Weapons/SM_*), then procedural silhouette.
+	USkeletalMesh* CookedSkeletalWeapon = CornucopiaWeaponAssets::TryLoadCookedSkeletalMesh(EquippedWeaponId);
+	UStaticMesh* CookedWeaponMesh =
+	    CookedSkeletalWeapon ? nullptr : CornucopiaWeaponAssets::TryLoadCookedStaticMesh(EquippedWeaponId);
+	if (CookedSkeletalWeapon)
+	{
+		if (!EquippedWeaponSkeletalMesh)
+		{
+			EquippedWeaponSkeletalMesh =
+			    NewObject<USkeletalMeshComponent>(this, TEXT("EquippedWeaponSkeletalMesh_Runtime"));
+			EquippedWeaponSkeletalMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			EquippedWeaponSkeletalMesh->SetGenerateOverlapEvents(false);
+			EquippedWeaponSkeletalMesh->SetCanEverAffectNavigation(false);
+			EquippedWeaponSkeletalMesh->SetCastShadow(true);
+			EquippedWeaponSkeletalMesh->PrimaryComponentTick.bCanEverTick = true;
+			EquippedWeaponSkeletalMesh->VisibilityBasedAnimTickOption =
+			    EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			EquippedWeaponSkeletalMesh->RegisterComponent();
+		}
+		EquippedWeaponSkeletalMesh->AttachToComponent(EquippedWeaponMesh,
+		                                              FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		const FVector SkelRelLoc = (bUsingManifestWeaponSocket && ManifestEntry)
+		                               ? ManifestEntry->GripPrimaryAttachOffsetInvUE5Cm
+		                               : FVector::ZeroVector;
+		const FRotator SkelRelRot = FRotator::ZeroRotator;
+		EquippedWeaponStaticMeshBaseLoc = SkelRelLoc;
+		EquippedWeaponStaticMeshBaseRot = SkelRelRot;
+		EquippedWeaponSkeletalMesh->SetRelativeLocationAndRotation(SkelRelLoc, SkelRelRot);
+		EquippedWeaponSkeletalMesh->SetSkeletalMesh(CookedSkeletalWeapon);
+		EquippedWeaponSkeletalMesh->SetVisibility(true);
+
+		// Suppress legacy static weapon mesh & procedural silhouette whenever skeletal weapon is hydrated
+		if (EquippedWeaponStaticMesh)
+		{
+			EquippedWeaponStaticMesh->SetStaticMesh(nullptr);
+			EquippedWeaponStaticMesh->SetVisibility(false);
+		}
+		WeaponDynMesh = UE::Geometry::FDynamicMesh3();
+	}
+	else
+	{
+		if (EquippedWeaponSkeletalMesh)
+		{
+			EquippedWeaponSkeletalMesh->SetSkeletalMesh(nullptr);
+			EquippedWeaponSkeletalMesh->SetVisibility(false);
+		}
+	}
+
 	if (CookedWeaponMesh)
 	{
 		if (!EquippedWeaponStaticMesh)
@@ -4690,21 +4970,73 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 		// forward.
 		FVector MeshRelLoc = FVector::ZeroVector;
 		FRotator MeshRelRot = FRotator::ZeroRotator;
-		if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
+		if (bUsingManifestWeaponSocket && ManifestEntry)
 		{
-			MeshRelLoc = FVector(26.0f, 0.0f, 0.0f);
+			// Phase 2/3/6: weapon_r / weapon_l socket axes match WeaponGripManifest.json 1:1 -> zero rotation hacks.
+			MeshRelLoc = ManifestEntry->GripPrimaryAttachOffsetInvUE5Cm;
+			MeshRelRot = FRotator::ZeroRotator;
 		}
-		else if (EquippedWeaponId == FName(TEXT("WPN_Hatchet")) || EquippedWeaponId == FName(TEXT("WPN_BattleAxe")) ||
-		         EquippedWeaponId == FName(TEXT("WPN_Machete")) || EquippedWeaponId == FName(TEXT("WPN_ArenaSword")) ||
-		         EquippedWeaponId == FName(TEXT("WPN_Sickle")) || EquippedWeaponId == FName(TEXT("WPN_CombatKnife")) ||
-		         EquippedWeaponId == FName(TEXT("WPN_ThrowingKnife")))
+		else if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
+		{
+			MeshRelLoc = FVector(16.0f, 0.0f, 0.0f);
+		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_SpikedMace")))
+		{
+			// SpikedMace leather wrap spans x = [-22, -1] cm (center -11.5); shift +11.5 cm so palm grips the wrap.
+			MeshRelLoc = FVector(11.5f, 0.0f, 0.0f);
+			MeshRelRot = FRotator(0.0f, 0.0f, -90.0f);
+		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_Machete")))
+		{
+			// Machete riveted wood grip spans x = [-12, +1] cm (center -5.5); +90 deg Roll faces cutting edge forward.
+			MeshRelLoc = FVector(5.5f, 0.0f, 0.0f);
+			MeshRelRot = FRotator(0.0f, 0.0f, 90.0f);
+		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_Hatchet")))
+		{
+			// Hatchet bit extends along +Y in Blender; +90 deg Roll flips it 180 deg around shaft (+X) so edge faces
+			// forward.
+			MeshRelRot = FRotator(0.0f, 0.0f, 90.0f);
+		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_Sickle")))
+		{
+			// Sickle leather-wrapped wood grip spans x = [-16, -4] cm (center -10); shift +10 cm off the metal ferrule.
+			MeshRelLoc = FVector(10.0f, 0.0f, 0.0f);
+			MeshRelRot = FRotator(0.0f, 0.0f, -90.0f);
+		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_BattleAxe")))
+		{
+			// Two-handed carry: hand_r grips upper wrap (+12 cm), leaving lower haft cleanly reachable for hand_l IK.
+			MeshRelLoc = FVector(12.0f, 0.0f, 0.0f);
+			MeshRelRot = FRotator(0.0f, 0.0f, -90.0f);
+		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_ThrowingKnife")))
+		{
+			MeshRelLoc = FVector(4.0f, 0.0f, 0.0f);
+			MeshRelRot = FRotator(0.0f, 0.0f, -90.0f);
+		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_ArenaSword")))
+		{
+			// Subtle 22 deg cant so the blade flat catches light cleanly instead of disappearing edge-on from front.
+			MeshRelRot = FRotator(0.0f, 0.0f, -68.0f);
+		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_CombatKnife")))
 		{
 			MeshRelRot = FRotator(0.0f, 0.0f, -90.0f);
 		}
+		else if (EquippedWeaponId == FName(TEXT("WPN_Blowgun")))
+		{
+			// Blowgun tube spans x=[-61.5, +60.0] cm; shift +34 cm so right hand holds rear third and mouthpiece
+			// reaches lips.
+			MeshRelLoc = FVector(34.0f, 0.0f, 0.0f);
+		}
 		else if (EquippedWeaponId == FName(TEXT("WPN_Slingshot")))
 		{
-			MeshRelLoc = FVector(0.0f, 0.0f, -2.0f);
+			// Slingshot leather grip wrap spans z=[-8, -1] cm (center -4.5); shift +4.5 cm into hand_l palm.
+			MeshRelLoc = FVector(0.0f, 0.0f, 4.5f);
 		}
+		EquippedWeaponStaticMeshBaseLoc = MeshRelLoc;
+		EquippedWeaponStaticMeshBaseRot = MeshRelRot;
 		EquippedWeaponStaticMesh->SetRelativeLocationAndRotation(MeshRelLoc, MeshRelRot);
 		EquippedWeaponStaticMesh->SetStaticMesh(CookedWeaponMesh);
 		EquippedWeaponStaticMesh->SetVisibility(true);
@@ -4757,24 +5089,40 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 	// Create/clean up dynamic bowstring & nocked arrow visual children for RecurveBow
 	if (EquippedWeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow)
 	{
-		if (!BowStringMesh)
+		const bool bHasSkeletalBow =
+		    (EquippedWeaponSkeletalMesh && EquippedWeaponSkeletalMesh->GetSkeletalMeshAsset() != nullptr &&
+		     EquippedWeaponSkeletalMesh->IsVisible());
+		if (bHasSkeletalBow)
 		{
-			BowStringMesh = NewObject<UDynamicMeshComponent>(this, TEXT("BowStringMesh_Runtime"));
-			BowStringMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			BowStringMesh->SetGenerateOverlapEvents(false);
-			BowStringMesh->SetCanEverAffectNavigation(false);
-			BowStringMesh->SetCastShadow(false);
-			BowStringMesh->PrimaryComponentTick.bCanEverTick = false;
-			BowStringMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
-			BowStringMesh->RegisterComponent();
-			BowStringMesh->SetComponentTickEnabled(false);
+			// Skeletal bow carries its own flexing limbs + V-string driven by 'BowDraw' morph; suppress legacy
+			// BowStringMesh
+			if (BowStringMesh)
+			{
+				BowStringMesh->SetVisibility(false);
+			}
 		}
-		BowStringMesh->AttachToComponent(EquippedWeaponMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-		BowStringMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
-		BowStringMesh->SetVisibility(true);
-		if (EquippedWeaponMaterials.IsValidIndex(0) && EquippedWeaponMaterials[0])
+		else
 		{
-			BowStringMesh->SetMaterial(0, EquippedWeaponMaterials[0]);
+			if (!BowStringMesh)
+			{
+				BowStringMesh = NewObject<UDynamicMeshComponent>(this, TEXT("BowStringMesh_Runtime"));
+				BowStringMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				BowStringMesh->SetGenerateOverlapEvents(false);
+				BowStringMesh->SetCanEverAffectNavigation(false);
+				BowStringMesh->SetCastShadow(false);
+				BowStringMesh->PrimaryComponentTick.bCanEverTick = false;
+				BowStringMesh->PrimaryComponentTick.bStartWithTickEnabled = false;
+				BowStringMesh->RegisterComponent();
+				BowStringMesh->SetComponentTickEnabled(false);
+			}
+			BowStringMesh->AttachToComponent(EquippedWeaponMesh,
+			                                 FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+			BowStringMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+			BowStringMesh->SetVisibility(true);
+			if (EquippedWeaponMaterials.IsValidIndex(0) && EquippedWeaponMaterials[0])
+			{
+				BowStringMesh->SetMaterial(0, EquippedWeaponMaterials[0]);
+			}
 		}
 
 		if (!DrawnArrowMesh)
@@ -4796,11 +5144,11 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 			ArrowDynMesh.Attributes()->EnablePrimaryColors();
 			ArrowDynMesh.Attributes()->EnableMaterialID();
 
-			const FVector4f FletchC(0.92f, 0.22f, 0.16f, 1.0f);
-			AppendFallbackBox(ArrowDynMesh, FVector3d(34.0, 0.0, 0.0), FVector3d(34.0, 0.65, 0.65), WoodC, 1);
-			AppendFallbackBox(ArrowDynMesh, FVector3d(7.5, 0.0, 0.0), FVector3d(6.5, 3.0, 0.45), FletchC, 2);
-			AppendFallbackBox(ArrowDynMesh, FVector3d(7.5, 0.0, 0.0), FVector3d(6.5, 0.45, 3.0), FletchC, 2);
-			AppendFallbackBox(ArrowDynMesh, FVector3d(72.0, 0.0, 0.0), FVector3d(5.5, 2.2, 0.75), SteelC, 0);
+			const FVector4f FletchC(0.62f, 0.16f, 0.12f, 1.0f);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(34.0, 0.0, 0.0), FVector3d(34.0, 0.55, 0.55), WoodC, 1);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(6.0, 0.0, 0.0), FVector3d(4.2, 1.25, 0.16), FletchC, 2);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(6.0, 0.0, 0.0), FVector3d(4.2, 0.16, 1.25), FletchC, 2);
+			AppendFallbackBox(ArrowDynMesh, FVector3d(72.0, 0.0, 0.0), FVector3d(4.8, 1.65, 0.55), SteelC, 0);
 			DrawnArrowMesh->SetMesh(MoveTemp(ArrowDynMesh));
 
 			DrawnArrowMaterials.Reset();
@@ -4809,7 +5157,7 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 			const FLinearColor ArrowColors[3] = {
 			    FLinearColor(0.86f, 0.88f, 0.92f, 1.0f), // 0: Steel broadhead
 			    FLinearColor(0.38f, 0.22f, 0.11f, 1.0f), // 1: Hardwood shaft
-			    FLinearColor(0.92f, 0.20f, 0.14f, 1.0f), // 2: Crimson fletching
+			    FLinearColor(0.62f, 0.16f, 0.12f, 1.0f), // 2: Muted crimson fletching
 			};
 			for (int32 Slot = 0; Slot < 3; ++Slot)
 			{
@@ -4822,8 +5170,9 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 				DrawnArrowMaterials.Add(MID);
 			}
 		}
+		// Attach in EquippedWeaponMesh space so arrow rear nock tracks GetBowStringNockWorldLocation() 1:1
 		DrawnArrowMesh->AttachToComponent(EquippedWeaponMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-		DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(-5.8f, 2.0f, 4.0f), FRotator::ZeroRotator);
+		DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(1.7f, 0.6f, 8.4f), FRotator::ZeroRotator);
 		DrawnArrowMesh->SetVisibility(false);
 
 		LastBowStringDrawAlpha = -1.0f;
@@ -4858,6 +5207,11 @@ void ATributeCharacter::DestroyEquippedWeaponVisual()
 		DrawnArrowMesh->DestroyComponent();
 		DrawnArrowMesh = nullptr;
 	}
+	if (EquippedWeaponSkeletalMesh)
+	{
+		EquippedWeaponSkeletalMesh->DestroyComponent();
+		EquippedWeaponSkeletalMesh = nullptr;
+	}
 	if (EquippedWeaponStaticMesh)
 	{
 		EquippedWeaponStaticMesh->DestroyComponent();
@@ -4875,9 +5229,34 @@ void ATributeCharacter::DestroyEquippedWeaponVisual()
 
 void ATributeCharacter::UpdateBowStringAndArrowVisual(float DrawAlpha, bool bShowNockedArrow)
 {
-	const float ClampedDraw = FMath::Clamp(DrawAlpha, 0.0f, 1.0f);
-	const double RestStringX = -5.8;
-	const double PulledStringX = FMath::Lerp(RestStringX, -44.0, static_cast<double>(ClampedDraw));
+	const float ClampedDraw = FMath::Clamp(DrawAlpha, -0.18f, 1.0f);
+	const bool bHasSkeletalBow =
+	    (EquippedWeaponSkeletalMesh && EquippedWeaponSkeletalMesh->GetSkeletalMeshAsset() != nullptr &&
+	     EquippedWeaponSkeletalMesh->IsVisible());
+	if (bHasSkeletalBow)
+	{
+		const float MorphAlpha = FMath::Clamp(ClampedDraw, 0.0f, 1.0f);
+		EquippedWeaponSkeletalMesh->SetMorphTarget(FName(TEXT("BowDraw")), MorphAlpha);
+		if (BowStringMesh)
+		{
+			BowStringMesh->SetVisibility(false);
+		}
+		if (DrawnArrowMesh)
+		{
+			DrawnArrowMesh->SetVisibility(bShowNockedArrow);
+			if (bShowNockedArrow)
+			{
+				// Track GetBowStringNockWorldLocation() 1:1 along EquippedWeaponMesh -X (brace 1.7 -> full draw -40.0)
+				const float NockPullX = FMath::Lerp(1.7f, -40.0f, MorphAlpha);
+				DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(NockPullX, 0.6f, 8.4f), FRotator::ZeroRotator);
+			}
+		}
+		return;
+	}
+
+	// Legacy static/procedural bow fallback: horn nock anchors at (+1.7, 0.0, +-63.9), arrow shelf Z=8.4.
+	const double RestStringX = 1.7;
+	const double PulledStringX = FMath::Lerp(RestStringX, -40.0, static_cast<double>(ClampedDraw));
 
 	if (BowStringMesh && FMath::Abs(ClampedDraw - LastBowStringDrawAlpha) > 0.008f)
 	{
@@ -4889,9 +5268,9 @@ void ATributeCharacter::UpdateBowStringAndArrowVisual(float DrawAlpha, bool bSho
 		StringMesh.Attributes()->EnableMaterialID();
 
 		const FVector4f StringC(0.88f, 0.86f, 0.82f, 1.0f);
-		const FVector3d TopNock(RestStringX, 0.0, 62.0);
-		const FVector3d BotNock(RestStringX, 0.0, -62.0);
-		const FVector3d NockCenter(PulledStringX, 0.0, 4.0);
+		const FVector3d TopNock(RestStringX, 0.0, 63.9);
+		const FVector3d BotNock(RestStringX, 0.0, -63.9);
+		const FVector3d NockCenter(PulledStringX, 0.0, 8.4);
 
 		AppendOrientedBeamXZ(StringMesh, TopNock, NockCenter, 0.32, 0.32, 0.32, 0.32, StringC, 0);
 		AppendOrientedBeamXZ(StringMesh, NockCenter, BotNock, 0.32, 0.32, 0.32, 0.32, StringC, 0);
@@ -4907,8 +5286,8 @@ void ATributeCharacter::UpdateBowStringAndArrowVisual(float DrawAlpha, bool bSho
 		DrawnArrowMesh->SetVisibility(bShowNockedArrow);
 		if (bShowNockedArrow)
 		{
-			// Rear nock (arrow local X=0) rides directly on PulledStringX, resting cleanly on the riser arrow shelf
-			DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(static_cast<float>(PulledStringX), 2.0f, 4.0f),
+			// Rear nock (arrow local X=0) rides directly on PulledStringX, resting cleanly on the bronze arrow shelf.
+			DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(static_cast<float>(PulledStringX), 0.6f, 8.4f),
 			                                               FRotator::ZeroRotator);
 		}
 	}
@@ -4926,13 +5305,56 @@ void ATributeCharacter::UpdateWeaponVisualPose(float DeltaSeconds)
 	{
 		const bool bDrawing = IsBowDrawing() && !bIsDead;
 		const bool bHasArrow = (GetAmmoCount(FName(TEXT("AMMO_Arrow"))) > 0);
-		const float VisualDrawAlpha = bDrawing ? FMath::Clamp(0.08f + GetBowDrawAlpha() * 0.92f, 0.0f, 1.0f) : 0.0f;
+		float VisualDrawAlpha = 0.0f;
+		if (bDrawing)
+		{
+			VisualDrawAlpha = FMath::Clamp(0.08f + GetBowDrawAlpha() * 0.92f, 0.0f, 1.0f);
+		}
+		else if (BowReleaseFollowThroughRemaining > 0.0f)
+		{
+			const float ElapsedSinceRelease =
+			    FMath::Max(0.0f, BowReleaseFollowThroughSeconds - BowReleaseFollowThroughRemaining);
+			VisualDrawAlpha =
+			    FMath::Exp(-11.0f * ElapsedSinceRelease) * FMath::Sin(ElapsedSinceRelease * 48.0f) * 0.24f;
+		}
 		UpdateBowStringAndArrowVisual(VisualDrawAlpha, bDrawing && bHasArrow);
 	}
 
-	// Only drive procedural relative swing/guard offsets when attached to fallback/root (no skeletal animation socket)
+	// Drive procedural ranged recoil on socket-attached cooked meshes, then return (swing/guard driven by skeletal
+	// anim).
 	if (EquippedWeaponMesh->GetAttachSocketName() != NAME_None)
 	{
+		USceneComponent* ActiveWeaponComp = (EquippedWeaponSkeletalMesh && EquippedWeaponSkeletalMesh->IsVisible())
+		                                        ? static_cast<USceneComponent*>(EquippedWeaponSkeletalMesh)
+		                                        : ((EquippedWeaponStaticMesh && EquippedWeaponStaticMesh->IsVisible())
+		                                               ? static_cast<USceneComponent*>(EquippedWeaponStaticMesh)
+		                                               : nullptr);
+		if (ActiveWeaponComp)
+		{
+			const ECornucopiaAnimWeaponGroup Group = ResolveAnimWeaponGroup();
+			const bool bIsRanged =
+			    (Group == ECornucopiaAnimWeaponGroup::RecurveBow || Group == ECornucopiaAnimWeaponGroup::Blowgun ||
+			     Group == ECornucopiaAnimWeaponGroup::Slingshot || Group == ECornucopiaAnimWeaponGroup::Sling);
+			FVector RecoilLocOffset = FVector::ZeroVector;
+			FRotator RecoilRotOffset = FRotator::ZeroRotator;
+			if (bIsRanged)
+			{
+				const float RecoilAlpha = FMath::Max(GetBowReleaseAlpha(), GetCombatRecoilAlpha());
+				if (RecoilAlpha > KINDA_SMALL_NUMBER)
+				{
+					const float KickCm = (Group == ECornucopiaAnimWeaponGroup::RecurveBow) ? 3.5f : 2.5f;
+					const float PitchDeg = (Group == ECornucopiaAnimWeaponGroup::Blowgun) ? 4.0f : 7.5f;
+					RecoilLocOffset = FVector(-KickCm * RecoilAlpha, 0.0f, 0.8f * RecoilAlpha);
+					RecoilRotOffset = FRotator(PitchDeg * RecoilAlpha, 0.0f, 0.0f);
+				}
+			}
+			const FVector DesiredLoc = EquippedWeaponStaticMeshBaseLoc + RecoilLocOffset;
+			const FRotator DesiredRot = EquippedWeaponStaticMeshBaseRot + RecoilRotOffset;
+			ActiveWeaponComp->SetRelativeLocation(
+			    FMath::VInterpTo(ActiveWeaponComp->GetRelativeLocation(), DesiredLoc, DeltaSeconds, 32.0f));
+			ActiveWeaponComp->SetRelativeRotation(
+			    FMath::RInterpTo(ActiveWeaponComp->GetRelativeRotation(), DesiredRot, DeltaSeconds, 32.0f));
+		}
 		return;
 	}
 
@@ -5124,6 +5546,17 @@ void ATributeCharacter::NotifyThrowWeaponStarted(float WindupSec, float Recovery
 	ThrowAnimRemainingSeconds = ThrowAnimTotalSeconds;
 }
 
+void ATributeCharacter::NotifyTrapDeployStarted(float DurationSeconds)
+{
+	TrapDeployTotalSeconds = FMath::Max(0.10f, DurationSeconds);
+	TrapDeployRemainingSeconds = TrapDeployTotalSeconds;
+}
+
+void ATributeCharacter::NotifyCombatRecoil(float Intensity)
+{
+	CombatRecoilAlpha = FMath::Clamp(FMath::Max(CombatRecoilAlpha, Intensity), 0.0f, 1.0f);
+}
+
 void ATributeCharacter::BeginMeleeAimAlignment(float DurationSeconds)
 {
 	if (bIsDead || IsPodiumLocked())
@@ -5150,7 +5583,7 @@ void ATributeCharacter::FinalizeMeleeAimAlignment()
 		return;
 	}
 
-	if (IsPlayerControlled() && GetController())
+	if (GetController())
 	{
 		TargetMeleeAimYaw = static_cast<float>(GetBaseAimRotation().Yaw);
 	}
@@ -5178,8 +5611,8 @@ void ATributeCharacter::UpdateMeleeAimAlignment(float DeltaSeconds)
 		return;
 	}
 
-	// Keep tracking live player camera yaw during Startup windup so micro-aim corrections land cleanly on strike.
-	if (IsPlayerControlled() && GetController() && GetMeleeAttackPhase() == EMeleeAttackPhase::Startup)
+	// Keep tracking live controller aim yaw (player camera or AI focus) during Startup windup.
+	if (GetController() && GetMeleeAttackPhase() == EMeleeAttackPhase::Startup)
 	{
 		TargetMeleeAimYaw = static_cast<float>(GetBaseAimRotation().Yaw);
 	}
@@ -5313,7 +5746,156 @@ float ATributeCharacter::GetBowReleaseAlpha() const
 	{
 		return 0.0f;
 	}
-	return FMath::Clamp(BowReleaseFollowThroughRemaining / BowReleaseFollowThroughSeconds, 0.0f, 1.0f);
+	const float LinearAlpha =
+	    FMath::Clamp(BowReleaseFollowThroughRemaining / BowReleaseFollowThroughSeconds, 0.0f, 1.0f);
+	return FMath::InterpEaseIn(0.0f, 1.0f, LinearAlpha, 1.6f);
+}
+
+ECornucopiaAnimWeaponGroup ATributeCharacter::ResolveAnimWeaponGroup() const
+{
+	if (EquippedWeaponId == FName(TEXT("WPN_CombatKnife")) || EquippedWeaponId == FName(TEXT("WPN_ArenaSword")) ||
+	    EquippedWeaponId == FName(TEXT("WPN_Sickle")))
+	{
+		return ECornucopiaAnimWeaponGroup::LightMelee;
+	}
+	if (EquippedWeaponId == FName(TEXT("WPN_Machete")) || EquippedWeaponId == FName(TEXT("WPN_Hatchet")) ||
+	    EquippedWeaponId == FName(TEXT("WPN_BattleAxe")) || EquippedWeaponId == FName(TEXT("WPN_SpikedMace")))
+	{
+		return ECornucopiaAnimWeaponGroup::HeavyMelee;
+	}
+	if (EquippedWeaponId == FName(TEXT("WPN_HuntingSpear")) || EquippedWeaponId == FName(TEXT("WPN_ImprovisedSpear")) ||
+	    EquippedWeaponId == FName(TEXT("WPN_Trident")) || EquippedWeaponArchetype == ECornucopiaWeaponArchetype::Spear)
+	{
+		return ECornucopiaAnimWeaponGroup::Polearm;
+	}
+	if (EquippedWeaponId == FName(TEXT("WPN_ThrowingKnife")))
+	{
+		return ECornucopiaAnimWeaponGroup::ThrownKnife;
+	}
+	if (EquippedWeaponId == FName(TEXT("WPN_RecurveBow")) ||
+	    EquippedWeaponArchetype == ECornucopiaWeaponArchetype::RecurveBow)
+	{
+		return ECornucopiaAnimWeaponGroup::RecurveBow;
+	}
+	if (EquippedWeaponId == FName(TEXT("WPN_Blowgun")))
+	{
+		return ECornucopiaAnimWeaponGroup::Blowgun;
+	}
+	if (EquippedWeaponId == FName(TEXT("WPN_Slingshot")))
+	{
+		return ECornucopiaAnimWeaponGroup::Slingshot;
+	}
+	if (EquippedWeaponId == FName(TEXT("WPN_ImprovisedSling")) ||
+	    EquippedWeaponArchetype == ECornucopiaWeaponArchetype::ImprovisedSling)
+	{
+		return ECornucopiaAnimWeaponGroup::Sling;
+	}
+	if (EquippedWeaponId == FName(TEXT("TRAP_Snare")))
+	{
+		return ECornucopiaAnimWeaponGroup::SnareTrap;
+	}
+
+	switch (EquippedWeaponArchetype)
+	{
+	case ECornucopiaWeaponArchetype::CombatKnife:
+		return ECornucopiaAnimWeaponGroup::LightMelee;
+	case ECornucopiaWeaponArchetype::Hatchet:
+		return ECornucopiaAnimWeaponGroup::HeavyMelee;
+	case ECornucopiaWeaponArchetype::Unarmed:
+	default:
+		return ECornucopiaAnimWeaponGroup::Unarmed;
+	}
+}
+
+EMeleeAnimStyle ATributeCharacter::ResolveMeleeAnimStyle() const
+{
+	switch (ResolveAnimWeaponGroup())
+	{
+	case ECornucopiaAnimWeaponGroup::LightMelee:
+		return EMeleeAnimStyle::LightSlash;
+	case ECornucopiaAnimWeaponGroup::HeavyMelee:
+		return EMeleeAnimStyle::HeavyChop;
+	case ECornucopiaAnimWeaponGroup::Polearm:
+		return EMeleeAnimStyle::PolearmThrust;
+	case ECornucopiaAnimWeaponGroup::Unarmed:
+	default:
+		return EMeleeAnimStyle::Unarmed;
+	}
+}
+
+ERangedAnimState ATributeCharacter::GetRangedAnimState() const
+{
+	if (ActiveBowAbility.IsValid())
+	{
+		return ActiveBowAbility->GetRangedAnimState();
+	}
+	if (BowReleaseFollowThroughRemaining > 0.0f)
+	{
+		return (BowReleaseFollowThroughRemaining > BowReleaseFollowThroughSeconds * 0.55f)
+		           ? ERangedAnimState::ReleaseSnap
+		           : ERangedAnimState::Recover;
+	}
+	return ERangedAnimState::Idle;
+}
+
+float ATributeCharacter::GetRangedHoldTimeSeconds() const
+{
+	return ActiveBowAbility.IsValid() ? ActiveBowAbility->GetFullDrawHoldSeconds() : 0.0f;
+}
+
+FVector ATributeCharacter::GetBowStringNockWorldLocation() const
+{
+	const float VisualDrawAlpha = IsBowDrawing() ? FMath::Clamp(0.08f + GetBowDrawAlpha() * 0.92f, 0.0f, 1.0f) : 0.0f;
+	FVector LocalNock;
+	if (EquippedWeaponId == FName(TEXT("WPN_Slingshot")))
+	{
+		// SM_WPN_Slingshot attached to weapon_l: pouch starts at fork (-2.8, 0, +14.0) and pulls straight back
+		// along -X to the cheek/jaw anchor (-40.8, 0, +14.0), clear of the chest emblem.
+		const float PulledPouchX = FMath::Lerp(-2.8f, -40.8f, VisualDrawAlpha);
+		LocalNock = FVector(PulledPouchX, 0.0f, 14.0f);
+	}
+	else
+	{
+		const float PulledStringX = FMath::Lerp(1.7f, -40.0f, VisualDrawAlpha);
+		LocalNock = FVector(PulledStringX, 0.0f, 8.4f);
+	}
+
+	if (EquippedWeaponMesh && EquippedWeaponMesh->IsVisible())
+	{
+		return EquippedWeaponMesh->GetComponentTransform().TransformPosition(LocalNock);
+	}
+	if (GetMesh() && GetMesh()->DoesSocketExist(FName(TEXT("hand_r"))))
+	{
+		return GetMesh()->GetSocketLocation(FName(TEXT("hand_r")));
+	}
+	return GetActorLocation();
+}
+
+FVector ATributeCharacter::GetPolearmLeadHandWorldLocation() const
+{
+	// Offset hand_l wrist squarely onto the shaft within comfortable two-handed reach.
+	// Polearms grip +24 cm forward along the shaft (on the grip wrap); two-handed BattleAxe grips -16 cm along lower
+	// haft.
+	const FVector LocalLeadGrip = (EquippedWeaponId == FName(TEXT("WPN_BattleAxe"))) ? FVector(-16.0f, -2.5f, -1.5f)
+	                                                                                 : FVector(24.0f, -1.2f, -1.0f);
+	if (EquippedWeaponMesh && EquippedWeaponMesh->IsVisible())
+	{
+		return EquippedWeaponMesh->GetComponentTransform().TransformPosition(LocalLeadGrip);
+	}
+	if (GetMesh() && GetMesh()->DoesSocketExist(FName(TEXT("hand_l"))))
+	{
+		return GetMesh()->GetSocketLocation(FName(TEXT("hand_l")));
+	}
+	return GetActorLocation();
+}
+
+float ATributeCharacter::GetTrapDeployProgress() const
+{
+	if (TrapDeployRemainingSeconds <= 0.0f || TrapDeployTotalSeconds <= KINDA_SMALL_NUMBER)
+	{
+		return 0.0f;
+	}
+	return FMath::Clamp(1.0f - (TrapDeployRemainingSeconds / TrapDeployTotalSeconds), 0.0f, 1.0f);
 }
 
 EMeleeAttackPhase ATributeCharacter::GetMeleeAttackPhase() const

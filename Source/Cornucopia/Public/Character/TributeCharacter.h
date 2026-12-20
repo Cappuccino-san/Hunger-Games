@@ -183,7 +183,8 @@ public:
 	static constexpr float CoyoteTimeWindowSeconds = 0.12f;
 	static constexpr float CrouchBufferWindowSeconds = 0.14f;
 	static constexpr float SlideSteerRateDegPerSec = 32.0f;
-	static constexpr float BowReleaseFollowThroughSeconds = 0.32f;
+	static constexpr float BowReleaseFollowThroughSeconds = 0.36f;
+	static constexpr float TrapDeployDurationSeconds = 0.65f;
 
 	// §2.1 3P OTS Camera Constants
 	static constexpr float ExploreArmLengthCm = 240.0f;
@@ -482,6 +483,8 @@ public:
 	void SetLastCombatEventSummary(const FString& InSummary);
 	void NotifyBowShotReleased();
 	void NotifyThrowWeaponStarted(float WindupSec, float RecoverySec);
+	void NotifyTrapDeployStarted(float DurationSeconds = TrapDeployDurationSeconds);
+	void NotifyCombatRecoil(float Intensity = 0.5f);
 	void BeginMeleeAimAlignment(float DurationSeconds = 0.24f);
 	void FinalizeMeleeAimAlignment();
 	void RefreshMovementRotationPolicy();
@@ -499,6 +502,48 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
 	float GetBowReleaseAlpha() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	ECornucopiaAnimWeaponGroup ResolveAnimWeaponGroup() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	EMeleeAnimStyle ResolveMeleeAnimStyle() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	ERangedAnimState GetRangedAnimState() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	float GetRangedHoldTimeSeconds() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	FVector GetBowStringNockWorldLocation() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	FVector GetPolearmLeadHandWorldLocation() const;
+
+	/** Phase 6: Wall-avoidance pullback alpha (0..1) and Component-Space ik_hand_gun retraction offset. */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|IK")
+	float GetWallPullbackAlpha() const { return WallPullbackAlpha; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|IK")
+	FVector GetWallPullbackOffsetCS() const { return WallPullbackOffsetCS; }
+
+	/** Phase 6: World-space off-hand Grip_Secondary and Aim_Ref targets from StaticMesh sockets / WeaponGripManifest.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|IK")
+	FVector GetEquippedWeaponSecondaryGripWorldLocation() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|IK")
+	FVector GetEquippedWeaponAimRefWorldLocation() const;
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	float GetCombatRecoilAlpha() const { return CombatRecoilAlpha; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	bool IsDeployingTrap() const { return TrapDeployRemainingSeconds > 0.0f; }
+
+	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
+	float GetTrapDeployProgress() const;
 
 	UFUNCTION(BlueprintPure, Category = "Cornucopia|Combat")
 	EMeleeAttackPhase GetMeleeAttackPhase() const;
@@ -940,6 +985,17 @@ private:
 	TObjectPtr<UStaticMeshComponent> EquippedWeaponStaticMesh;
 
 	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> EquippedWeaponSkeletalMesh;
+
+	FVector EquippedWeaponStaticMeshBaseLoc = FVector::ZeroVector;
+	FRotator EquippedWeaponStaticMeshBaseRot = FRotator::ZeroRotator;
+	bool bUsingManifestWeaponSocket = false;
+
+	void UpdateWeaponWallAvoidance(float DeltaSeconds);
+	float WallPullbackAlpha = 0.0f;
+	FVector WallPullbackOffsetCS = FVector::ZeroVector;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UDynamicMeshComponent> BowStringMesh;
 
 	UPROPERTY(Transient)
@@ -974,6 +1030,9 @@ private:
 	float BowReleaseFollowThroughRemaining = 0.0f;
 	float ThrowAnimRemainingSeconds = 0.0f;
 	float ThrowAnimTotalSeconds = 0.48f;
+	float TrapDeployRemainingSeconds = 0.0f;
+	float TrapDeployTotalSeconds = TrapDeployDurationSeconds;
+	float CombatRecoilAlpha = 0.0f;
 	float FootstepNoiseAccumulator = 0.0f;
 	float TargetMeleeAimYaw = 0.0f;
 	float MeleeAimAlignRemaining = 0.0f;

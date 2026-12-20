@@ -10,6 +10,7 @@
 UGA_Dodge::UGA_Dodge()
 {
 	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
 
 	FGameplayTagContainer AssetTags;
 	AssetTags.AddTag(CornucopiaTags::Ability_Combat_Dodge);

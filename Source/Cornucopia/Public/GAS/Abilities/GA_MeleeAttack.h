@@ -78,6 +78,7 @@ private:
 	                                 FVector& OutTip) const;
 	void ProcessSubSteppedSweep(ATributeCharacter* Tribute, const FVector& CurrBase, const FVector& CurrTip);
 	void ApplyHitToTarget(ATributeCharacter* Attacker, AActor* TargetActor, const FHitResult& HitResult);
+	float ResolveWeaponTempoScale(FName WeaponId, ECornucopiaWeaponArchetype Archetype) const;
 	float ResolveArchetypeTempoScale(ECornucopiaWeaponArchetype Archetype) const;
 	EMeleeSwingDirection ChooseSwingDirection(const ATributeCharacter* Tribute, ECornucopiaWeaponArchetype Archetype,
 	                                          bool bHeavy) const;

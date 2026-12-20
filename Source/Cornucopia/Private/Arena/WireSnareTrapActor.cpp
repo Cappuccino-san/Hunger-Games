@@ -215,14 +215,14 @@ bool AWireSnareTrapActor::TryApplyCookedSnareMesh(bool bSprungTight)
 		return false;
 	}
 
-	// Fit the loop to the procedural footprint (R=42 cm loose); the sprung state cinches it to ~1/3.
+	// Fit the loop against the cooked R=22 cm loop footprint; the sprung state cinches it to ~1/3.
 	const FBoxSphereBounds Bounds = CookedMesh->GetBounds();
 	const float LoopExtent = FMath::Max(1.0f, FMath::Max(Bounds.BoxExtent.X, Bounds.BoxExtent.Y));
-	const float FitScale = FMath::Clamp(44.0f / LoopExtent, 0.5f, 3.0f);
+	const float FitScale = FMath::Clamp(22.0f / LoopExtent, 0.5f, 3.0f);
 	const float Scale = FitScale * (bSprungTight ? 0.34f : 1.0f);
 	SnareCookedMesh->SetStaticMesh(CookedMesh);
 	SnareCookedMesh->SetRelativeScale3D(FVector(Scale, Scale, bSprungTight ? FitScale : Scale));
-	SnareCookedMesh->SetRelativeLocation(FVector::ZeroVector);
+	SnareCookedMesh->SetRelativeLocation(FVector(0.0f, 0.0f, 1.6f));
 	SnareCookedMesh->SetVisibility(true);
 	if (SnareVisualMesh)
 	{

@@ -1,5 +1,6 @@
 #include "GAS/Effects/MMC_VitalsDecay.h"
 #include "Character/TributeCharacter.h"
+#include "Core/CornucopiaGameState.h"
 #include "Core/CornucopiaGameplayTags.h"
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
@@ -255,6 +256,10 @@ void UExecCalc_VitalsAttrition::Execute_Implementation(const FGameplayEffectCust
 
 	const float PeriodSec = FMath::Max(0.01f, ExecutionParams.GetOwningSpec().GetPeriod());
 	const ATributeCharacter* Tribute = Cast<ATributeCharacter>(TargetASC->GetAvatarActor());
+	const UWorld* World = TargetASC->GetWorld();
+	const ACornucopiaGameState* GS = World ? World->GetGameState<ACornucopiaGameState>() : nullptr;
+	const bool bShowcasePlayerProtected =
+	    (GS && GS->GetMatchMode() == EMatchMode::ShowcaseTest && Tribute && !Tribute->IsAISimulatedTribute());
 	const UCharacterMovementComponent* MoveComp = Tribute ? Tribute->GetCharacterMovement() : nullptr;
 	const float Speed2D = MoveComp ? static_cast<float>(MoveComp->Velocity.Size2D()) : 0.0f;
 	const bool bIsSprinting = Tribute && !TargetASC->HasMatchingGameplayTag(CornucopiaTags::State_Exhausted) &&
@@ -273,9 +278,9 @@ void UExecCalc_VitalsAttrition::Execute_Implementation(const FGameplayEffectCust
 		}
 	};
 
-	// 1. Hydration decay (§2.2)
+	// 1. Hydration decay (§2.2) — paused for player in ShowcaseTest
 	const float CurrentHydration = Attrs->GetHydration();
-	if (CurrentHydration > 0.0f)
+	if (!bShowcasePlayerProtected && CurrentHydration > 0.0f)
 	{
 		const float HydSprintMult = bIsSprinting ? 1.5f : 1.0f;
 		const float HeatstrokeMult = Attrs->IsHeatstroked() ? 2.0f : 1.0f;
@@ -286,9 +291,9 @@ void UExecCalc_VitalsAttrition::Execute_Implementation(const FGameplayEffectCust
 		EmitDelta(UTributeAttributeSet::GetHydrationAttribute(), HydDelta);
 	}
 
-	// 2. Nutrition decay (§2.2: -0.085 * (1 + 0.35 * IsSprinting))
+	// 2. Nutrition decay (§2.2: -0.085 * (1 + 0.35 * IsSprinting)) — paused for player in ShowcaseTest
 	const float CurrentNutrition = Attrs->GetNutrition();
-	if (CurrentNutrition > 0.0f)
+	if (!bShowcasePlayerProtected && CurrentNutrition > 0.0f)
 	{
 		const float NutSprintMult = bIsSprinting ? 1.35f : 1.0f;
 		const float NutDelta = -UMMC_VitalsDecay::BaseNutritionDrainPerSec * NutSprintMult * PeriodSec;
@@ -360,6 +365,11 @@ void UExecCalc_VitalsAttrition::Execute_Implementation(const FGameplayEffectCust
 	{
 		EmitDelta(UTributeAttributeSet::GetToxicityAttribute(),
 		          -UMMC_VitalsDecay::BaseToxicityClearancePerSec * PeriodSec);
+	}
+
+	if (bShowcasePlayerProtected)
+	{
+		return;
 	}
 
 	// 8. §2.2 Survival Attrition DPS channels:

@@ -25,6 +25,7 @@
 #include "Core/CornucopiaPerfProfilerSubsystem.h"
 #include "Core/CornucopiaRNGSubsystem.h"
 #include "Core/CornucopiaTelemetrySubsystem.h"
+#include "BrainComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/Engine.h"
@@ -36,6 +37,7 @@
 #include "GAS/TributeAbilitySystemComponent.h"
 #include "GAS/TributeAttributeSet.h"
 #include "GAS/TributeTokenComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
@@ -71,6 +73,11 @@ void ACornucopiaGameMode::InitGame(const FString& MapName, const FString& Option
 		if (ParsedMode.Equals(TEXT("QuarterQuell48"), ESearchCase::IgnoreCase))
 		{
 			MatchConfig.MatchMode = EMatchMode::QuarterQuell48;
+		}
+		else if (ParsedMode.Equals(TEXT("ShowcaseTest"), ESearchCase::IgnoreCase) ||
+		         ParsedMode.Equals(TEXT("Test"), ESearchCase::IgnoreCase))
+		{
+			MatchConfig.MatchMode = EMatchMode::ShowcaseTest;
 		}
 		else
 		{
@@ -729,10 +736,10 @@ void ACornucopiaGameMode::StartPodiumCountdownAfterPSOWarmup()
 	LastCountdownTickSecond = INDEX_NONE;
 	if (ACornucopiaGameState* GS = GetGameState<ACornucopiaGameState>())
 	{
-		// In headless -AutoSoakAllBots, -AutoSpectateBloodbath, or -CollectPSOCache runs, release podiums at T=0.0 s.
-		GS->BeginPodiumCountdown((bAutoSoakAllBots || bAutoSpectateBloodbath || bCollectPSOCacheTour)
-		                             ? 0.0f
-		                             : ACornucopiaGameState::DefaultCountdownSeconds);
+		// In ShowcaseTest or headless soak/spectate/PSO runs, skip the podium countdown immediately (T=0.0 s).
+		const bool bSkipCountdown = (MatchConfig.MatchMode == EMatchMode::ShowcaseTest) || bAutoSoakAllBots ||
+		                            bAutoSpectateBloodbath || bCollectPSOCacheTour;
+		GS->BeginPodiumCountdown(bSkipCountdown ? 0.0f : ACornucopiaGameState::DefaultCountdownSeconds);
 	}
 
 	TRACE_BOOKMARK(TEXT("Cornucopia_ArenaReady"));
@@ -1495,6 +1502,42 @@ void ACornucopiaGameMode::TickAutoVerifyRestartFlow(float DeltaSeconds)
 void ACornucopiaGameMode::HandleCountdownReleased()
 {
 	LastCountdownTickSecond = INDEX_NONE;
+	const bool bShowcaseTest = (MatchConfig.MatchMode == EMatchMode::ShowcaseTest);
+	if (bShowcaseTest)
+	{
+		// In ShowcaseTest, unlock only the player's podium (index 0) and keep all 23 AI tributes locked on their
+		// launch platforms with MOVE_None and AI movement/aggro/combat disabled.
+		if (APodiumActor* PlayerPodium = GetPodiumForTribute(0))
+		{
+			PlayerPodium->ReleasePodiumLock();
+		}
+		for (TObjectPtr<ATributeCharacter>& Bot : SpawnedAITributes)
+		{
+			if (IsValid(Bot))
+			{
+				if (UCharacterMovementComponent* MoveComp = Bot->GetCharacterMovement())
+				{
+					MoveComp->StopMovementImmediately();
+					MoveComp->SetMovementMode(MOVE_None);
+				}
+				if (ATributeAIController* AICtrl = Cast<ATributeAIController>(Bot->GetController()))
+				{
+					AICtrl->StopMovement();
+					if (UBrainComponent* Brain = AICtrl->GetBrainComponent())
+					{
+						Brain->StopLogic(TEXT("ShowcaseTest"));
+					}
+					AICtrl->SetActorTickEnabled(false);
+				}
+			}
+		}
+		UE_LOG(LogCornucopia, Log,
+		       TEXT("ACornucopiaGameMode[ShowcaseTest]: unlocked player podium 0; %d AI tributes remain locked "
+		            "(MOVE_None)."),
+		       SpawnedAITributes.Num());
+		return;
+	}
+
 	for (TObjectPtr<APodiumActor>& Podium : SpawnedPodiums)
 	{
 		if (IsValid(Podium))
@@ -1634,6 +1677,24 @@ int32 ACornucopiaGameMode::SpawnAITributesOnPodiums()
 
 		// Lock AI tribute safely atop launch pedestal facing inward during -60 s -> 0 s countdown
 		Bot->AssignToPodium(Podium, TributeId);
+
+		if (MatchConfig.MatchMode == EMatchMode::ShowcaseTest)
+		{
+			if (UCharacterMovementComponent* MoveComp = Bot->GetCharacterMovement())
+			{
+				MoveComp->StopMovementImmediately();
+				MoveComp->SetMovementMode(MOVE_None);
+			}
+			if (IsValid(AIController))
+			{
+				AIController->StopMovement();
+				if (UBrainComponent* Brain = AIController->GetBrainComponent())
+				{
+					Brain->StopLogic(TEXT("ShowcaseTest"));
+				}
+				AIController->SetActorTickEnabled(false);
+			}
+		}
 
 		const FName AssignedToken = GetAssignedTokenForTribute(TributeId);
 		if (!AssignedToken.IsNone())
@@ -1888,36 +1949,71 @@ void ACornucopiaGameMode::ApplyRenderTierPreset(ERenderTierPreset TierPreset)
 
 	if (TierPreset == ERenderTierPreset::Tier_B_NonRT)
 	{
-		SetCVarInt(TEXT("r.DynamicGlobalIlluminationMethod"), 2);
-		SetCVarInt(TEXT("r.ReflectionMethod"), 2);
+		// UE 5.9 Tier_B_NonRT: replace deprecated SSGI with Lumen Irradiance Volume (FinalGatherMethod=0) + CSM depth
+		// reuse.
+		SetCVarInt(TEXT("r.DynamicGlobalIlluminationMethod"), 1);
+		SetCVarInt(TEXT("r.Lumen.FinalGatherMethod"), 0);
 		SetCVarInt(TEXT("r.Lumen.HardwareRayTracing"), 0);
-		SetCVarInt(TEXT("r.Lumen.DiffuseIndirect.Allow"), 0);
-		SetCVarInt(TEXT("r.SSGI.HalfRes"), 1);
-		SetCVarInt(TEXT("r.SSGI.Quality"), 2);
+		SetCVarInt(TEXT("r.Lumen.DiffuseIndirect.Allow"), 1);
+		SetCVarInt(TEXT("r.Lumen.TraceMeshSDFs.Allow"), 0);
+		SetCVarInt(TEXT("r.LumenScene.SurfaceCache.AtlasSize"), 2048);
+		SetCVarInt(TEXT("r.LumenScene.SurfaceCache.CardTexelDensityScale"), 50);
+		SetCVarInt(TEXT("r.LumenScene.SurfaceCache.CardMinResolution"), 2);
+		SetCVarInt(TEXT("r.LumenScene.SurfaceCache.CardMaxResolution"), 256);
+		SetCVarInt(TEXT("r.LumenScene.SurfaceCache.CardClipSphereCulling.Radius"), 2500);
+		SetCVarInt(TEXT("r.LumenScene.DirectLighting.MaxLightsPerTile"), 4);
+		SetCVarInt(TEXT("r.LumenScene.DirectLighting.UpdateFactor"), 128);
+		SetCVarInt(TEXT("r.LumenScene.Radiosity.UpdateFactor"), 128);
+		SetCVarInt(TEXT("r.LumenScene.Radiosity.ProbeSpacing"), 4);
+		SetCVarInt(TEXT("r.LumenScene.Radiosity.HemisphereProbeResolution"), 3);
+		SetCVarInt(TEXT("r.Lumen.ScreenProbeGather.ShortRangeAO.DownsampleFactor"), 1);
+		SetCVarInt(TEXT("r.Lumen.ScreenProbeGather.ShortRangeAO.HorizonSearch.SliceCount"), 1);
+		SetCVarInt(TEXT("r.Lumen.ScreenProbeGather.ShortRangeAO.BentNormal"), 0);
+		SetCVarInt(TEXT("r.Lumen.TranslucencyVolume.GridPixelSize"), 128);
+		SetCVarInt(TEXT("r.Lumen.TranslucencyVolume.ShareRadianceCacheWithOpaque"), 1);
+		SetCVarInt(TEXT("r.Lumen.TranslucencyVolume.SpatialFilter"), 0);
+		SetCVarInt(TEXT("r.ReflectionMethod"), 2);
+		SetCVarInt(TEXT("r.Lumen.Reflections.Allow"), 0);
 		SetCVarInt(TEXT("r.Shadow.Virtual.Enable"), 0);
 		SetCVarInt(TEXT("r.DistanceFieldShadowing"), 0);
 		SetCVarInt(TEXT("r.Shadow.CSM.MaxCascades"), 3);
 		SetCVarInt(TEXT("r.Shadow.MaxCSMResolution"), 2048);
 		SetCVarFloat(TEXT("r.Shadow.DistanceScale"), 0.75f);
+		SetCVarInt(TEXT("r.Shadow.CSMShadowDepthReuse"), 1);
+		SetCVarInt(TEXT("r.Shadow.CSMShadowDepthReuse.Interval"), 2);
+		SetCVarInt(TEXT("r.Shadow.CSMShadowDepthReuse.FarInterval"), 4);
 		SetCVarInt(TEXT("r.AntiAliasingMethod"), 4);
 		SetCVarFloat(TEXT("r.ScreenPercentage"), 72.0f);
 		SetCVarInt(TEXT("r.Streaming.PoolSize"), 2000);
 		SetCVarInt(TEXT("r.VolumetricFog.GridPixelSize"), 24);
 		SetCVarFloat(TEXT("r.Foliage.LODDistanceScale"), 0.70f);
-		UE_LOG(LogCornucopia, Log, TEXT("Applied Render Preset: Tier_B_NonRT (SSGI + CSM + TSR, DFShadows=0)"));
+		UE_LOG(LogCornucopia, Log,
+		       TEXT("Applied Render Preset: Tier_B_NonRT (Lumen IrradianceVolume + SSR + CSM Reuse + TSR)"));
 	}
 	else
 	{
 		SetCVarInt(TEXT("r.DynamicGlobalIlluminationMethod"), 1);
+		SetCVarInt(TEXT("r.Lumen.FinalGatherMethod"), 1);
 		SetCVarInt(TEXT("r.ReflectionMethod"), 1);
 		SetCVarInt(TEXT("r.Lumen.HardwareRayTracing"), 0);
 		SetCVarInt(TEXT("r.Lumen.DiffuseIndirect.Allow"), 1);
+		SetCVarInt(TEXT("r.Lumen.Reflections.Allow"), 1);
+		SetCVarInt(TEXT("r.LumenScene.SurfaceCache.AtlasSize"), 3584);
+		SetCVarInt(TEXT("r.LumenScene.SurfaceCache.CardTexelDensityScale"), 100);
+		SetCVarInt(TEXT("r.LumenScene.SurfaceCache.CardMinResolution"), 4);
+		SetCVarInt(TEXT("r.LumenScene.SurfaceCache.CardMaxResolution"), 512);
+		SetCVarInt(TEXT("r.LumenScene.SurfaceCache.CardClipSphereCulling.Radius"), 0);
+		SetCVarInt(TEXT("r.LumenScene.DirectLighting.UpdateFactor"), 64);
+		SetCVarInt(TEXT("r.Lumen.TranslucencyVolume.GridPixelSize"), 64);
+		SetCVarInt(TEXT("r.Lumen.TranslucencyVolume.ShareRadianceCacheWithOpaque"), 0);
+		SetCVarInt(TEXT("r.Lumen.TranslucencyVolume.SpatialFilter"), 1);
 		SetCVarInt(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), 32);
 		SetCVarInt(TEXT("r.Lumen.ScreenProbeGather.TracingOctahedronResolution"), 6);
 		SetCVarInt(TEXT("r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated"), 10);
 		SetCVarInt(TEXT("r.LumenScene.Radiosity.ProbeSpacing"), 6);
 		SetCVarInt(TEXT("r.Lumen.Reflections.DownsampleFactor"), 2);
 		SetCVarFloat(TEXT("r.Lumen.Reflections.MaxRoughnessToTrace"), 0.35f);
+		SetCVarInt(TEXT("r.Shadow.CSMShadowDepthReuse"), 0);
 		SetCVarInt(TEXT("r.Shadow.Virtual.Enable"), 1);
 		SetCVarInt(TEXT("r.DistanceFieldShadowing"), 0);
 		SetCVarInt(TEXT("r.Shadow.Virtual.MaxPhysicalPages"), 1024);

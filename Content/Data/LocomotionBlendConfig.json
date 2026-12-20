@@ -1,0 +1,444 @@
+{
+  "schema_version": "6.0.0",
+  "ue5_layered_blend_per_bone": {
+    "blend_root_bone": "spine_01",
+    "upper_body_blend_weight": 0.9,
+    "mesh_space_rotation_blend": true,
+    "spine_counter_yaw_ratio": 1.0,
+    "spine_counter_roll_ratio": 0.85,
+    "spine_split": {
+      "spine_01": 0.3,
+      "spine_02": 0.4,
+      "spine_03": 0.3
+    },
+    "stride_bounce_damping_aim": 0.45
+  },
+  "bow_clavicle_l_depression_deg": 7.5,
+  "polearm_walk_carry_z_lift_cm": 6.0,
+  "uncompensated_sightline_sway_baseline": [
+    {
+      "archetype": "2H_Draw_Aim",
+      "stride": "HEEL_STRIKE",
+      "compensated": false,
+      "weapon": "SM_WPN_RecurveBow",
+      "err_l_cm": 0.0,
+      "err_r_cm": 0.0,
+      "tw_l_deg": 0.1,
+      "tw_r_deg": 0.2,
+      "reach_l_pct": 74.8,
+      "reach_r_pct": 45.9,
+      "elbow_l_deg": 95.9,
+      "elbow_r_deg": 52.8,
+      "aim_ref_w": [
+        7.45,
+        -65.83,
+        151.31
+      ],
+      "sightline_yaw_deg": 9.68
+    },
+    {
+      "archetype": "2H_Draw_Aim",
+      "stride": "TOE_OFF",
+      "compensated": false,
+      "weapon": "SM_WPN_RecurveBow",
+      "err_l_cm": 0.0,
+      "err_r_cm": 0.0,
+      "tw_l_deg": 0.2,
+      "tw_r_deg": 0.1,
+      "reach_l_pct": 76.1,
+      "reach_r_pct": 46.2,
+      "elbow_l_deg": 98.3,
+      "elbow_r_deg": 53.1,
+      "aim_ref_w": [
+        -14.39,
+        -64.67,
+        151.75
+      ],
+      "sightline_yaw_deg": -9.32
+    },
+    {
+      "archetype": "2H_Blowgun_Aim",
+      "stride": "HEEL_STRIKE",
+      "compensated": false,
+      "weapon": "SM_WPN_Blowgun",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.1,
+      "tw_l_deg": 0.0,
+      "reach_r_pct": 91.1,
+      "reach_l_pct": 95.4,
+      "elbow_r_deg": 130.7,
+      "elbow_l_deg": 144.8,
+      "aim_ref_w": [
+        -4.36,
+        -9.78,
+        166.47
+      ],
+      "lip_offset_cm": 0.0,
+      "sightline_yaw_deg": 9.5
+    },
+    {
+      "archetype": "2H_Blowgun_Aim",
+      "stride": "TOE_OFF",
+      "compensated": false,
+      "weapon": "SM_WPN_Blowgun",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.1,
+      "tw_l_deg": 0.1,
+      "reach_r_pct": 93.3,
+      "reach_l_pct": 91.8,
+      "elbow_r_deg": 137.4,
+      "elbow_l_deg": 132.9,
+      "aim_ref_w": [
+        3.4,
+        -8.27,
+        167.27
+      ],
+      "lip_offset_cm": 0.0,
+      "sightline_yaw_deg": -9.5
+    }
+  ],
+  "compensated_stride_metrics": [
+    {
+      "archetype": "2H_Polearm_Axe",
+      "stride": "HEEL_STRIKE",
+      "compensated": true,
+      "weapon": "SM_WPN_BattleAxe",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.2,
+      "tw_l_deg": 0.1,
+      "reach_r_pct": 52.6,
+      "reach_l_pct": 63.4,
+      "elbow_r_deg": 62.0,
+      "elbow_l_deg": 77.5,
+      "aim_ref_w": [
+        31.0,
+        -77.96,
+        154.62
+      ],
+      "thigh_clearance_cm": 1.24
+    },
+    {
+      "archetype": "2H_Polearm_Axe",
+      "stride": "MID_STANCE",
+      "compensated": true,
+      "weapon": "SM_WPN_BattleAxe",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.2,
+      "tw_l_deg": 0.1,
+      "reach_r_pct": 58.5,
+      "reach_l_pct": 67.6,
+      "elbow_r_deg": 70.3,
+      "elbow_l_deg": 84.0,
+      "aim_ref_w": [
+        31.0,
+        -77.96,
+        158.47
+      ],
+      "thigh_clearance_cm": 3.99
+    },
+    {
+      "archetype": "2H_Polearm_Axe",
+      "stride": "TOE_OFF",
+      "compensated": true,
+      "weapon": "SM_WPN_BattleAxe",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.1,
+      "tw_l_deg": 0.1,
+      "reach_r_pct": 53.8,
+      "reach_l_pct": 65.8,
+      "elbow_r_deg": 63.5,
+      "elbow_l_deg": 81.2,
+      "aim_ref_w": [
+        31.0,
+        -77.96,
+        155.06
+      ],
+      "thigh_clearance_cm": 1.37
+    },
+    {
+      "archetype": "2H_Draw_Aim",
+      "stride": "HEEL_STRIKE",
+      "compensated": true,
+      "weapon": "SM_WPN_RecurveBow",
+      "err_l_cm": 0.0,
+      "err_r_cm": 0.0,
+      "tw_l_deg": 0.2,
+      "tw_r_deg": 0.2,
+      "reach_l_pct": 74.1,
+      "reach_r_pct": 45.9,
+      "elbow_l_deg": 94.7,
+      "elbow_r_deg": 52.8,
+      "aim_ref_w": [
+        -3.52,
+        -66.16,
+        151.31
+      ],
+      "sightline_yaw_deg": 0.18
+    },
+    {
+      "archetype": "2H_Draw_Aim",
+      "stride": "MID_STANCE",
+      "compensated": true,
+      "weapon": "SM_WPN_RecurveBow",
+      "err_l_cm": 0.0,
+      "err_r_cm": 0.0,
+      "tw_l_deg": 0.2,
+      "tw_r_deg": 0.1,
+      "reach_l_pct": 76.4,
+      "reach_r_pct": 45.5,
+      "elbow_l_deg": 98.8,
+      "elbow_r_deg": 52.2,
+      "aim_ref_w": [
+        -3.52,
+        -66.16,
+        155.16
+      ],
+      "sightline_yaw_deg": 0.18
+    },
+    {
+      "archetype": "2H_Draw_Aim",
+      "stride": "TOE_OFF",
+      "compensated": true,
+      "weapon": "SM_WPN_RecurveBow",
+      "err_l_cm": 0.0,
+      "err_r_cm": 0.0,
+      "tw_l_deg": 0.2,
+      "tw_r_deg": 0.1,
+      "reach_l_pct": 75.6,
+      "reach_r_pct": 44.9,
+      "elbow_l_deg": 97.4,
+      "elbow_r_deg": 51.4,
+      "aim_ref_w": [
+        -3.52,
+        -66.16,
+        151.75
+      ],
+      "sightline_yaw_deg": 0.18
+    },
+    {
+      "archetype": "2H_Blowgun_Aim",
+      "stride": "HEEL_STRIKE",
+      "compensated": true,
+      "weapon": "SM_WPN_Blowgun",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.1,
+      "tw_l_deg": 0.1,
+      "reach_r_pct": 92.3,
+      "reach_l_pct": 93.6,
+      "elbow_r_deg": 134.3,
+      "elbow_l_deg": 138.5,
+      "aim_ref_w": [
+        -2.56,
+        -8.88,
+        166.55
+      ],
+      "lip_offset_cm": 0.0,
+      "sightline_yaw_deg": 0.0
+    },
+    {
+      "archetype": "2H_Blowgun_Aim",
+      "stride": "MID_STANCE",
+      "compensated": true,
+      "weapon": "SM_WPN_Blowgun",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.1,
+      "tw_l_deg": 0.1,
+      "reach_r_pct": 92.5,
+      "reach_l_pct": 93.7,
+      "elbow_r_deg": 134.8,
+      "elbow_l_deg": 138.6,
+      "aim_ref_w": [
+        2.01,
+        -8.75,
+        173.51
+      ],
+      "lip_offset_cm": 0.0,
+      "sightline_yaw_deg": 0.0
+    },
+    {
+      "archetype": "2H_Blowgun_Aim",
+      "stride": "TOE_OFF",
+      "compensated": true,
+      "weapon": "SM_WPN_Blowgun",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.1,
+      "tw_l_deg": 0.1,
+      "reach_r_pct": 92.3,
+      "reach_l_pct": 93.4,
+      "elbow_r_deg": 134.3,
+      "elbow_l_deg": 137.8,
+      "aim_ref_w": [
+        1.67,
+        -8.52,
+        167.32
+      ],
+      "lip_offset_cm": 0.0,
+      "sightline_yaw_deg": 0.0
+    }
+  ],
+  "sickle_clearance_metrics": [
+    {
+      "archetype": "1H_Sickle_Clearance",
+      "stride": "HEEL_STRIKE",
+      "compensated": true,
+      "weapon": "SM_WPN_Sickle",
+      "err_r_cm": 0.0,
+      "thigh_clearance_cm": 1.16
+    },
+    {
+      "archetype": "1H_Sickle_Clearance",
+      "stride": "MID_STANCE",
+      "compensated": true,
+      "weapon": "SM_WPN_Sickle",
+      "err_r_cm": 0.0,
+      "thigh_clearance_cm": 11.47
+    },
+    {
+      "archetype": "1H_Sickle_Clearance",
+      "stride": "TOE_OFF",
+      "compensated": true,
+      "weapon": "SM_WPN_Sickle",
+      "err_r_cm": 0.0,
+      "thigh_clearance_cm": 1.65
+    }
+  ],
+  "phase6_verification_metrics": [
+    {
+      "archetype": "2H_Polearm_Axe",
+      "stride": "HEEL_STRIKE",
+      "weapon": "SM_WPN_BattleAxe",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": -0.1,
+      "tw_l_deg": 0.2,
+      "reach_r_pct": 79.7,
+      "reach_l_pct": 70.8,
+      "elbow_r_deg": 105.0,
+      "elbow_l_deg": 89.2,
+      "thigh_clearance_cm": 6.38
+    },
+    {
+      "archetype": "2H_Polearm_Axe",
+      "stride": "MID_STANCE",
+      "weapon": "SM_WPN_BattleAxe",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": -0.1,
+      "tw_l_deg": 0.2,
+      "reach_r_pct": 83.3,
+      "reach_l_pct": 72.6,
+      "elbow_r_deg": 112.2,
+      "elbow_l_deg": 92.3,
+      "thigh_clearance_cm": 5.59
+    },
+    {
+      "archetype": "2H_Polearm_Axe",
+      "stride": "TOE_OFF",
+      "weapon": "SM_WPN_BattleAxe",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": -0.2,
+      "tw_l_deg": 0.2,
+      "reach_r_pct": 80.4,
+      "reach_l_pct": 73.0,
+      "elbow_r_deg": 106.3,
+      "elbow_l_deg": 92.9,
+      "thigh_clearance_cm": 6.33
+    },
+    {
+      "archetype": "2H_Draw_Aim",
+      "stride": "HEEL_STRIKE",
+      "weapon": "SK_WPN_RecurveBow",
+      "err_l_cm": 0.0,
+      "err_r_cm": 0.0,
+      "tw_l_deg": 0.1,
+      "tw_r_deg": 0.1,
+      "reach_l_pct": 87.7,
+      "reach_r_pct": 55.2,
+      "elbow_l_deg": 122.0,
+      "elbow_r_deg": 65.5,
+      "sightline_yaw_deg": 0.18
+    },
+    {
+      "archetype": "2H_Draw_Aim",
+      "stride": "MID_STANCE",
+      "weapon": "SK_WPN_RecurveBow",
+      "err_l_cm": 0.0,
+      "err_r_cm": 0.0,
+      "tw_l_deg": 0.1,
+      "tw_r_deg": 0.1,
+      "reach_l_pct": 88.9,
+      "reach_r_pct": 53.8,
+      "elbow_l_deg": 125.0,
+      "elbow_r_deg": 63.6,
+      "sightline_yaw_deg": 0.18
+    },
+    {
+      "archetype": "2H_Draw_Aim",
+      "stride": "TOE_OFF",
+      "weapon": "SK_WPN_RecurveBow",
+      "err_l_cm": 0.0,
+      "err_r_cm": 0.0,
+      "tw_l_deg": 0.1,
+      "tw_r_deg": 0.1,
+      "reach_l_pct": 89.3,
+      "reach_r_pct": 54.8,
+      "elbow_l_deg": 126.1,
+      "elbow_r_deg": 65.0,
+      "sightline_yaw_deg": 0.18
+    },
+    {
+      "archetype": "2H_Blowgun_Aim",
+      "stride": "HEEL_STRIKE",
+      "weapon": "SM_WPN_Blowgun",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.0,
+      "tw_l_deg": -0.0,
+      "reach_r_pct": 84.4,
+      "reach_l_pct": 91.5,
+      "elbow_r_deg": 114.5,
+      "elbow_l_deg": 131.9,
+      "lip_offset_cm": 0.0,
+      "sightline_yaw_deg": 0.0
+    },
+    {
+      "archetype": "2H_Blowgun_Aim",
+      "stride": "MID_STANCE",
+      "weapon": "SM_WPN_Blowgun",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.0,
+      "tw_l_deg": -0.0,
+      "reach_r_pct": 84.2,
+      "reach_l_pct": 91.1,
+      "elbow_r_deg": 114.1,
+      "elbow_l_deg": 130.9,
+      "lip_offset_cm": 0.0,
+      "sightline_yaw_deg": 0.0
+    },
+    {
+      "archetype": "2H_Blowgun_Aim",
+      "stride": "TOE_OFF",
+      "weapon": "SM_WPN_Blowgun",
+      "err_r_cm": 0.0,
+      "err_l_cm": 0.0,
+      "tw_r_deg": 0.0,
+      "tw_l_deg": -0.0,
+      "reach_r_pct": 83.9,
+      "reach_l_pct": 90.7,
+      "elbow_r_deg": 113.5,
+      "elbow_l_deg": 129.6,
+      "lip_offset_cm": 0.0,
+      "sightline_yaw_deg": 0.0
+    }
+  ]
+}

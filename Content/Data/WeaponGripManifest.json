@@ -1,0 +1,3041 @@
+{
+  "schema_version": "2.1.0",
+  "units": "cm",
+  "coordinate_conventions": {
+    "blender_mesh_space": "Right-handed (+X forward/tip, +Y edge/radial, +Z up/normal)",
+    "ue5_socket_space": "Left-handed (+X forward/tip, -Y flipped from Blender +Y, +Z up); UE5 FBX importer converts SOCKET_* empties automatically",
+    "ik_hand_gun_contract": "grip_secondary_in_primary_space = inverse(Grip_Primary) * Grip_Secondary; feed directly from UE5 ik_hand_gun virtual bone into TwoBoneIK",
+    "twist_bone_contract_ue5": {
+      "lowerarm_twist_01": "+0.50 * local-X roll of hand_{l/r}",
+      "upperarm_twist_01": "-0.50 * local-X roll of upperarm_{l/r}, clamped +/-40 deg (XZY)"
+    }
+  },
+  "weapons": {
+    "SM_WPN_ArenaSword": {
+      "display_name": "Arena Sword",
+      "asset_id": "SM_WPN_ArenaSword",
+      "archetype": "1H_Blade_Blunt",
+      "attach_socket": "weapon_r",
+      "finger_preset": "power_fist_thumb_lock",
+      "elbow_pole_preset": "neutral_ready",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -12.0,
+          38.0,
+          -18.0
+        ],
+        "joint_target_l_cm": [
+          -12.0,
+          -38.0,
+          -18.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -12.1,
+          -10.48,
+          -2.1
+        ],
+        "max": [
+          68.43,
+          10.48,
+          2.1
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -6.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -6.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          6.0,
+          0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          6.0,
+          -0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": null,
+      "grip_secondary_in_primary_space": null,
+      "aim_ref": {
+        "role": "blade_tip",
+        "mesh_space": {
+          "location_cm": [
+            68.43,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            68.43,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            74.43,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            74.43,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Aim_Ref"
+      ]
+    },
+    "SM_WPN_CombatKnife": {
+      "display_name": "Combat Knife",
+      "asset_id": "SM_WPN_CombatKnife",
+      "archetype": "1H_Blade_Blunt",
+      "attach_socket": "weapon_r",
+      "finger_preset": "power_fist_thumb_lock",
+      "elbow_pole_preset": "neutral_ready",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -12.0,
+          38.0,
+          -18.0
+        ],
+        "joint_target_l_cm": [
+          -12.0,
+          -38.0,
+          -18.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -11.2,
+          -2.8,
+          -1.5
+        ],
+        "max": [
+          22.71,
+          2.8,
+          1.5
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -5.5,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -5.5,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          5.5,
+          0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          5.5,
+          -0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": null,
+      "grip_secondary_in_primary_space": null,
+      "aim_ref": {
+        "role": "blade_tip",
+        "mesh_space": {
+          "location_cm": [
+            22.71,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            22.71,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            28.21,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            28.21,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Aim_Ref"
+      ]
+    },
+    "SM_WPN_Machete": {
+      "display_name": "Machete",
+      "asset_id": "SM_WPN_Machete",
+      "archetype": "1H_Blade_Blunt",
+      "attach_socket": "weapon_r",
+      "finger_preset": "power_fist_thumb_lock",
+      "elbow_pole_preset": "neutral_ready",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -12.0,
+          38.0,
+          -18.0
+        ],
+        "joint_target_l_cm": [
+          -12.0,
+          -38.0,
+          -18.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -12.6,
+          -2.3,
+          -1.9
+        ],
+        "max": [
+          52.95,
+          7.33,
+          1.9
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -6.5,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -6.5,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          6.5,
+          0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          6.5,
+          -0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": null,
+      "grip_secondary_in_primary_space": null,
+      "aim_ref": {
+        "role": "blade_tip",
+        "mesh_space": {
+          "location_cm": [
+            52.95,
+            4.5,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            52.95,
+            -4.5,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            59.45,
+            4.5,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            59.45,
+            -4.5,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Aim_Ref"
+      ],
+      "edge_case_note": "Asymmetrical +Y curved cutting edge (Y=[-2.3, +7.33] cm); Grip_Primary locked to handle centerline (-6.5, 0, 0) with +Y facing the cutting edge."
+    },
+    "SM_WPN_Hatchet": {
+      "display_name": "Hatchet",
+      "asset_id": "SM_WPN_Hatchet",
+      "archetype": "1H_Blade_Blunt",
+      "attach_socket": "weapon_r",
+      "finger_preset": "power_fist_thumb_lock",
+      "elbow_pole_preset": "neutral_ready",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -12.0,
+          38.0,
+          -18.0
+        ],
+        "joint_target_l_cm": [
+          -12.0,
+          -38.0,
+          -18.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -20.1,
+          -2.6,
+          -1.7
+        ],
+        "max": [
+          25.0,
+          10.17,
+          2.21
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -11.0,
+          0.0,
+          0.35
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -11.0,
+          -0.0,
+          0.35
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          11.0,
+          0.0,
+          -0.35
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          11.0,
+          -0.0,
+          -0.35
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": null,
+      "grip_secondary_in_primary_space": null,
+      "aim_ref": {
+        "role": "axe_bit_center",
+        "mesh_space": {
+          "location_cm": [
+            22.0,
+            10.17,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            22.0,
+            -10.17,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            33.0,
+            10.17,
+            -0.35
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            33.0,
+            -10.17,
+            -0.35
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Aim_Ref"
+      ],
+      "edge_case_note": "Asymmetrical +Y axe head (Y=[-2.6, +10.17] cm) with subtle ergonomic Z handle curve (Z=[-1.39, +2.21] cm); Grip_Primary centered on handle slice at Z=+0.35 cm with +Y facing the cutting bit."
+    },
+    "SM_WPN_Sickle": {
+      "display_name": "Sickle",
+      "asset_id": "SM_WPN_Sickle",
+      "archetype": "1H_Blade_Blunt",
+      "attach_socket": "weapon_r",
+      "finger_preset": "power_fist_thumb_lock",
+      "elbow_pole_preset": "neutral_ready",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -12.0,
+          38.0,
+          -18.0
+        ],
+        "joint_target_l_cm": [
+          -12.0,
+          -38.0,
+          -18.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -22.0,
+          -1.8,
+          -1.8
+        ],
+        "max": [
+          31.38,
+          39.3,
+          1.8
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -11.5,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -11.5,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          11.5,
+          0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          11.5,
+          -0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": null,
+      "grip_secondary_in_primary_space": null,
+      "aim_ref": {
+        "role": "inner_hook_tip",
+        "mesh_space": {
+          "location_cm": [
+            24.0,
+            32.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            24.0,
+            -32.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            35.5,
+            32.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            35.5,
+            -32.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Aim_Ref"
+      ],
+      "edge_case_note": "Severe crescent curve in +X/+Y plane (Y up to +39.30 cm) skews naive bounding-box PCA by ~38 deg; isolated straight wooden handle slice (X=[-22, -2] cm) to lock Grip_Primary at (-11.5, 0, 0) with +Y facing the inner concave cutting edge."
+    },
+    "SM_WPN_SpikedMace": {
+      "display_name": "Spiked Mace",
+      "asset_id": "SM_WPN_SpikedMace",
+      "archetype": "1H_Blade_Blunt",
+      "attach_socket": "weapon_r",
+      "finger_preset": "power_fist_thumb_lock",
+      "elbow_pole_preset": "neutral_ready",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -12.0,
+          38.0,
+          -18.0
+        ],
+        "joint_target_l_cm": [
+          -12.0,
+          -38.0,
+          -18.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -33.9,
+          -9.18,
+          -9.18
+        ],
+        "max": [
+          43.18,
+          9.18,
+          9.18
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -22.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -22.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          22.0,
+          0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          22.0,
+          -0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": null,
+      "grip_secondary_in_primary_space": null,
+      "aim_ref": {
+        "role": "mace_head_tip",
+        "mesh_space": {
+          "location_cm": [
+            43.18,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            43.18,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            65.18,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            65.18,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Aim_Ref"
+      ]
+    },
+    "SM_WPN_BattleAxe": {
+      "display_name": "Battle Axe",
+      "asset_id": "SM_WPN_BattleAxe",
+      "archetype": "2H_Polearm_Axe",
+      "attach_socket": "weapon_r",
+      "finger_preset": "polearm_dual_wrap",
+      "elbow_pole_preset": "low_tucked_polearm",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -18.0,
+          34.0,
+          -28.0
+        ],
+        "joint_target_l_cm": [
+          4.0,
+          -32.0,
+          -24.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -63.0,
+          -18.5,
+          -3.22
+        ],
+        "max": [
+          63.0,
+          18.5,
+          3.22
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -32.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -32.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          32.0,
+          -0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          32.0,
+          0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": {
+        "location_cm": [
+          8.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          8.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_in_primary_space": {
+        "location_cm": [
+          48.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          48.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "aim_ref": {
+        "role": "axe_head_tip",
+        "mesh_space": {
+          "location_cm": [
+            59.5,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            59.5,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            80.0,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            80.0,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "location_cm": [
+          48.0,
+          0.0,
+          0.0
+        ],
+        "ue5_location_cm": [
+          48.0,
+          -0.0,
+          0.0
+        ]
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Grip_Secondary",
+        "SOCKET_Aim_Ref"
+      ],
+      "grip_secondary": {
+        "location_cm": [
+          16.0,
+          0.0,
+          0.0
+        ],
+        "ue5_location_cm": [
+          16.0,
+          -0.0,
+          0.0
+        ]
+      }
+    },
+    "SM_WPN_HuntingSpear": {
+      "display_name": "Hunting Spear",
+      "asset_id": "SM_WPN_HuntingSpear",
+      "archetype": "2H_Polearm_Axe",
+      "attach_socket": "weapon_r",
+      "finger_preset": "polearm_dual_wrap",
+      "elbow_pole_preset": "low_tucked_polearm",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -18.0,
+          34.0,
+          -28.0
+        ],
+        "joint_target_l_cm": [
+          4.0,
+          -32.0,
+          -24.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -104.0,
+          -4.18,
+          -2.1
+        ],
+        "max": [
+          91.92,
+          4.18,
+          2.1
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -35.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -35.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          35.0,
+          0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          35.0,
+          -0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": {
+        "location_cm": [
+          18.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          18.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_in_primary_space": {
+        "location_cm": [
+          53.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          53.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "aim_ref": {
+        "role": "spear_tip",
+        "mesh_space": {
+          "location_cm": [
+            91.92,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            91.92,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            126.92,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            126.92,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Grip_Secondary",
+        "SOCKET_Aim_Ref"
+      ]
+    },
+    "SM_WPN_ImprovisedSpear": {
+      "display_name": "Improvised Spear",
+      "asset_id": "SM_WPN_ImprovisedSpear",
+      "archetype": "2H_Polearm_Axe",
+      "attach_socket": "weapon_r",
+      "finger_preset": "polearm_dual_wrap",
+      "elbow_pole_preset": "low_tucked_polearm",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -18.0,
+          34.0,
+          -28.0
+        ],
+        "joint_target_l_cm": [
+          4.0,
+          -32.0,
+          -24.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -85.11,
+          -2.38,
+          -2.13
+        ],
+        "max": [
+          89.89,
+          2.38,
+          2.28
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -28.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -28.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          28.0,
+          0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          28.0,
+          -0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": {
+        "location_cm": [
+          20.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          20.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_in_primary_space": {
+        "location_cm": [
+          48.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          48.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "aim_ref": {
+        "role": "spear_tip",
+        "mesh_space": {
+          "location_cm": [
+            89.89,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            89.89,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            117.89,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            117.89,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Grip_Secondary",
+        "SOCKET_Aim_Ref"
+      ]
+    },
+    "SM_WPN_Trident": {
+      "display_name": "Trident",
+      "asset_id": "SM_WPN_Trident",
+      "archetype": "2H_Polearm_Axe",
+      "attach_socket": "weapon_r",
+      "finger_preset": "polearm_dual_wrap",
+      "elbow_pole_preset": "low_tucked_polearm",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -18.0,
+          34.0,
+          -28.0
+        ],
+        "joint_target_l_cm": [
+          4.0,
+          -32.0,
+          -24.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -88.5,
+          -9.75,
+          -2.5
+        ],
+        "max": [
+          100.0,
+          9.75,
+          2.5
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -32.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -32.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          32.0,
+          0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          32.0,
+          -0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": {
+        "location_cm": [
+          18.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          18.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_in_primary_space": {
+        "location_cm": [
+          50.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          50.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "aim_ref": {
+        "role": "center_prong_tip",
+        "mesh_space": {
+          "location_cm": [
+            100.0,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            100.0,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            132.0,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            132.0,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Grip_Secondary",
+        "SOCKET_Aim_Ref"
+      ],
+      "edge_case_note": "Prongs fan across Y=[-9.75, +9.75] cm; stick-grip alignment keeps palm wrapping the cylindrical shaft cleanly with prongs oriented in the horizontal/vertical plane per pose."
+    },
+    "SM_WPN_RecurveBow": {
+      "display_name": "Recurve Bow",
+      "asset_id": "SM_WPN_RecurveBow",
+      "archetype": "2H_Draw_Aim",
+      "attach_socket": "weapon_l",
+      "finger_preset": "bow_cradle_draw_hook",
+      "elbow_pole_preset": "level_back_draw",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -40.0,
+          44.0,
+          -2.0
+        ],
+        "joint_target_l_cm": [
+          14.0,
+          -36.0,
+          -6.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -5.57,
+          -1.9,
+          -64.43
+        ],
+        "max": [
+          3.6,
+          1.9,
+          64.43
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          1.2,
+          0.0,
+          -2.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          1.2,
+          -0.0,
+          -2.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          -1.2,
+          0.0,
+          2.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -1.2,
+          -0.0,
+          2.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": {
+        "location_cm": [
+          -4.89,
+          0.0,
+          2.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -4.89,
+          -0.0,
+          2.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_in_primary_space": {
+        "location_cm": [
+          -6.09,
+          0.0,
+          4.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -6.09,
+          -0.0,
+          4.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "aim_ref": {
+        "role": "arrow_rest_sight",
+        "mesh_space": {
+          "location_cm": [
+            3.6,
+            0.0,
+            4.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            3.6,
+            -0.0,
+            4.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            2.4,
+            0.0,
+            6.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            2.4,
+            -0.0,
+            6.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Grip_Secondary",
+        "SOCKET_Aim_Ref"
+      ],
+      "draw_pull_offset_in_primary_cm": [
+        -42.0,
+        0.0,
+        0.0
+      ],
+      "edge_case_note": "Z-vertical mesh (Z=[-64.43, +64.43] cm) with riser belly facing +X and bowstring at X=-4.89 cm; attached to weapon_l (bow hand) with Grip_Secondary at rest string nock (-4.89, 0, 2.0) plus draw_pull_offset_in_primary_cm=[-42, 0, 0] for full draw.",
+      "skeletal_asset_id": "SK_WPN_RecurveBow",
+      "draw_morph_target": "BowDraw",
+      "string_nock_socket": "bow_string_nock"
+    },
+    "SM_WPN_Slingshot": {
+      "display_name": "Slingshot",
+      "asset_id": "SM_WPN_Slingshot",
+      "archetype": "2H_Draw_Aim",
+      "attach_socket": "weapon_l",
+      "finger_preset": "slingshot_fork_pinch",
+      "elbow_pole_preset": "level_back_draw",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -40.0,
+          44.0,
+          -2.0
+        ],
+        "joint_target_l_cm": [
+          14.0,
+          -36.0,
+          -6.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -2.8,
+          -5.89,
+          -9.0
+        ],
+        "max": [
+          1.6,
+          5.89,
+          14.06
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          0.0,
+          0.0,
+          -4.5
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          0.0,
+          -0.0,
+          -4.5
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          -0.0,
+          0.0,
+          4.5
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -0.0,
+          -1.6,
+          4.5
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": {
+        "location_cm": [
+          -2.8,
+          0.0,
+          9.5
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -2.8,
+          -0.0,
+          9.5
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_in_primary_space": {
+        "location_cm": [
+          -2.8,
+          0.0,
+          14.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -2.8,
+          -0.0,
+          14.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "aim_ref": {
+        "role": "fork_sight_center",
+        "draw_pull_offset_in_primary_cm": [
+          -38.0,
+          0.0,
+          0.0
+        ],
+        "mesh_space": {
+          "location_cm": [
+            1.6,
+            0.0,
+            11.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            1.6,
+            -0.0,
+            11.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            1.6,
+            0.0,
+            15.5
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            1.6,
+            -0.0,
+            15.5
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Grip_Secondary",
+        "SOCKET_Aim_Ref"
+      ],
+      "draw_pull_offset_in_primary_cm": [
+        -24.0,
+        0.0,
+        0.0
+      ],
+      "edge_case_note": "Z-vertical Y-fork (Z=[-9.0, +14.06] cm, fork spans Y=[-5.89, +5.89] cm, pouch hangs at X=-2.80 cm); attached to weapon_l with Grip_Primary centered on the vertical handle (Z=-4.5) and draw_pull_offset_in_primary_cm=[-24, 0, 0]."
+    },
+    "SM_WPN_Blowgun": {
+      "display_name": "Blowgun",
+      "asset_id": "SM_WPN_Blowgun",
+      "archetype": "2H_Blowgun_Aim",
+      "attach_socket": "weapon_r",
+      "finger_preset": "blowgun_tube_pinch",
+      "elbow_pole_preset": "cheek_tucked_aim",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -6.0,
+          42.0,
+          -22.0
+        ],
+        "joint_target_l_cm": [
+          12.0,
+          -34.0,
+          -22.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -61.5,
+          -1.5,
+          -1.5
+        ],
+        "max": [
+          60.0,
+          1.5,
+          2.0
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -46.5,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -46.5,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          46.5,
+          -0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          46.5,
+          0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": {
+        "location_cm": [
+          -22.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -22.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_in_primary_space": {
+        "location_cm": [
+          24.5,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          24.5,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "aim_ref": {
+        "role": "mouthpiece_lookat_target",
+        "mesh_space": {
+          "location_cm": [
+            -61.5,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            -61.5,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            -15.0,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            -15.0,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Grip_Secondary",
+        "SOCKET_Aim_Ref"
+      ],
+      "muzzle_ref_cm": [
+        60.0,
+        0.0,
+        0.0
+      ],
+      "edge_case_note": "Symmetrical 121.5 cm tube with front sight bead at +X (X=+50..+60, Z=+2.0) and mouthpiece at X=-61.5 cm; hand-anchored to weapon_r (never head/mouth) with Aim_Ref at mouthpiece (-61.5, 0, 0) for UE5 Head/Spine Look-At IK.",
+      "hand_orientations_ue5": {
+        "hand_r_thumb_up": [
+          0.0,
+          -0.68,
+          -0.73
+        ],
+        "hand_l_thumb_up": [
+          0.65,
+          -0.62,
+          0.44
+        ]
+      }
+    },
+    "SM_WPN_ThrowingKnife": {
+      "display_name": "Throwing Knife",
+      "asset_id": "SM_WPN_ThrowingKnife",
+      "archetype": "1H_Throw_Trap",
+      "attach_socket": "weapon_r",
+      "finger_preset": "throw_pinch_grip",
+      "elbow_pole_preset": "throw_windup",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -26.0,
+          46.0,
+          16.0
+        ],
+        "joint_target_l_cm": [
+          8.0,
+          -34.0,
+          -14.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -12.65,
+          -2.25,
+          -0.95
+        ],
+        "max": [
+          13.44,
+          2.25,
+          0.95
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -5.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -5.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          5.0,
+          0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          5.0,
+          -0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": null,
+      "grip_secondary_in_primary_space": null,
+      "aim_ref": {
+        "role": "blade_tip",
+        "mesh_space": {
+          "location_cm": [
+            13.44,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            13.44,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            18.44,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            18.44,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Aim_Ref"
+      ]
+    },
+    "SM_WPN_ImprovisedSling": {
+      "display_name": "Improvised Sling",
+      "asset_id": "SM_WPN_ImprovisedSling",
+      "archetype": "1H_Throw_Trap",
+      "attach_socket": "weapon_r",
+      "finger_preset": "sling_cord_loop",
+      "elbow_pole_preset": "throw_windup",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -26.0,
+          46.0,
+          16.0
+        ],
+        "joint_target_l_cm": [
+          8.0,
+          -34.0,
+          -14.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -35.39,
+          -3.09,
+          -0.85
+        ],
+        "max": [
+          4.9,
+          3.09,
+          0.85
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          -33.5,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -33.5,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          33.5,
+          0.0,
+          -0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          33.5,
+          -0.0,
+          -0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": {
+        "location_cm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_in_primary_space": {
+        "location_cm": [
+          33.5,
+          0.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          33.5,
+          -0.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "aim_ref": {
+        "role": "pouch_release_center",
+        "mesh_space": {
+          "location_cm": [
+            4.9,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            4.9,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            38.4,
+            0.0,
+            0.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            38.4,
+            -0.0,
+            0.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Grip_Secondary",
+        "SOCKET_Aim_Ref"
+      ],
+      "is_flexible_cord": true,
+      "edge_case_note": "Flexible cord + leather pouch mesh is mass-inverted relative to blades (pouch sits at X=[-5.0, +4.9] cm while finger-loop/release cords extend to X=-35.39 cm); Grip_Primary anchors the retention/release knot at (-33.5, 0, 0) and Grip_Secondary marks the load-hand pouch cradle at (0, 0, 0)."
+    },
+    "SM_TRAP_Snare": {
+      "display_name": "Snare Trap",
+      "asset_id": "SM_TRAP_Snare",
+      "archetype": "1H_Throw_Trap",
+      "attach_socket": "weapon_r",
+      "finger_preset": "trap_coil_carry",
+      "elbow_pole_preset": "neutral_ready",
+      "elbow_pole_hints_ue5": {
+        "joint_target_r_cm": [
+          -12.0,
+          38.0,
+          -18.0
+        ],
+        "joint_target_l_cm": [
+          -12.0,
+          -38.0,
+          -18.0
+        ],
+        "reference_space": "pelvis_ribcage_ue5_fwdX_rightY_upZ"
+      },
+      "bounds_cm": {
+        "min": [
+          -23.02,
+          -29.6,
+          -11.0
+        ],
+        "max": [
+          23.02,
+          29.6,
+          14.0
+        ]
+      },
+      "grip_primary": {
+        "location_cm": [
+          0.0,
+          -18.0,
+          4.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          0.0,
+          18.0,
+          4.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_primary_attach_offset_inv": {
+        "location_cm": [
+          -0.0,
+          18.0,
+          -4.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          -0.0,
+          -18.0,
+          -4.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_mesh_space": {
+        "location_cm": [
+          0.0,
+          18.0,
+          4.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          0.0,
+          -18.0,
+          4.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "grip_secondary_in_primary_space": {
+        "location_cm": [
+          0.0,
+          36.0,
+          0.0
+        ],
+        "rotation_euler_deg": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "rotation_quat_xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ue5_location_cm": [
+          0.0,
+          -36.0,
+          0.0
+        ],
+        "ue5_rotation_euler_deg": [
+          -0.0,
+          -0.0,
+          -0.0
+        ]
+      },
+      "aim_ref": {
+        "role": "snare_loop_center",
+        "mesh_space": {
+          "location_cm": [
+            0.0,
+            0.0,
+            14.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            0.0,
+            -0.0,
+            14.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        },
+        "in_primary_space": {
+          "location_cm": [
+            0.0,
+            18.0,
+            10.0
+          ],
+          "rotation_euler_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "rotation_quat_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "ue5_location_cm": [
+            0.0,
+            -18.0,
+            10.0
+          ],
+          "ue5_rotation_euler_deg": [
+            -0.0,
+            -0.0,
+            -0.0
+          ]
+        }
+      },
+      "sockets_embedded": [
+        "SOCKET_Grip_Primary",
+        "SOCKET_Grip_Secondary",
+        "SOCKET_Aim_Ref"
+      ],
+      "edge_case_note": "Coiled ground trap (46x59x25 cm) rather than a shafted weapon; Grip_Primary/Secondary grip opposite rim edges for two-handed placement."
+    }
+  }
+}

@@ -10,6 +10,7 @@
 UGA_FieldCraft::UGA_FieldCraft()
 {
 	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
 
 	FGameplayTagContainer AssetTags;
 	AssetTags.AddTag(CornucopiaTags::Ability_Survival_FieldCraft);

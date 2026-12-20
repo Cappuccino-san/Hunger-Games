@@ -1811,21 +1811,25 @@ public:
 					    Brush, ESlateDrawEffect::None, ReticleCol);
 				}
 
-				// Live ammo count (ARROWS: N / STONES: N) + charge/draw state right next to the reticle
+				// Live ammo count (ARROWS: N / DARTS: N / STONES: N) + charge/draw state right next to the reticle
 				const FName ReqAmmo = Tribute->GetRequiredAmmoId();
 				if (!ReqAmmo.IsNone())
 				{
 					const int32 AmmoCount = Tribute->GetAmmoCount(ReqAmmo);
-					const FString AmmoLabel = bIsSling ? FString::Printf(TEXT("STONES: %d"), AmmoCount)
-					                                   : FString::Printf(TEXT("ARROWS: %d"), AmmoCount);
+					const bool bIsBlowgun = (ReqAmmo == FName(TEXT("AMMO_PoisonDart")));
+					const FString AmmoLabel = bIsBlowgun ? FString::Printf(TEXT("DARTS: %d"), AmmoCount)
+					                                     : (bIsSling ? FString::Printf(TEXT("STONES: %d"), AmmoCount)
+					                                                 : FString::Printf(TEXT("ARROWS: %d"), AmmoCount));
 					const FString StateLabel =
 					    (AmmoCount <= 0)
 					        ? TEXT("NO AMMO")
-					        : (bFullDraw ? (bIsSling ? TEXT("MAX SPIN") : TEXT("FULL DRAW"))
-					                     : (bDrawing ? FString::Printf(TEXT("%s %d%%"),
-					                                                   bIsSling ? TEXT("SPIN") : TEXT("DRAW"),
-					                                                   FMath::RoundToInt(VisualCharge * 100.0f))
-					                                 : (bEnhancedADS ? TEXT("ADS READY") : TEXT("RMB AIM"))));
+					        : (bFullDraw
+					               ? (bIsBlowgun ? TEXT("STEADY") : (bIsSling ? TEXT("MAX SPIN") : TEXT("FULL DRAW")))
+					               : (bDrawing ? FString::Printf(TEXT("%s %d%%"),
+					                                             bIsBlowgun ? TEXT("AIM")
+					                                                        : (bIsSling ? TEXT("SPIN") : TEXT("DRAW")),
+					                                             FMath::RoundToInt(VisualCharge * 100.0f))
+					                           : (bEnhancedADS ? TEXT("ADS READY") : TEXT("RMB AIM"))));
 
 					const TSharedRef<FSlateFontMeasure> RetMeasure =
 					    FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
@@ -2639,7 +2643,7 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMainMenuOverlay()
 		                                                                                            ? HudGold
 		                                                                                            : HudTextDim;
 	                                                                                 })]]]] +
-	                                       SHorizontalBox::Slot().FillWidth(1.0f).Padding(6, 0, 0, 0)
+	                                       SHorizontalBox::Slot().FillWidth(1.0f).Padding(6, 0, 6, 0)
 	                                           [SNew(SBorder)
 	                                                .BorderImage(WhiteBrush)
 	                                                .BorderBackgroundColor_Lambda(
@@ -2687,6 +2691,55 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMainMenuOverlay()
 		                                                                                         EMatchMode::
 		                                                                                             QuarterQuell48)
 		                                                                                            ? HudCrimson
+		                                                                                            : HudTextDim;
+	                                                                                 })]]]] +
+	                                       SHorizontalBox::Slot().AutoWidth().Padding(6, 0, 0, 0)
+	                                           [SNew(SBorder)
+	                                                .BorderImage(WhiteBrush)
+	                                                .BorderBackgroundColor_Lambda(
+	                                                    [this]()
+	                                                    {
+		                                                    return (SelectedMenuMode == EMatchMode::ShowcaseTest)
+		                                                               ? HudCyan
+		                                                               : HudBorderHairline;
+	                                                    })
+	                                                .Padding(FMargin(1.5f))
+	                                                    [SNew(SButton)
+	                                                         .ButtonStyle(
+	                                                             &FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBor"
+	                                                                                                             "der"))
+	                                                         .ClickMethod(EButtonClickMethod::DownAndUp)
+	                                                         .TouchMethod(EButtonTouchMethod::DownAndUp)
+	                                                         .IsFocusable(false)
+	                                                         .OnClicked_Lambda(
+	                                                             [this]()
+	                                                             {
+		                                                             SelectedMenuMode = EMatchMode::ShowcaseTest;
+		                                                             return FReply::Handled();
+	                                                             })[SNew(SBorder)
+	                                                                    .Visibility(EVisibility::HitTestInvisible)
+	                                                                    .BorderImage(WhiteBrush)
+	                                                                    .BorderBackgroundColor_Lambda(
+	                                                                        [this]()
+	                                                                        {
+		                                                                        return (SelectedMenuMode ==
+		                                                                                EMatchMode::ShowcaseTest)
+		                                                                                   ? FLinearColor(0.03f, 0.09f,
+		                                                                                                  0.11f, 0.98f)
+		                                                                                   : HudBgVoid;
+	                                                                        })
+	                                                                    .Padding(FMargin(14.0f, 10.0f))
+	                                                                    .HAlign(HAlign_Center)
+	                                                                        [SNew(STextBlock)
+	                                                                             .Text(FText::FromString(TEXT("TEST")))
+	                                                                             .Font(FontLabel)
+	                                                                             .ColorAndOpacity_Lambda(
+	                                                                                 [this]()
+	                                                                                 {
+		                                                                                 return (SelectedMenuMode ==
+		                                                                                         EMatchMode::
+		                                                                                             ShowcaseTest)
+		                                                                                            ? HudCyan
 		                                                                                            : HudTextDim;
 	                                                                                 })]]]]]
 
@@ -3108,31 +3161,35 @@ TSharedRef<SWidget> UCornucopiaHUDWidget::BuildMatchEndOverlay()
 	                                                    .BorderBackgroundColor(HudBgVoid)
 	                                                    .Padding(FMargin(14.0f, 12.0f))
 	                                                        [SNew(SVerticalBox) +
-	                                                         SVerticalBox::Slot().AutoHeight().Padding(
-	                                                             0, 2)[SNew(STextBlock)
-	                                                                       .Text_Lambda(
-	                                                                           [this]()
-	                                                                           {
-		                                                                           const UWorld* World = GetWorld();
-		                                                                           const ACornucopiaGameState* GS =
-		                                                                               World
-		                                                                                   ? World->GetGameState<
-		                                                                                         ACornucopiaGameState>()
-		                                                                                   : nullptr;
-		                                                                           const TCHAR* ModeStr =
-		                                                                               (GS &&
-		                                                                                GS->GetMatchMode() ==
+	                                                         SVerticalBox::Slot().AutoHeight().Padding(0, 2)
+	                                                             [SNew(STextBlock)
+	                                                                  .Text_Lambda(
+	                                                                      [this]()
+	                                                                      {
+		                                                                      const UWorld* World = GetWorld();
+		                                                                      const ACornucopiaGameState* GS =
+		                                                                          World ? World->GetGameState<
+		                                                                                      ACornucopiaGameState>()
+		                                                                                : nullptr;
+		                                                                      const TCHAR* ModeStr =
+		                                                                          TEXT("STANDARD (24)");
+		                                                                      if (GS && GS->GetMatchMode() ==
 		                                                                                    EMatchMode::QuarterQuell48)
-		                                                                                   ? TEXT("50TH QUARTER QUELL "
-		                                                                                          "(48)")
-		                                                                                   : TEXT("STANDARD (24)");
-		                                                                           return FText::FromString(
-		                                                                               FString::Printf(
-		                                                                                   TEXT("MODE:          %s"),
-		                                                                                   ModeStr));
-	                                                                           })
-	                                                                       .Font(FontStat)
-	                                                                       .ColorAndOpacity(HudTextBright)] +
+		                                                                      {
+			                                                                      ModeStr =
+			                                                                          TEXT("50TH QUARTER QUELL (48)");
+		                                                                      }
+		                                                                      else if (GS &&
+		                                                                               GS->GetMatchMode() ==
+		                                                                                   EMatchMode::ShowcaseTest)
+		                                                                      {
+			                                                                      ModeStr = TEXT("TEST (SHOWCASE)");
+		                                                                      }
+		                                                                      return FText::FromString(FString::Printf(
+		                                                                          TEXT("MODE:          %s"), ModeStr));
+	                                                                      })
+	                                                                  .Font(FontStat)
+	                                                                  .ColorAndOpacity(HudTextBright)] +
 	                                                         SVerticalBox::Slot().AutoHeight().Padding(
 	                                                             0, 2)[SNew(STextBlock)
 	                                                                       .Text_Lambda(

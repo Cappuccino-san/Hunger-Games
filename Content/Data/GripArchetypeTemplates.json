@@ -1,0 +1,133 @@
+{
+  "schema_version": "4.1.0",
+  "archetypes": {
+    "1H_Blade_Blunt": {
+      "reference_weapon": "SM_WPN_ArenaSword",
+      "attach_socket": "weapon_r",
+      "primary_finger_preset": "power_fist_thumb_lock",
+      "offhand_ik_enabled": false,
+      "elbow_pole_preset": "neutral_ready",
+      "weapons": [
+        "SM_WPN_ArenaSword",
+        "SM_WPN_CombatKnife",
+        "SM_WPN_Machete",
+        "SM_WPN_Hatchet",
+        "SM_WPN_Sickle",
+        "SM_WPN_SpikedMace"
+      ]
+    },
+    "2H_Polearm_Axe": {
+      "reference_weapon": "SM_WPN_HuntingSpear",
+      "attach_socket": "weapon_r",
+      "primary_finger_preset": "polearm_dual_wrap",
+      "secondary_finger_preset": "polearm_dual_wrap",
+      "offhand_ik_enabled": true,
+      "offhand_ik_source": "grip_secondary_in_primary_space",
+      "elbow_pole_preset": "low_tucked_polearm",
+      "weapons": [
+        "SM_WPN_BattleAxe",
+        "SM_WPN_HuntingSpear",
+        "SM_WPN_ImprovisedSpear",
+        "SM_WPN_Trident"
+      ]
+    },
+    "2H_Draw_Aim": {
+      "reference_weapon": "SM_WPN_RecurveBow",
+      "attach_socket": "weapon_l",
+      "primary_finger_preset": "bow_cradle_draw_hook_l",
+      "secondary_finger_preset": "bow_cradle_draw_hook_r",
+      "offhand_ik_enabled": true,
+      "offhand_ik_source": "grip_secondary_in_primary_space + draw_alpha * draw_pull_offset_in_primary_cm",
+      "elbow_pole_preset": "high_back_draw",
+      "weapons": [
+        "SM_WPN_RecurveBow",
+        "SM_WPN_Slingshot"
+      ]
+    },
+    "2H_Blowgun_Aim": {
+      "reference_weapon": "SM_WPN_Blowgun",
+      "attach_socket": "weapon_r",
+      "primary_finger_preset": "blowgun_tube_pinch",
+      "secondary_finger_preset": "blowgun_tube_pinch",
+      "offhand_ik_enabled": true,
+      "offhand_ik_source": "grip_secondary_in_primary_space",
+      "head_lookat_target": "aim_ref.in_primary_space",
+      "elbow_pole_preset": "cheek_tucked_aim",
+      "weapons": [
+        "SM_WPN_Blowgun"
+      ]
+    },
+    "1H_Throw_Trap": {
+      "reference_weapon": "SM_WPN_ImprovisedSling",
+      "attach_socket": "weapon_r",
+      "primary_finger_preset": "sling_cord_loop",
+      "offhand_ik_state_weights": {
+        "load_ready": 1.0,
+        "windup_spin": 0.0,
+        "release_followthrough": 0.0
+      },
+      "elbow_pole_preset": "throw_windup",
+      "weapons": [
+        "SM_WPN_ThrowingKnife",
+        "SM_WPN_ImprovisedSling",
+        "SM_TRAP_Snare"
+      ]
+    }
+  },
+  "finger_presets": {
+    "power_fist_thumb_lock": {
+      "index": 1.0,
+      "middle": 1.0,
+      "ring": 1.0,
+      "pinky": 0.95,
+      "thumb_oppose_deg": 50.0,
+      "thumb_curl": 0.8,
+      "notes": "Full hammer/saber power fist (52/58/34 deg curl) with thumb locked over index/middle."
+    },
+    "polearm_dual_wrap": {
+      "index": 0.9,
+      "middle": 0.95,
+      "ring": 0.95,
+      "pinky": 0.9,
+      "thumb_oppose_deg": 45.0,
+      "thumb_curl": 0.68,
+      "notes": "Firm cylindrical shaft wrap with slight index relaxation for directional steering and zero palm over-curl."
+    },
+    "bow_cradle_draw_hook_l": {
+      "index": 0.58,
+      "middle": 0.68,
+      "ring": 0.74,
+      "pinky": 0.78,
+      "thumb_oppose_deg": 38.0,
+      "thumb_curl": 0.42,
+      "notes": "Relaxed bow-hand cradle on riser (avoids bow-torque death grip)."
+    },
+    "bow_cradle_draw_hook_r": {
+      "index": 0.78,
+      "middle": 0.84,
+      "ring": 0.82,
+      "pinky": 0.95,
+      "thumb_oppose_deg": 24.0,
+      "thumb_curl": 0.3,
+      "notes": "3-finger Mediterranean string hook (index/middle/ring curled, pinky tucked, thumb relaxed toward jaw)."
+    },
+    "blowgun_tube_pinch": {
+      "index": 0.82,
+      "middle": 0.86,
+      "ring": 0.86,
+      "pinky": 0.8,
+      "thumb_oppose_deg": 46.0,
+      "thumb_curl": 0.6,
+      "notes": "Light, steady cylindrical grip around narrow 3 cm bamboo tube."
+    },
+    "sling_cord_loop": {
+      "index": 0.88,
+      "middle": 0.94,
+      "ring": 0.94,
+      "pinky": 0.88,
+      "thumb_oppose_deg": 52.0,
+      "thumb_curl": 0.82,
+      "notes": "Retention cord looped on middle/ring finger, release knot pinched between thumb and index."
+    }
+  }
+}

@@ -2,14 +2,14 @@
 
 [![CI](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Cappuccino-san/Hunger-Games/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/Release-v1.0.4-blue)](https://github.com/Cappuccino-san/Hunger-Games/releases)
-![Unreal Engine](https://img.shields.io/badge/Unreal_Engine-5.6.1-0E1128?logo=unrealengine&logoColor=white)
+![Unreal Engine](https://img.shields.io/badge/Unreal_Engine-5.9.0-0E1128?logo=unrealengine&logoColor=white)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![clang-format](https://img.shields.io/badge/clang--format-21.1.6-262D3A?logo=llvm&logoColor=white)
 ![Git LFS](https://img.shields.io/badge/Git_LFS-70_Assets_(3.58_MiB)-F05032?logo=git&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows_x64-0078D6?logo=windows&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Project Cornucopia** is a deterministic, 24- and 48-tribute Hunger Games survival arena built in **Unreal Engine 5.6.1 (C++20)** — engineered from the ground up with `90%+` text-editable C++/CSV/INI architecture, zero third-party asset dependencies in Git, and standalone `Win64 Shipping` packaging. Every match generates a fresh `1024 m × 1024 m` 5-biome arena from a single integer seed while reproducing bit-identical terrain, Cornucopia layout, loot manifests, token assignments, and simulation outcomes across runs.
+**Project Cornucopia** is a deterministic, 24- and 48-tribute Hunger Games survival arena built in **Unreal Engine 5.9.0 (C++20)** — engineered from the ground up with `90%+` text-editable C++/CSV/INI architecture, zero third-party asset dependencies in Git, and standalone `Win64 Shipping` packaging. Every match generates a fresh `1024 m × 1024 m` 5-biome arena from a single integer seed while reproducing bit-identical terrain, Cornucopia layout, loot manifests, token assignments, and simulation outcomes across runs.
 
 ---
 
@@ -96,11 +96,11 @@ All **28/28 Gate 2 checks PASS** (`13,530` sampled frames, **`0` post-load hitch
 
 ### Build, Test & Package From Source
 
-**Prerequisites:** Unreal Engine `5.6.1`, Visual Studio 2022 C++ Build Tools (MSVC v143 + Windows SDK + `.NET 4.8`), Git LFS, Python 3, `clang-format 21.1.6`.
+**Prerequisites:** Unreal Engine `5.9.0`, Visual Studio 2022 C++ Build Tools (MSVC v143 + Windows SDK + `.NET 4.8`), Git LFS, Python 3, `clang-format 21.1.6`.
 
 ```powershell
 # 1. Configure UE5_ROOT, pull LFS assets (70 files, 3.58 MiB), and validate Phase 0 schemas
-[Environment]::SetEnvironmentVariable("UE5_ROOT", "D:\SN850X\UE_5.6", "User")
+[Environment]::SetEnvironmentVariable("UE5_ROOT", "D:\SN850X\UE_5.9", "User")
 git lfs pull
 python Scripts/validate_schemas.py --tables-dir Data/Tables --check-manifest Content/External/MANIFEST.json
 
@@ -131,7 +131,7 @@ Hunger-Games/
 
 ### Authoring Guides & Documentation
 
-* **[Blender Character Authoring & Drop-In Guide](docs/BLENDER_CHARACTER_GUIDE.md):** Export the exact UE 5.6 `TutorialTPP` rig/scale template, sculpt Male & Female tribute meshes in Blender with 5-slot PBR materials (`Mat_Skin`, `Mat_Hair`, `Mat_Shirt`, `Mat_PantsBoots`, `Mat_Trim`), and import drop-in FBX replacements with zero manual retargeting.
+* **[Blender Character Authoring & Drop-In Guide](docs/BLENDER_CHARACTER_GUIDE.md):** Export the exact UE 5.9 `TutorialTPP` rig/scale template, sculpt Male & Female tribute meshes in Blender with 5-slot PBR materials (`Mat_Skin`, `Mat_Hair`, `Mat_Shirt`, `Mat_PantsBoots`, `Mat_Trim`), and import drop-in FBX replacements with zero manual retargeting.
 
 ### Completed Milestones (`M0`–`M6`) & Verification Reports
 

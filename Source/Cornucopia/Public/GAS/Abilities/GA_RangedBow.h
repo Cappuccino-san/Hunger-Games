@@ -67,6 +67,8 @@ public:
 		return FMath::Clamp(DrawElapsedSeconds / FMath::Max(0.05f, EffectiveFullDrawSeconds), 0.0f, 1.0f);
 	}
 	float GetDrawElapsedSeconds() const { return DrawElapsedSeconds; }
+	float GetFullDrawHoldSeconds() const { return FullDrawHoldSeconds; }
+	ERangedAnimState GetRangedAnimState() const;
 	const TArray<FVector>& GetTrajectoryPreviewPoints() const { return CachedTrajectoryPreview; }
 
 	/** Per-weapon ballistic tuning (draw time, launch speed, gravity, firing noise, recoverability). */
@@ -100,8 +102,10 @@ private:
 	FName ActiveWeaponId = NAME_None;
 	FName RequiredAmmoId = NAME_None;
 	ECornucopiaWeaponArchetype ActiveArchetype = ECornucopiaWeaponArchetype::RecurveBow;
+	ECornucopiaAnimWeaponGroup ActiveAnimWeaponGroup = ECornucopiaAnimWeaponGroup::RecurveBow;
 
 	float DrawElapsedSeconds = 0.0f;
+	float FullDrawHoldSeconds = 0.0f;
 	float CurrentDrawAlpha = 0.0f;
 	float EffectiveFullDrawSeconds = BowFullDrawTimeSeconds;
 	FRangedWeaponProfile ActiveProfile;

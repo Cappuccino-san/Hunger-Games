@@ -15,6 +15,7 @@
 UGA_RangedBow::UGA_RangedBow()
 {
 	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
 
 	FGameplayTagContainer AssetTags;
 	AssetTags.AddTag(CornucopiaTags::Ability_Combat_RangedBow);
@@ -74,6 +75,7 @@ void UGA_RangedBow::ActivateAbility(const FGameplayAbilitySpecHandle Handle, con
 	ActiveWeaponId = Tribute->GetEquippedWeaponId();
 	ActiveWeaponRow = Tribute->GetEquippedWeaponRow();
 	ActiveArchetype = Tribute->GetEquippedWeaponArchetype();
+	ActiveAnimWeaponGroup = Tribute->ResolveAnimWeaponGroup();
 	RequiredAmmoId = ATributeCharacter::GetRequiredAmmoIdForRow(ActiveWeaponRow);
 	ActiveProfile = ResolveRangedProfile(ActiveWeaponId, ActiveArchetype);
 
@@ -82,6 +84,7 @@ void UGA_RangedBow::ActivateAbility(const FGameplayAbilitySpecHandle Handle, con
 	EffectiveFullDrawSeconds = Attrs->IsHypothermic() ? (BaseFullDraw / HypothermiaDrawSpeedFactor) : BaseFullDraw;
 
 	DrawElapsedSeconds = 0.0f;
+	FullDrawHoldSeconds = 0.0f;
 	CurrentDrawAlpha = 0.0f;
 	PendingStaminaDrainAccumulator = 0.0f;
 	bShotReleased = false;
@@ -110,16 +113,22 @@ void UGA_RangedBow::TickBowDraw(float DeltaSeconds)
 	}
 
 	DrawElapsedSeconds += DeltaSeconds;
-	CurrentDrawAlpha = FMath::Clamp((DrawElapsedSeconds - MinDrawTimeSeconds) /
-	                                    FMath::Max(0.05f, EffectiveFullDrawSeconds - MinDrawTimeSeconds),
-	                                0.0f, 1.0f);
+	const float RawDrawAlpha = FMath::Clamp((DrawElapsedSeconds - MinDrawTimeSeconds) /
+	                                            FMath::Max(0.05f, EffectiveFullDrawSeconds - MinDrawTimeSeconds),
+	                                        0.0f, 1.0f);
+	CurrentDrawAlpha = FMath::InterpEaseOut(0.0f, 1.0f, RawDrawAlpha, 1.45f);
+
+	if (DrawElapsedSeconds >= EffectiveFullDrawSeconds)
+	{
+		FullDrawHoldSeconds += DeltaSeconds;
+	}
 
 	// §2.1 / [M2.02] Bow draw stamina drain scaled by BowDrawStaminaCost [0.85, 1.15] (TOK_MockingjayPin)
 	const float BaseDrainPerSec =
 	    (ActiveWeaponRow.StaminaCost > 0.0f)
 	        ? ActiveWeaponRow.StaminaCost
-	        : ((ActiveArchetype == ECornucopiaWeaponArchetype::ImprovisedSling) ? SlingBaseStaminaDrainPerSec
-	                                                                            : BowBaseStaminaDrainPerSec);
+	        : ((ActiveAnimWeaponGroup == ECornucopiaAnimWeaponGroup::Sling) ? SlingBaseStaminaDrainPerSec
+	                                                                        : BowBaseStaminaDrainPerSec);
 	const float TokenBowScale = FMath::Clamp(Attrs->GetBowDrawStaminaCost(), UTributeAttributeSet::MinTokenScalar,
 	                                         UTributeAttributeSet::MaxTokenScalar);
 	// Ramp drain from 50% while pulling back to 100% while holding full draw (9.0/s for RecurveBow)
@@ -276,7 +285,9 @@ void UGA_RangedBow::FireBallisticProjectile(ATributeCharacter* Tribute)
 	FVector LaunchOrigin = FVector::ZeroVector;
 	const FVector LaunchVelocity = ComputeLaunchOriginAndVelocity(Tribute, CurrentDrawAlpha, LaunchOrigin);
 
-	const float DamageScale = FMath::Lerp(MinDrawDamageScale, 1.0f, CurrentDrawAlpha);
+	const bool bIsBlowgun = (ActiveWeaponId == FName(TEXT("WPN_Blowgun")));
+	const float EffectiveMinDrawScale = bIsBlowgun ? 0.85f : MinDrawDamageScale;
+	const float DamageScale = FMath::Lerp(EffectiveMinDrawScale, 1.0f, CurrentDrawAlpha);
 	const bool bIsBow = (ActiveArchetype == ECornucopiaWeaponArchetype::RecurveBow);
 
 	FCornucopiaProjectileLaunchParams Params;
@@ -316,6 +327,25 @@ void UGA_RangedBow::FireBallisticProjectile(ATributeCharacter* Tribute)
 
 	Tribute->PlayWeaponDrawMontage(ActiveArchetype, /*bRelease=*/true);
 	Tribute->NotifyBowShotReleased();
+
+	float ReleaseRecoil = 0.55f;
+	switch (ActiveAnimWeaponGroup)
+	{
+	case ECornucopiaAnimWeaponGroup::Blowgun:
+		ReleaseRecoil = 0.22f;
+		break;
+	case ECornucopiaAnimWeaponGroup::Slingshot:
+		ReleaseRecoil = 0.38f;
+		break;
+	case ECornucopiaAnimWeaponGroup::Sling:
+		ReleaseRecoil = 0.48f;
+		break;
+	case ECornucopiaAnimWeaponGroup::RecurveBow:
+	default:
+		ReleaseRecoil = 0.55f;
+		break;
+	}
+	Tribute->NotifyCombatRecoil(ReleaseRecoil);
 	if (ActiveProfile.bPlayLoudReleaseAudio)
 	{
 		if (UCornucopiaAudioSubsystem* AudioSub = World->GetSubsystem<UCornucopiaAudioSubsystem>())
@@ -364,6 +394,23 @@ void UGA_RangedBow::InputReleased(const FGameplayAbilitySpecHandle Handle, const
 	ReleaseShot();
 }
 
+ERangedAnimState UGA_RangedBow::GetRangedAnimState() const
+{
+	if (bShotReleased)
+	{
+		return ERangedAnimState::ReleaseSnap;
+	}
+	if (!IsActive())
+	{
+		return ERangedAnimState::Idle;
+	}
+	if (DrawElapsedSeconds >= EffectiveFullDrawSeconds || CurrentDrawAlpha >= 0.98f)
+	{
+		return ERangedAnimState::HoldOrAim;
+	}
+	return ERangedAnimState::DrawOrRaise;
+}
+
 void UGA_RangedBow::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
                                const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility,
                                bool bWasCancelled)
@@ -379,5 +426,6 @@ void UGA_RangedBow::EndAbility(const FGameplayAbilitySpecHandle Handle, const FG
 	CachedTrajectoryPreview.Reset();
 	CurrentDrawAlpha = 0.0f;
 	DrawElapsedSeconds = 0.0f;
+	FullDrawHoldSeconds = 0.0f;
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
 }

@@ -13,6 +13,70 @@ class UCharacterMovementComponent;
 class UPoseSearchDatabase;
 class UTributeAnimInstance;
 
+USTRUCT(BlueprintType)
+struct CORNUCOPIA_API FTributeAnimIKTargets
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	bool bEnableRightHandIK = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	FVector RightHandIKTargetCS = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	float RightHandIKAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	bool bEnableLeftHandIK = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	FVector LeftHandIKTargetCS = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	float LeftHandIKAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	float UpperBodyBlendWeight = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	float AimOffsetYawClamped = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	float AimOffsetPitchClamped = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	float RecoilKickAlpha = 0.0f;
+
+	/** Phase 4/6: Pelvis/ribcage-space elbow pole hints (Component Space) from WeaponGripManifest.json. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	FVector JointTargetRightCS = FVector(-12.0f, 38.0f, -18.0f);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	FVector JointTargetLeftCS = FVector(-12.0f, -38.0f, -18.0f);
+
+	/** Phase 6: Wall-avoidance pullback alpha & ik_hand_gun retraction offset in Component Space. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	float WallPullbackAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	FVector IKHandGunOffsetCS = FVector::ZeroVector;
+
+	/** Phase 5/6: Hand-anchored Blowgun Aim_Ref lip target for Head/Neck Look-At IK. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	FVector HeadLookAtTargetCS = FVector::ZeroVector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	float HeadLookAtAlpha = 0.0f;
+
+	/** Phase 1/6: Twist-bone mirror parameters (+0.50 lowerarm, -0.50 upperarm clamped +/-40 deg). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	float LowerArmTwistInfluence = 0.50f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	float UpperArmTwistInfluence = -0.50f;
+};
+
 /**
  * Smoothed procedural upper-body & posture targets evaluated in Component Space when external
  * GASP / authored combat montages are not yet hydrated ([M2.03b]).
@@ -48,6 +112,12 @@ struct CORNUCOPIA_API FTributeProceduralPoseState
 	float CrouchAlpha = 0.0f;
 	float SlideAlpha = 0.0f;
 	float AirAlpha = 0.0f;
+
+	// Wave 2 polish: smooth idle<->locomotion crossfade, melee forward lunge, and finger grip curl
+	float LocomotionBlendAlpha = 0.0f;
+	float MeleeLungeForwardCm = 0.0f;
+	float RightHandGripAlpha = 0.0f;
+	float LeftHandGripAlpha = 0.0f;
 };
 
 /**
@@ -85,12 +155,18 @@ struct CORNUCOPIA_API FTributeAnimInstanceProxy : public FAnimInstanceProxy
 	float CachedAimYawOffset = 0.0f;
 	float CachedBowDrawAlpha = 0.0f;
 	float CachedBowReleaseAlpha = 0.0f;
+	float CachedRangedHoldTimeSeconds = 0.0f;
 	float CachedMeleePhaseAlpha = 0.0f;
 	float CachedParryWindowAlpha = 0.0f;
 	float CachedThrowProgress = 0.0f;
+	float CachedTrapDeployProgress = 0.0f;
+	float CachedRecoilAlpha = 0.0f;
 
 	ETributeGait CachedGait = ETributeGait::Idle;
 	ECornucopiaWeaponArchetype CachedWeaponArchetype = ECornucopiaWeaponArchetype::Unarmed;
+	ECornucopiaAnimWeaponGroup CachedAnimWeaponGroup = ECornucopiaAnimWeaponGroup::Unarmed;
+	EMeleeAnimStyle CachedMeleeAnimStyle = EMeleeAnimStyle::Unarmed;
+	ERangedAnimState CachedRangedAnimState = ERangedAnimState::Idle;
 	EMeleeAttackPhase CachedMeleePhase = EMeleeAttackPhase::None;
 	EMeleeSwingDirection CachedSwingDirection = EMeleeSwingDirection::RightToLeft;
 
@@ -111,7 +187,14 @@ struct CORNUCOPIA_API FTributeAnimInstanceProxy : public FAnimInstanceProxy
 	bool bCachedIsPoiseBroken = false;
 	bool bCachedIsParryStaggered = false;
 	bool bCachedIsThrowing = false;
+	bool bCachedIsDeployingTrap = false;
+	bool bCachedLeftHandIKValid = false;
 	bool bCachedHasActiveMontage = false;
+
+	FVector CachedLeftHandIKTargetCS = FVector::ZeroVector;
+	FVector CachedWallPullbackOffsetCS = FVector::ZeroVector;
+	float CachedWallPullbackAlpha = 0.0f;
+	FName CachedEquippedWeaponId = NAME_None;
 
 	FTributeProceduralPoseState CurrentPoseState;
 
@@ -244,6 +327,21 @@ protected:
 	ECornucopiaWeaponArchetype EquippedWeaponArchetype = ECornucopiaWeaponArchetype::Unarmed;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	ECornucopiaAnimWeaponGroup AnimWeaponGroup = ECornucopiaAnimWeaponGroup::Unarmed;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	EMeleeAnimStyle MeleeAnimStyle = EMeleeAnimStyle::Unarmed;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	ERangedAnimState RangedAnimState = ERangedAnimState::Idle;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	float RangedHoldTimeSeconds = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|IK")
+	FTributeAnimIKTargets IKTargets;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
 	EMeleeAttackPhase MeleeAttackPhase = EMeleeAttackPhase::None;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
@@ -283,6 +381,15 @@ protected:
 	float ThrowAnimationProgress = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	bool bIsDeployingTrap = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	float TrapDeployProgress = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
+	float CombatRecoilAlpha = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
 	bool bIsDodging = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cornucopia|Combat")
@@ -308,5 +415,16 @@ private:
 
 	FRotator CachedActorRotation = FRotator::ZeroRotator;
 	FRotator CachedAimRotation = FRotator::ZeroRotator;
+	FVector CachedRightHandIKTargetCS = FVector::ZeroVector;
+	bool bCachedRightHandIKValid = false;
+	FVector CachedLeftHandIKTargetCS = FVector::ZeroVector;
+	bool bCachedLeftHandIKValid = false;
+	FVector CachedJointTargetRightCS = FVector(-12.0f, 38.0f, -18.0f);
+	FVector CachedJointTargetLeftCS = FVector(-12.0f, -38.0f, -18.0f);
+	FVector CachedWallPullbackOffsetCS = FVector::ZeroVector;
+	float CachedWallPullbackAlpha = 0.0f;
+	FVector CachedBlowgunAimRefCS = FVector::ZeroVector;
+	bool bCachedBlowgunLookAtValid = false;
+	FName CachedEquippedWeaponId = NAME_None;
 	float DesiredControllerYawLastUpdate = 0.0f;
 };

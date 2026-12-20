@@ -481,6 +481,11 @@ void AArenaHazardZoneActor::Tick(float DeltaSeconds)
 		ClearAllHazardOverlaps();
 		return;
 	}
+	if (MatchMode == EMatchMode::ShowcaseTest || (GS && GS->GetMatchMode() == EMatchMode::ShowcaseTest))
+	{
+		ClearAllHazardOverlaps();
+		return;
+	}
 
 	float ZoneTime = CurrentZoneTimeSeconds;
 	if (bUsingManualTimeOverride)

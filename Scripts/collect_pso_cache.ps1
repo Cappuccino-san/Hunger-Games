@@ -2,7 +2,7 @@
 .SYNOPSIS
     Runs a repeatable DX12 PSO collection pass (-logPSO) across L_ArenaRuntime covering all 5 biomes,
     all 5 Cornucopia archetypes, tributes, weapons, and all 5 Gamemaker hazards using the cooked Win64
-    standalone binary (required by UE 5.6 !WITH_EDITOR FPipelineFileCacheManager), then expands/compiles
+    standalone binary (required by UE 5.9 !WITH_EDITOR FPipelineFileCacheManager), then expands/compiles
     the recorded .rec.upipelinecache files + cooked stable shader keys (.scl.csv) into
     Build/Windows/PipelineCaches/Cornucopia_PCD3D_SM6.spc.
 #>
@@ -44,8 +44,8 @@ $ReportJsonPath = Join-Path $RepoRoot "Saved\Profiling\pso_collection_summary.js
 
 function Resolve-EngineRoot {
     param([string]$ExplicitEngine)
-    $CandidateRoots = @($ExplicitEngine, $env:UE5_ROOT, "D:\SN850X\UE_5.6")
-    $RegPath = "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.6"
+    $CandidateRoots = @($ExplicitEngine, $env:UE5_ROOT, "D:\SN850X\UE_5.9")
+    $RegPath = "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.9"
     if (Test-Path $RegPath) {
         $CandidateRoots += (Get-ItemProperty $RegPath).InstalledDirectory
     }
@@ -54,7 +54,7 @@ function Resolve-EngineRoot {
             return $Root
         }
     }
-    throw "Unreal Engine 5.6 not found. Pass -EngineRoot <Path> or set `$env:UE5_ROOT."
+    throw "Unreal Engine 5.9 not found. Pass -EngineRoot <Path> or set `$env:UE5_ROOT."
 }
 
 $ResolvedEngineRoot = Resolve-EngineRoot -ExplicitEngine $EngineRoot

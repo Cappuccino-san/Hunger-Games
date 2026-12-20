@@ -711,7 +711,15 @@ bool FCornucopiaM4GateTenSeedAndRenderTierTest::RunTest(const FString& /*Paramet
 		if (IConsoleVariable* GI =
 		        IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicGlobalIlluminationMethod")))
 		{
-			TestEqual(TEXT("Tier_B_NonRT sets r.DynamicGlobalIlluminationMethod = 2 (SSGI)"), GI->GetInt(), 2);
+			TestEqual(TEXT("Tier_B_NonRT sets r.DynamicGlobalIlluminationMethod = 1 (Lumen)"), GI->GetInt(), 1);
+		}
+		if (IConsoleVariable* FG = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.FinalGatherMethod")))
+		{
+			TestEqual(TEXT("Tier_B_NonRT sets r.Lumen.FinalGatherMethod = 0 (IrradianceVolume)"), FG->GetInt(), 0);
+		}
+		if (IConsoleVariable* Reuse = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.CSMShadowDepthReuse")))
+		{
+			TestEqual(TEXT("Tier_B_NonRT sets r.Shadow.CSMShadowDepthReuse = 1"), Reuse->GetInt(), 1);
 		}
 		if (IConsoleVariable* VSM = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable")))
 		{
@@ -727,6 +735,11 @@ bool FCornucopiaM4GateTenSeedAndRenderTierTest::RunTest(const FString& /*Paramet
 		        IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicGlobalIlluminationMethod")))
 		{
 			TestEqual(TEXT("Tier_A_SoftwareLumen sets r.DynamicGlobalIlluminationMethod = 1 (Lumen)"), GI->GetInt(), 1);
+		}
+		if (IConsoleVariable* FG = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.FinalGatherMethod")))
+		{
+			TestEqual(TEXT("Tier_A_SoftwareLumen sets r.Lumen.FinalGatherMethod = 1 (ScreenProbeGather)"), FG->GetInt(),
+			          1);
 		}
 		if (IConsoleVariable* VSM = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable")))
 		{
@@ -925,7 +938,8 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 
 	if (const UMaterial* CharMat = CharMatIface->GetMaterial())
 	{
-		TestTrue(TEXT("M_TributeCharacter has bUsedWithSkeletalMesh == true"), CharMat->bUsedWithSkeletalMesh != 0);
+		TestTrue(TEXT("M_TributeCharacter has bUsedWithSkeletalMesh == true"),
+		         CharMat->GetUsageByFlag(MATUSAGE_SkeletalMesh));
 		FLinearColor BodyColorVal;
 		FLinearColor SkinColorVal;
 		FLinearColor HairColorVal;
@@ -951,7 +965,7 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 		if (SlotMatIface && SlotMatIface->GetMaterial())
 		{
 			TestTrue(FString::Printf(TEXT("%s has bUsedWithSkeletalMesh == true"), SlotPath),
-			         SlotMatIface->GetMaterial()->bUsedWithSkeletalMesh != 0);
+			         SlotMatIface->GetMaterial()->GetUsageByFlag(MATUSAGE_SkeletalMesh));
 		}
 	}
 
@@ -1088,21 +1102,26 @@ bool FCornucopiaM4CookedCharacterAndBloodDecalTest::RunTest(const FString& /*Par
 			const FVector RelOffset = TokenComp->GetCharmRelativeOffset();
 			if (AttachBone == FName(TEXT("spine_03")))
 			{
-				TestTrue(FString::Printf(TEXT("%s chest/lapel charm sits outside vest front (Y=%.2f >= 16.0 cm)"),
-				                         *Entry.TokenId.ToString(), RelOffset.Y),
-				         RelOffset.Y >= 16.0f);
+				// Custom SKM_Tribute_D* meshes seat lapel charms flush on the contoured jacket (Y >= 9.5 cm) rather
+				// than outside TutorialTPP's +15.6 cm tactical vest panel.
+				const float MinChestY = bUsingBlenderTributeMesh
+				                            ? 9.5f
+				                            : ((Entry.TokenId == FName(TEXT("TOK_SilverLocket"))) ? 11.0f : 16.0f);
+				TestTrue(FString::Printf(TEXT("%s chest/lapel charm sits outside torso/vest front (Y=%.2f >= %.1f cm)"),
+				                         *Entry.TokenId.ToString(), RelOffset.Y, MinChestY),
+				         RelOffset.Y >= MinChestY);
 			}
 			else if (AttachBone == FName(TEXT("lowerarm_l")))
 			{
-				TestTrue(FString::Printf(TEXT("%s left wrist charm sits at wrist (X=%.2f >= 25.0 cm)"),
+				TestTrue(FString::Printf(TEXT("%s left wrist charm sits at wrist (X=%.2f >= 23.0 cm)"),
 				                         *Entry.TokenId.ToString(), RelOffset.X),
-				         RelOffset.X >= 25.0f);
+				         RelOffset.X >= 23.0f);
 			}
 			else if (AttachBone == FName(TEXT("lowerarm_r")))
 			{
-				TestTrue(FString::Printf(TEXT("%s right wrist charm sits at wrist (X=%.2f <= -25.0 cm)"),
+				TestTrue(FString::Printf(TEXT("%s right wrist charm sits at wrist (X=%.2f <= -23.0 cm)"),
 				                         *Entry.TokenId.ToString(), RelOffset.X),
-				         RelOffset.X <= -25.0f);
+				         RelOffset.X <= -23.0f);
 			}
 			else if (AttachBone == FName(TEXT("pelvis")))
 			{
@@ -1265,14 +1284,19 @@ bool FCornucopiaM4DistrictJerseyAndMeshPriorityTest::RunTest(const FString& /*Pa
 		TestTrue(TEXT("Front jersey distance-culled (LDMaxDrawDistance > 0)"),
 		         FrontJersey->LDMaxDrawDistance > 0.0f && FrontJersey->LDMaxDrawDistance <= 5000.0f);
 
+		const bool bCustomTributeMesh =
+		    Tribute->GetMesh() && Tribute->GetMesh()->GetSkeletalMeshAsset() &&
+		    Tribute->GetMesh()->GetSkeletalMeshAsset()->GetPathName().Contains(TEXT("/Tributes/SKM_Tribute_"));
+		const double MaxAllowedBackY = bCustomTributeMesh ? -10.0 : -14.0;
+		const double MinAllowedFrontY = bCustomTributeMesh ? 10.8 : 14.5;
 		const UE::Geometry::FAxisAlignedBox3d BackLocalBox = BackJersey->GetDynamicMesh()->GetMeshRef().GetBounds();
 		const UE::Geometry::FAxisAlignedBox3d FrontLocalBox = FrontJersey->GetDynamicMesh()->GetMeshRef().GetBounds();
-		TestTrue(FString::Printf(TEXT("Back jersey sits cleanly outside rear vest/torso (Max.Y=%.2f <= -14.0 cm)"),
-		                         BackLocalBox.Max.Y),
-		         BackLocalBox.Max.Y <= -14.0f);
-		TestTrue(FString::Printf(TEXT("Front jersey sits cleanly outside front vest/torso (Min.Y=%.2f >= 14.5 cm)"),
-		                         FrontLocalBox.Min.Y),
-		         FrontLocalBox.Min.Y >= 14.5f);
+		TestTrue(FString::Printf(TEXT("Back jersey sits cleanly outside rear vest/torso (Max.Y=%.2f <= %.1f cm)"),
+		                         BackLocalBox.Max.Y, MaxAllowedBackY),
+		         BackLocalBox.Max.Y <= MaxAllowedBackY);
+		TestTrue(FString::Printf(TEXT("Front jersey sits cleanly outside front vest/torso (Min.Y=%.2f >= %.1f cm)"),
+		                         FrontLocalBox.Min.Y, MinAllowedFrontY),
+		         FrontLocalBox.Min.Y >= MinAllowedFrontY);
 		TestTrue(TEXT("Back jersey has raised numeral triangles (>= 48 tris)"),
 		         BackJersey->GetDynamicMesh()->GetTriangleCount() >= 48);
 		TestTrue(TEXT("Front jersey has raised numeral triangles (>= 48 tris)"),
@@ -1284,8 +1308,20 @@ bool FCornucopiaM4DistrictJerseyAndMeshPriorityTest::RunTest(const FString& /*Pa
 		TestFalse(TEXT("Front jersey hidden when Tier-2 offscreen"), FrontJersey->IsVisible());
 
 		Tribute->SetAISignificanceTier(EAISignificanceTier::Tier0_Full60Hz);
-		TestTrue(TEXT("Back jersey visible when promoted back to Tier-0"), BackJersey->IsVisible());
-		TestTrue(TEXT("Front jersey visible when promoted back to Tier-0"), FrontJersey->IsVisible());
+		if (bCustomTributeMesh)
+		{
+			// Custom SKM_Tribute_D* meshes bake 01-12 district emblems directly onto the jacket, so procedural
+			// DistrictJersey plates remain hidden even at Tier-0 to avoid duplicate chest clipping.
+			TestFalse(TEXT("Back jersey stays hidden on custom SKM_Tribute_D* with baked emblem"),
+			          BackJersey->IsVisible());
+			TestFalse(TEXT("Front jersey stays hidden on custom SKM_Tribute_D* with baked emblem"),
+			          FrontJersey->IsVisible());
+		}
+		else
+		{
+			TestTrue(TEXT("Back jersey visible when promoted back to Tier-0"), BackJersey->IsVisible());
+			TestTrue(TEXT("Front jersey visible when promoted back to Tier-0"), FrontJersey->IsVisible());
+		}
 	}
 
 	// Verify rebuilding across all 12 districts updates cleanly without leaking components

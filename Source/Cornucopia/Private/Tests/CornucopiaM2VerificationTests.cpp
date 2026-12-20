@@ -363,6 +363,8 @@ bool FCornucopiaM2TributeTokensTest::RunTest(const FString& /*Parameters*/)
 	{
 		TGuardValue<bool> SuppressEnsureErrors(FAutomationTestBase::bSuppressLogErrors, true);
 		TGuardValue<bool> SuppressEnsureWarnings(FAutomationTestBase::bSuppressLogWarnings, true);
+		AddExpectedError(TEXT("Ensure condition failed: ExistingTokenTagCount == 0"),
+		                 EAutomationExpectedErrorFlags::Contains, 0);
 		bDuplicateAllowed = TokenComp->ApplyToken(FName(TEXT("TOK_CoalCharm")));
 	}
 	TestFalse(TEXT("Duplicate ApplyToken() blocked when TokenTagCount > 0"), bDuplicateAllowed);

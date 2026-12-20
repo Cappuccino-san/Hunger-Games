@@ -37,14 +37,14 @@ function Resolve-UE5Root {
     if ($env:UE5_ROOT -and (Test-Path (Join-Path $env:UE5_ROOT "Engine\Build\BatchFiles\RunUAT.bat"))) {
         return $env:UE5_ROOT
     }
-    $RegPath = "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.6"
+    $RegPath = "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.9"
     if (Test-Path $RegPath) {
         $InstalledDir = (Get-ItemProperty $RegPath).InstalledDirectory
         if ($InstalledDir -and (Test-Path (Join-Path $InstalledDir "Engine\Build\BatchFiles\RunUAT.bat"))) {
             return $InstalledDir
         }
     }
-    throw "Unreal Engine 5.6 RunUAT.bat not found. Pass -EngineRoot <Path> or set `$env:UE5_ROOT."
+    throw "Unreal Engine 5.9 RunUAT.bat not found. Pass -EngineRoot <Path> or set `$env:UE5_ROOT."
 }
 
 $ResolvedEngineRoot = Resolve-UE5Root -ExplicitRoot $EngineRoot

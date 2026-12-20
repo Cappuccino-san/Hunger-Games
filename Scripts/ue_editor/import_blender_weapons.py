@@ -11,12 +11,12 @@ import unreal
 WEAPONS_DST_DIR = "/Game/Cornucopia/Weapons"
 
 WEAPON_MAT_SPECS = {
-    "M_WeaponMetal":   ((0.14, 0.15, 0.17), 0.90, 0.34, None),
-    "M_WeaponBronze":  ((0.48, 0.34, 0.16), 0.85, 0.36, None),
-    "M_WeaponWood":    ((0.20, 0.12, 0.06), 0.00, 0.68, None),
-    "M_WeaponLeather": ((0.14, 0.08, 0.04), 0.00, 0.58, None),
-    "M_WeaponCordage": ((0.36, 0.30, 0.21), 0.00, 0.88, None),
-    "M_WeaponPoison":  ((0.10, 0.58, 0.14), 0.00, 0.42, (0.03, 0.18, 0.04)),
+    "M_WeaponMetal":   ((0.54, 0.56, 0.60), 0.86, 0.32, None),
+    "M_WeaponBronze":  ((0.56, 0.40, 0.18), 0.85, 0.34, None),
+    "M_WeaponWood":    ((0.26, 0.15, 0.08), 0.00, 0.66, None),
+    "M_WeaponLeather": ((0.20, 0.11, 0.06), 0.00, 0.58, None),
+    "M_WeaponCordage": ((0.40, 0.33, 0.24), 0.00, 0.88, None),
+    "M_WeaponPoison":  ((0.12, 0.68, 0.14), 0.00, 0.42, (0.03, 0.20, 0.04)),
 }
 
 SLOT_TO_MAT = {
@@ -91,6 +91,22 @@ def _build_static_fbx_options() -> unreal.FbxImportUI:
     return opts
 
 
+def _build_skeletal_weapon_fbx_options() -> unreal.FbxImportUI:
+    opts = unreal.FbxImportUI()
+    opts.set_editor_property("automated_import_should_detect_type", False)
+    opts.set_editor_property("mesh_type_to_import", unreal.FBXImportType.FBXIT_SKELETAL_MESH)
+    opts.set_editor_property("import_mesh", True)
+    opts.set_editor_property("import_as_skeletal", True)
+    opts.set_editor_property("import_animations", False)
+    opts.set_editor_property("import_materials", False)
+    opts.set_editor_property("import_textures", False)
+    opts.set_editor_property("create_physics_asset", False)
+    sk_data = opts.skeletal_mesh_import_data
+    sk_data.set_editor_property("import_morph_targets", True)
+    sk_data.set_editor_property("update_skeleton_reference_pose", True)
+    return opts
+
+
 def import_blender_weapons() -> None:
     project_dir = os.path.abspath(unreal.Paths.project_dir())
     fbx_src_dir = os.path.join(project_dir, "Content", "External", "BlenderWeapons")
@@ -115,6 +131,7 @@ def import_blender_weapons() -> None:
         fbx_abs_path = os.path.join(fbx_src_dir, fbx_filename)
         asset_name = os.path.splitext(fbx_filename)[0]
         dst_asset_path = f"{WEAPONS_DST_DIR}/{asset_name}"
+        is_skeletal_weapon = asset_name.startswith("SK_")
 
         task = unreal.AssetImportTask()
         task.set_editor_property("filename", fbx_abs_path)
@@ -124,11 +141,29 @@ def import_blender_weapons() -> None:
         task.set_editor_property("replace_existing_settings", True)
         task.set_editor_property("automated", True)
         task.set_editor_property("save", False)
-        task.set_editor_property("options", _build_static_fbx_options())
+        task.set_editor_property("options", _build_skeletal_weapon_fbx_options() if is_skeletal_weapon else _build_static_fbx_options())
 
         asset_tools.import_asset_tasks([task])
 
         mesh = unreal.EditorAssetLibrary.load_asset(dst_asset_path)
+        if is_skeletal_weapon:
+            if mesh is None or not isinstance(mesh, unreal.SkeletalMesh):
+                raise RuntimeError(f"Failed to import SkeletalMesh from {fbx_abs_path} -> {dst_asset_path}")
+            sk_mats = mesh.get_editor_property("materials")
+            for idx, smat in enumerate(sk_mats):
+                slot_name = str(smat.get_editor_property("material_slot_name"))
+                target_key = SLOT_TO_MAT.get(slot_name, "M_WeaponWood")
+                smat.set_editor_property("material_interface", mats.get(target_key, default_mat))
+            mesh.set_editor_property("materials", sk_mats)
+            morphs = [str(m.get_name()) for m in (mesh.get_editor_property("morph_targets") or [])]
+            skel = mesh.get_editor_property("skeleton")
+            if skel is not None:
+                unreal.EditorAssetLibrary.save_loaded_asset(skel, only_if_is_dirty=False)
+            unreal.EditorAssetLibrary.save_loaded_asset(mesh, only_if_is_dirty=False)
+            imported_meshes.append(mesh)
+            unreal.log(f"[ImportBlenderWeapons] Imported Skeletal Weapon: {dst_asset_path} | Morphs={morphs} | Skeleton={skel.get_name() if skel else 'None'}")
+            continue
+
         if mesh is None or not isinstance(mesh, unreal.StaticMesh):
             raise RuntimeError(f"Failed to import StaticMesh from {fbx_abs_path} -> {dst_asset_path}")
 
@@ -137,6 +172,31 @@ def import_blender_weapons() -> None:
             slot_name = str(smat.get_editor_property("material_slot_name"))
             target_key = SLOT_TO_MAT.get(slot_name, "M_WeaponMetal")
             mesh.set_material(idx, mats.get(target_key, default_mat))
+
+        # Phase 6: Verify & sync StaticMesh sockets against Content/Data/WeaponGripManifest.json
+        manifest_path = os.path.join(project_dir, "Content", "Data", "WeaponGripManifest.json")
+        if os.path.isfile(manifest_path):
+            import json
+            with open(manifest_path, "r", encoding="utf-8") as mf:
+                manifest_data = json.load(mf).get("weapons", {})
+            if asset_name in manifest_data:
+                w_entry = manifest_data[asset_name]
+                expected = {
+                    "Grip_Primary": w_entry.get("grip_primary", {}).get("ue5_location_cm"),
+                    "Aim_Ref": w_entry.get("aim_ref", {}).get("ue5_location_cm"),
+                }
+                if "grip_secondary" in w_entry:
+                    expected["Grip_Secondary"] = w_entry["grip_secondary"].get("ue5_location_cm")
+                for sname, loc in expected.items():
+                    if not loc:
+                        continue
+                    sock = mesh.find_socket(sname)
+                    if sock is None:
+                        sock = unreal.StaticMeshSocket(outer=mesh)
+                        sock.set_editor_property("socket_name", sname)
+                        mesh.add_socket(sock)
+                    sock.set_editor_property("relative_location", unreal.Vector(float(loc[0]), float(loc[1]), float(loc[2])))
+                    sock.set_editor_property("relative_rotation", unreal.Rotator(0.0, 0.0, 0.0))
 
         unreal.EditorAssetLibrary.save_loaded_asset(mesh, only_if_is_dirty=False)
         imported_meshes.append(mesh)
@@ -154,7 +214,10 @@ def import_blender_weapons() -> None:
     forbidden = ("/Engine/Tutorial", "/Engine/Editor")
     violations = []
     for asset in list(mats.values()) + imported_meshes:
-        pkg_name = asset.get_outer().get_name()
+        if isinstance(asset, str):
+            pkg_name = asset.split(".")[0]
+        else:
+            pkg_name = asset.get_outer().get_name()
         for dep in (asset_reg.get_dependencies(pkg_name, dep_options) or []):
             dep_str = str(dep)
             if any(dep_str.startswith(p) for p in forbidden):

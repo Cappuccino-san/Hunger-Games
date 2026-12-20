@@ -44,8 +44,8 @@ New-Item -ItemType Directory -Force -Path $ProfilingDir | Out-Null
 
 function Resolve-EngineRoot {
     param([string]$ExplicitEngine)
-    $CandidateRoots = @($ExplicitEngine, $env:UE5_ROOT, "D:\SN850X\UE_5.6")
-    $RegPath = "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.6"
+    $CandidateRoots = @($ExplicitEngine, $env:UE5_ROOT, "D:\SN850X\UE_5.9")
+    $RegPath = "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.9"
     if (Test-Path $RegPath) {
         $CandidateRoots += (Get-ItemProperty $RegPath).InstalledDirectory
     }
@@ -72,7 +72,7 @@ function Resolve-TargetBinary {
             return @{ Binary = $EditorExe; IsEditor = $true; Label = "UnrealEditor-Game" }
         }
     }
-    throw "Neither packaged Cornucopia.exe nor UE 5.6 UnrealEditor.exe found. Pass -ExecutablePath or -EngineRoot."
+    throw "Neither packaged Cornucopia.exe nor UE 5.9 UnrealEditor.exe found. Pass -ExecutablePath or -EngineRoot."
 }
 
 $ResolvedEngineRoot = Resolve-EngineRoot -ExplicitEngine $EngineRoot

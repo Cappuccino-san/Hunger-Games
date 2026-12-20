@@ -234,6 +234,17 @@ void UAISignificanceSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	if (const UWorld* World = GetWorld())
+	{
+		if (const ACornucopiaGameState* GS = World->GetGameState<ACornucopiaGameState>())
+		{
+			if (GS->GetMatchMode() == EMatchMode::ShowcaseTest)
+			{
+				return;
+			}
+		}
+	}
+
 	const FVector ViewerLoc = ResolveActiveViewerLocation();
 	UpdateTiers(ViewerLoc, DeltaTime);
 }
