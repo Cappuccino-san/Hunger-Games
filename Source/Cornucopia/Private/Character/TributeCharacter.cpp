@@ -5171,8 +5171,7 @@ void ATributeCharacter::CreateOrUpdateEquippedWeaponVisual()
 			}
 		}
 		// Attach in EquippedWeaponMesh space so arrow rear nock tracks GetBowStringNockWorldLocation() 1:1
-		DrawnArrowMesh->AttachToComponent(EquippedWeaponMesh,
-		                                  FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		DrawnArrowMesh->AttachToComponent(EquippedWeaponMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 		DrawnArrowMesh->SetRelativeLocationAndRotation(FVector(1.7f, 0.6f, 8.4f), FRotator::ZeroRotator);
 		DrawnArrowMesh->SetVisibility(false);
 
